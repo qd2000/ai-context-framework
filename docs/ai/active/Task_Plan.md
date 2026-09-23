@@ -45,7 +45,7 @@ Continuation work-selection modes 与内部 dogfood
 
 ## 当前焦点
 
-T001
+T002
 
 ---
 
@@ -53,8 +53,8 @@ T001
 
 | ID | 状态 | 子任务 | 依赖 | 输出物 | 证据 | 下一步 |
 |---|---|---|---|---|---|---|
-| T001 | Active | 治理、隔离工作树与 continuation 初始化 | 无。 | WS023 规划、固定 worktree/branch、隔离 ACF_HOME、continuation task 与 Scheduled Task bootstrap。 | 无。 | 完成固定身份和实验运行态初始化，并证明全局 ACF 与发布态未变化。 |
-| T002 | Pending | 实现 work-selection 配置与机器合同 | T001 | mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。 | 无。 | 实现可选 control 配置并保持旧 task 默认 mission_wide。 |
+| T001 | Done | 治理、隔离工作树与 continuation 初始化 | 无。 | WS023 规划、固定 worktree/branch、隔离 ACF_HOME、continuation task 与 Scheduled Task bootstrap。 | G0 complete: WS023 governance plan, isolated worktree, fixed branch, experimental ACF_HOME, healthy continuation task and stable Scheduled Task bootstrap contract are in place; global v0.0.3.101 and release state unchanged. | 无。 |
+| T002 | Active | 实现 work-selection 配置与机器合同 | T001 | mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。 | 无。 | 实现可选 control 配置并保持旧 task 默认 mission_wide。 |
 | T003 | Pending | 产品级回归、兼容与文档同步 | T002 | CLI surface、默认兼容、active lease/invalid mode/authority refresh 回归和同步文档。 | 无。 | 完成相关测试、模板与维护文档，达到 self-dogfood 激活门槛。 |
 | T004 | Pending | 切换 WS023 自身到 authority_cursor_locked | T003 | 同一 continuation task 的 configure 回执、locked prompt 证据和首次真实 activation。 | 无。 | 仅在实现和定点门禁通过后，用项目内新 CLI 激活 locked 模式。 |
 | T005 | Pending | 多轮 Scheduled Task dogfood 与稳定化 | T004 | 覆盖正常推进、失败诊断、直接依赖、authority refresh、阻塞 handoff 的真实证据和修复。 | 无。 | 持续消费本地 authority 和 generated prompt，修复 dogfood 暴露的问题。 |
@@ -66,8 +66,8 @@ T001
 
 | ID | 状态 | 父任务 | 名称 | 归属 Workstream | 依赖 | 输出物 | 证据 | 下一步 |
 |---|---|---|---|---|---|---|---|---|
-| T001.1 | Pending | T001 | G0 固定身份、隔离运行态与调度 bootstrap | WS023 | 无。 | 可验证 worktree、ACF_HOME、continuation task 和静态 Scheduled Task wrapper。 | 无。 | 完成初始化并把 T001 标记 Done。 |
-| T002.1 | Pending | T002 | G1 稳定配置、兼容读取与 CLI | WS023 | T001 | control 配置、init/configure/list/doctor 兼容链和错误合同。 | 无。 | 实现默认 mission_wide 与显式 mode 持久化。 |
+| T001.1 | Done | T001 | G0 固定身份、隔离运行态与调度 bootstrap | WS023 | 无。 | 可验证 worktree、ACF_HOME、continuation task 和静态 Scheduled Task wrapper。 | WS023 fixed worktree/branch verified clean; detailed dogfood plan committed at c9ebd59; isolated ACF_HOME continuation initialized and doctor reports can_claim=true with no blockers. | Proceed to T002.1 stable work-selection configuration and backward-compatible CLI implementation. |
+| T002.1 | Active | T002 | G1 稳定配置、兼容读取与 CLI | WS023 | T001 | control 配置、init/configure/list/doctor 兼容链和错误合同。 | 无。 | Implement backward-compatible work_selection_mode storage, validation, init/configure exposure, and inventory/doctor reporting; do not alter mission-wide behavior. |
 | T002.2 | Pending | T002 | G1 execution policy、authority cursor 与 Prompt | WS023 | T002.1 | 两种机器 policy、authority_cursor 摘要和不过度僵化的 rendered prompt。 | 无。 | 实现 cursor 内自由与跨 cursor authority refresh 的一致语义。 |
 | T003.1 | Pending | T003 | G2 回归矩阵、CLI 快照与文档同步 | WS023 | T002 | 默认兼容、locked 语义、安全拒绝、模板和文档门禁。 | 无。 | 达到仅在 ACF 内部激活 self-dogfood 的门槛。 |
 | T004.1 | Pending | T004 | G3 项目内 configure 与首次 locked activation | WS023 | T003 | 真实 mode 切换回执、locked prompt 和首次 checkpoint/handoff。 | 无。 | 禁止直接编辑 control.json 或在 wrapper 中模拟 locked。 |

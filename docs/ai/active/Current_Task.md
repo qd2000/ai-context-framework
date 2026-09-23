@@ -23,7 +23,7 @@ Active
 
 ## 任务名称
 
-治理、隔离工作树与 continuation 初始化
+实现 work-selection 配置与机器合同
 
 ---
 
@@ -35,7 +35,7 @@ Continuation work-selection modes 与内部 dogfood
 
 ## 子任务 ID
 
-T001
+T002
 
 ---
 
@@ -47,20 +47,20 @@ WS023
 
 ## 当前执行线
 
-T001.1 - G0 固定身份、隔离运行态与调度 bootstrap
+T002.1 - G1 稳定配置、兼容读取与 CLI
 
 ---
 
 ## 本次任务目标
 
-1. 完成固定身份和实验运行态初始化，并证明全局 ACF 与发布态未变化。
-2. 产出并验证输出物：WS023 规划、固定 worktree/branch、隔离 ACF_HOME、continuation task 与 Scheduled Task bootstrap。
+1. 实现可选 control 配置并保持旧 task 默认 mission_wide。
+2. 产出并验证输出物：mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。
 
 ---
 
 ## 任务背景
 
-该任务来自 `active/Task_Plan.md` 中的子任务 T001，所属大任务为“Continuation work-selection modes 与内部 dogfood”。依赖记录：无明确依赖。
+该任务来自 `active/Task_Plan.md` 中的子任务 T002，所属大任务为“Continuation work-selection modes 与内部 dogfood”。依赖记录：T001
 
 ---
 
@@ -71,19 +71,20 @@ T001.1 - G0 固定身份、隔离运行态与调度 bootstrap
 - `active/Task_Plan.md`。
 - `active/Context.md`。
 - [reference/Continuation_Work_Selection_Dogfood_Plan.md](../reference/Continuation_Work_Selection_Dogfood_Plan.md)：定义两种 work-selection 模式、内部 dogfood、自举、门禁和发布边界。
+- 依赖 T001 证据：G0 complete: WS023 governance plan, isolated worktree, fixed branch, experimental ACF_HOME, healthy continuation task and stable Scheduled Task bootstrap contract are in place; global v0.0.3.101 and release state unchanged.
 
 ---
 
 ## 输出要求
 
-- WS023 规划、固定 worktree/branch、隔离 ACF_HOME、continuation task 与 Scheduled Task bootstrap。
+- mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。
 
 ---
 
 ## 成功标准
 
-1. 输出物已完成：WS023 规划、固定 worktree/branch、隔离 ACF_HOME、continuation task 与 Scheduled Task bootstrap。
-2. 子任务 T001 的完成证据已写回任务板。
+1. 输出物已完成：mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。
+2. 子任务 T002 的完成证据已写回任务板。
 3. `acf plan status` 能显示任务板可继续推进。
 
 ---
@@ -98,22 +99,23 @@ T001.1 - G0 固定身份、隔离运行态与调度 bootstrap
 
 ## 约束条件
 
-1. 固定使用 `D:\PROJECT\Tools\ai-context-framework_worktrees\ws023-continuation-work-selection-dogfood` 和其规范分支；不得创建替代 worktree。
-2. 所有实验 ACF 命令使用项目内 `uv run acf`，并固定隔离的实验 `ACF_HOME`。
-3. `authority_cursor_locked` 只约束目标线；当前 cursor 内允许自主诊断、直接依赖修复、必要测试、有限重构和实现顺序调整。
-4. 跨 cursor 必须先持久化 evidence-backed authority refresh；现有规则允许的计划调整不强制人工，扩大 mission、凭据、发布或不可逆动作必须等待用户。
-5. 保持 `active/Task_Plan.md`、`active/Current_Task.md`、WS023 detail 和 continuation state 同步且低噪声。
-6. dogfood 成熟前，全局 `acf v0.0.3.101` 保持稳定。
+1. 固定使用 `D:\PROJECT\Tools\ai-context-framework_worktrees\ws023-continuation-work-selection-dogfood` 和分支 `codex/ws023-continuation-work-selection-dogfood`；不得创建替代 worktree。
+2. 所有实验命令使用项目内 `uv run acf`，并固定 `ACF_HOME=D:\PROJECT\Tools\ai-context-framework_worktrees\ws023-continuation-work-selection-dogfood\.omx\acf-home-ws023`。
+3. `mission_wide` 必须保持默认兼容；`authority_cursor_locked` 只约束当前目标线，不限制 cursor 内的诊断、直接依赖修复、必要测试、有限重构和实现顺序调整。
+4. 跨 cursor 必须先持久化 evidence-backed authority refresh；已有规则允许的 mission 内计划调整可由 Agent 自行完成，扩大 mission、凭据、发布或不可逆动作必须等待用户。
+5. 首版复用 objective、stage、next_action、constraints、plan_refs 和 directives，不让 ACF 自动理解业务 Gate 或裁决事实。
+6. 每项 CLI、JSON policy 和 rendered prompt 改动都必须有机器回归；保持 owner、effect、recover、workspace、fencing、checkpoint 和 release 语义不回归。
+7. 当前只完成 T002.1；达到计划门槛后再进入 T002.2，不提前切换 WS023 continuation 到 locked 模式。
 
 ---
 
 ## 不允许做的事
 
-- 不修改版本号，不创建或推送正式 release tag，不发布 PyPI，不运行 `scripts/update_acf.ps1`，不覆盖全局安装。
-- 不在 FCC、codex-dispatch 或其他项目中试用未发布版本。
-- 不直接编辑 continuation `control.json` / `state.json` 来伪造新模式。
-- 不把 Scheduled Task wrapper 写成动态状态备忘录，也不复制 generic continuation 状态机。
-- 不把 ACF 扩展为业务 workflow engine，不自动从 Markdown 猜测 Gate 或裁决业务事实。
+- 不修改版本号，不创建或推送正式 release tag，不发布 PyPI，不运行 `scripts/update_acf.ps1`，不覆盖全局 `acf v0.0.3.101`。
+- 不在 FCC、codex-dispatch 或其他项目中试用实验版本。
+- 不直接编辑 continuation `control.json` / `state.json`，不在 Scheduled Task wrapper 中假装已经启用 locked 模式。
+- 不把 `next_action` 改成做完即退出的 work quota，不把 ACF 扩展成业务 workflow engine。
+- 不以大范围重构替代最小兼容实现，不新增第三方运行依赖。
 
 ---
 
