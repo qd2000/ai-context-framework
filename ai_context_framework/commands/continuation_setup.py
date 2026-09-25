@@ -2,9 +2,10 @@
 
 ``init`` records the immutable identity of one long-lived continuation task
 (worktree, branch, bootstrap HEAD, timing profile) plus its first workspace
-provenance baseline; ``configure`` can only retune timing while no round owns
-the lease.  They live outside the workspace command adapter so every module
-stays inside the repository's agent-friendly size budget.
+provenance baseline; ``configure`` can retune timing and work-selection
+configuration while no round owns the lease.  They live outside the workspace
+command adapter so every module stays inside the repository's agent-friendly
+size budget.
 """
 
 from __future__ import annotations
@@ -38,6 +39,10 @@ def continuation_init_command(args: argparse.Namespace) -> int:
         next_action = core._validate_public_input_text(
             args.next_action or "Refresh local authority and execute the current default plan.",
             field="next_action",
+        )
+        work_selection_mode = core._validate_work_selection_mode(
+            getattr(args, "work_selection_mode", None),
+            default_if_missing=True,
         )
         plan_refs = [
             core._validate_public_input_text(value, field="plan_ref")
@@ -107,6 +112,7 @@ def continuation_init_command(args: argparse.Namespace) -> int:
             "expected_branch": expected_branch,
             "bootstrap_head": git["head"],
             "workstream_id": args.workstream,
+            "work_selection_mode": work_selection_mode,
             "timing_profile": timing_profile,
             **timing,
             "history_policy": "local_first",
@@ -163,6 +169,7 @@ def continuation_init_command(args: argparse.Namespace) -> int:
             "state_dir": str(directory),
             "workstream": workstream,
             "workspace": continuation_workspace.summary(manifest, task_id=task_id),
+            "work_selection_mode": work_selection_mode,
             "next_action": state["next_action"],
         }
 
@@ -180,11 +187,13 @@ def continuation_configure_command(args: argparse.Namespace) -> int:
             lease = core._lease_snapshot(paths, control)
             if lease["state"] == "active":
                 raise core.ContinuationBusy(
-                    "cannot reconfigure continuation timing while an active round owns the lease"
+                    "cannot reconfigure continuation control while an active round owns the lease"
                 )
+            requested_work_selection_mode = getattr(args, "work_selection_mode", None)
             if not any(
                 value is not None
                 for value in (
+                    requested_work_selection_mode,
                     args.profile,
                     args.interval_minutes,
                     args.lease_ttl_minutes,
@@ -194,20 +203,30 @@ def continuation_configure_command(args: argparse.Namespace) -> int:
                 )
             ):
                 raise core.ContinuationError(
-                    "configure requires --profile or at least one timing override",
+                    "configure requires --work-selection-mode, --profile, or at least one timing override",
                     code="timing_config_empty",
                 )
             previous = {
-                field: control[field]
-                for field in (
-                    "timing_profile",
-                    "interval_minutes",
-                    "lease_ttl_minutes",
-                    "renew_interval_minutes",
-                    "heartbeat_interval_minutes",
-                    "stale_after_minutes",
-                )
+                "work_selection_mode": control["work_selection_mode"],
             }
+            previous.update(
+                {
+                    field: control[field]
+                    for field in (
+                        "timing_profile",
+                        "interval_minutes",
+                        "lease_ttl_minutes",
+                        "renew_interval_minutes",
+                        "heartbeat_interval_minutes",
+                        "stale_after_minutes",
+                    )
+                }
+            )
+            work_selection_mode = (
+                control["work_selection_mode"]
+                if requested_work_selection_mode is None
+                else core._validate_work_selection_mode(requested_work_selection_mode)
+            )
             profile, timing = continuation_workspace_commands.timing_values(
                 profile=args.profile,
                 interval_minutes=args.interval_minutes,
@@ -217,13 +236,25 @@ def continuation_configure_command(args: argparse.Namespace) -> int:
                 stale_after_minutes=args.stale_after_minutes,
                 base=control,
             )
-            control.update({"timing_profile": profile, **timing, "updated_at": core._iso()})
+            control.update(
+                {
+                    "work_selection_mode": work_selection_mode,
+                    "timing_profile": profile,
+                    **timing,
+                    "updated_at": core._iso(),
+                }
+            )
             core._write_json(paths["control"], control)
             return {
                 "status": "configured",
                 "task_id": control["task_id"],
                 "previous": previous,
-                "control": {"timing_profile": profile, **timing},
+                "work_selection_mode": work_selection_mode,
+                "control": {
+                    "work_selection_mode": work_selection_mode,
+                    "timing_profile": profile,
+                    **timing,
+                },
             }
 
     return core._guarded(args, "continuation configure", operation)

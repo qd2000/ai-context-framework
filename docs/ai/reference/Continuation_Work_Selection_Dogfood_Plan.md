@@ -329,6 +329,13 @@ Scheduled Task 与 WS023 Agent 均不得自行：
 5. 当前 cursor 确无动作时 checkpoint / handoff；
 6. 重复 scheduler wake、active owner 和恢复流程不回归。
 
+第 6 类按真实运行栈验收，不要求为了让内层 ACF owner 发生竞争而人为制造生命周期：
+
+- 如果重复 Scheduled Task wake 在 DevSpace checkout / writer 层已经识别 live owner，并以回执证明没有启动第二个 writer、没有修改 checkout，这属于真实的端到端 duplicate wake / active owner 证据；
+- ACF 内层 challenge / reconcile / recover 仍需独立证据，不能用外层互斥替代；已有真实 generation 的 challenge、deadline、reconcile 和 recovery 可计入本类验收；
+- 只有外层 live-owner 证据或内层 recovery 证据确实缺失时，才安排受控 overlap。主 owner 必须执行当前 cursor 内真实、有价值的工作；第二 activation 只能使用正式 coordination / challenge / wait / recover 命令，不得用纯 sleep、直接编辑运行态 JSON 或测试后门制造状态；
+- 不为等待低概率自然重叠而无限空转。真实证据充分后直接进入 G5；证据不足或当前运行栈无法验证时，明确裁决 `dogfood_not_mature`。
+
 每轮只记录有区分度的结果，不为每次轮询制造日志。
 
 ### G5：稳定化与独立验收

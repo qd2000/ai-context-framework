@@ -10,20 +10,13 @@
 
 ## 当前任务状态
 
-Active
-
-说明：
-
-- Active：当前任务正在进行
-- Paused：当前任务暂停
-- Done：当前任务已完成
-- Empty：暂无需要写入文件的当前任务
+Done
 
 ---
 
 ## 任务名称
 
-实现 work-selection 配置与机器合同
+独立验收与发布就绪裁决
 
 ---
 
@@ -35,32 +28,34 @@ Continuation work-selection modes 与内部 dogfood
 
 ## 子任务 ID
 
-T002
+T006
 
 ---
 
 ## 所属 Workstream
 
-WS023
+- `WS023`
 
 ---
 
 ## 当前执行线
 
-T002.1 - G1 稳定配置、兼容读取与 CLI
+- `WS023`
 
 ---
 
 ## 本次任务目标
 
-1. 实现可选 control 配置并保持旧 task 默认 mission_wide。
-2. 产出并验证输出物：mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。
+1. 对 `mission_wide` 与 `authority_cursor_locked` 执行最终独立验收，确认默认兼容、locked 工程自由和安全边界没有回归。
+2. 运行完整门禁：full unittest、strict、template、minimal smoke、upgrade matrix、CLI surface、打包与双模式对照。
+3. 复核 dogfood 期间暴露的文档和 authority 漂移，包括 `active/Context.md` 是否仍准确反映当前阶段；需要修改超出当前 write scope 的文件时，先正式扩展 scope。
+4. 修复验收范围内发现的缺陷，并形成 `release_ready_for_user_decision` 或 `dogfood_not_mature` 二选一结论；不代替用户执行发布。
 
 ---
 
 ## 任务背景
 
-该任务来自 `active/Task_Plan.md` 中的子任务 T002，所属大任务为“Continuation work-selection modes 与内部 dogfood”。依赖记录：T001
+该任务来自 `active/Task_Plan.md` 中的子任务 T006，所属大任务为“Continuation work-selection modes 与内部 dogfood”。依赖 T005 已依据真实运行证据闭合：Rounds 1-3 覆盖 locked 主路径与 no-action handoff，ACF generations 1-5 覆盖 challenge/reconcile/recover，多次真实重复 Scheduled Task wake 在 DevSpace 层观察到 live owner 后安全退出且未启动重复 writer。
 
 ---
 
@@ -71,51 +66,64 @@ T002.1 - G1 稳定配置、兼容读取与 CLI
 - `active/Task_Plan.md`。
 - `active/Context.md`。
 - [reference/Continuation_Work_Selection_Dogfood_Plan.md](../reference/Continuation_Work_Selection_Dogfood_Plan.md)：定义两种 work-selection 模式、内部 dogfood、自举、门禁和发布边界。
-- 依赖 T001 证据：G0 complete: WS023 governance plan, isolated worktree, fixed branch, experimental ACF_HOME, healthy continuation task and stable Scheduled Task bootstrap contract are in place; global v0.0.3.101 and release state unchanged.
+- T005 dogfood 证据：generation 8-10 locked rounds、generations 1-5 recovery receipts、真实 duplicate Scheduled Task live-owner 回执。
+- 当前 19 项任务内 WIP、测试与文档差异。
 
 ---
 
 ## 输出要求
 
-- mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。
+- 全量门禁、双模式对照、打包与升级兼容结果。
+- dogfood 缺陷及其修复，或明确说明没有开放 P0/P1 缺陷。
+- `release_ready_for_user_decision` 或 `dogfood_not_mature` 的证据化裁决。
+- 若结论为 release-ready，形成可审查的分支提交；仍不得 bump、tag、发布 PyPI 或更新全局安装。
 
 ---
 
 ## 成功标准
 
-1. 输出物已完成：mission_wide 兼容路径、authority_cursor_locked 配置、CLI/JSON policy/rendered prompt 与定点测试。
-2. 子任务 T002 的完成证据已写回任务板。
-3. `acf plan status` 能显示任务板可继续推进。
+1. 完整门禁全部通过，mission-wide 旧行为零回归，locked 模式没有妨碍 cursor 内必要的诊断、依赖修复、测试和有限重构。
+2. CLI、Prompt、JSON policy、模板、两份 System Manual、Automation、README、打包和升级行为一致。
+3. 不存在开放的 P0/P1 缺陷；若仍有关键证据缺口，必须裁决为 `dogfood_not_mature`，不得美化为 release-ready。
+4. T006 证据已写回 Task Plan、Current Task、WS023 detail 和必要 worklog；工作区文件全部在 scope 内且可审查。
 
 ---
 
 ## 失败信号
 
-1. 依赖任务未完成或证据不足。
-2. 输出物无法通过检查或人工复核验证。
-3. 执行中发现用户当前需求与任务板记录冲突。
+1. mission-wide 默认行为发生静默变化，或 locked Prompt / JSON policy 相互矛盾。
+2. Agent 被错误限制，无法完成当前 cursor 必需的诊断、测试、直接依赖修复或有限重构。
+3. full unittest、strict、template、minimal smoke、upgrade matrix、打包或双模式对照失败且未修复。
+4. 实验状态污染全局 ACF_HOME、其他项目、版本、tag、PyPI 或全局安装。
 
 ---
 
 ## 约束条件
 
-1. 固定使用 `D:\PROJECT\Tools\ai-context-framework_worktrees\ws023-continuation-work-selection-dogfood` 和分支 `codex/ws023-continuation-work-selection-dogfood`；不得创建替代 worktree。
-2. 所有实验命令使用项目内 `uv run acf`，并固定 `ACF_HOME=D:\PROJECT\Tools\ai-context-framework_worktrees\ws023-continuation-work-selection-dogfood\.omx\acf-home-ws023`。
-3. `mission_wide` 必须保持默认兼容；`authority_cursor_locked` 只约束当前目标线，不限制 cursor 内的诊断、直接依赖修复、必要测试、有限重构和实现顺序调整。
-4. 跨 cursor 必须先持久化 evidence-backed authority refresh；已有规则允许的 mission 内计划调整可由 Agent 自行完成，扩大 mission、凭据、发布或不可逆动作必须等待用户。
-5. 首版复用 objective、stage、next_action、constraints、plan_refs 和 directives，不让 ACF 自动理解业务 Gate 或裁决事实。
-6. 每项 CLI、JSON policy 和 rendered prompt 改动都必须有机器回归；保持 owner、effect、recover、workspace、fencing、checkpoint 和 release 语义不回归。
-7. 当前只完成 T002.1；达到计划门槛后再进入 T002.2，不提前切换 WS023 continuation 到 locked 模式。
+1. 遵守当前项目规则和默认读取顺序。
+2. 保持 `active/Task_Plan.md` 与 `active/Current_Task.md` 状态同步。
+3. 不要把一次性过程或当前事实直接写入 Knowledge。
+4. 继续只使用当前 worktree、项目内 `uv run acf` 和隔离 ACF_HOME。
+5. 测试、commit、checkpoint 或单个 Gate 完成都不是自动停止条件；刷新 authority 后仍有安全验收工作就继续。
+6. 需要写入当前 scope 外文件时，先使用正式 Workstream scope 扩展并记录原因。
 
 ---
 
 ## 不允许做的事
 
-- 不修改版本号，不创建或推送正式 release tag，不发布 PyPI，不运行 `scripts/update_acf.ps1`，不覆盖全局 `acf v0.0.3.101`。
-- 不在 FCC、codex-dispatch 或其他项目中试用实验版本。
-- 不直接编辑 continuation `control.json` / `state.json`，不在 Scheduled Task wrapper 中假装已经启用 locked 模式。
-- 不把 `next_action` 改成做完即退出的 work quota，不把 ACF 扩展成业务 workflow engine。
-- 不以大范围重构替代最小兼容实现，不新增第三方运行依赖。
+- 不修改版本号，不创建或推送 release tag，不发布 PyPI，不运行 `scripts/update_acf.ps1`，不更新全局安装。
+- 不直接编辑 continuation 运行态 JSON，不伪造 owner、lease、challenge、recovery 或测试结果。
+- 不为了形成 release-ready 结论而降低、跳过或改写既定门禁。
+
+---
+
+## 完成结果
+
+- 裁决：`release_ready_for_user_decision`。
+- 已通过并持久化的最终门禁：`acf check --strict`、`acf check template`、minimal smoke、upgrade matrix、双模式/CLI 对照、full unittest、package build；补充文档一致性检查与 CR-at-EOL-aware `git diff --check` 也通过。
+- generation 15 的中断 owner 已按正式 challenge → timeout → reconcile → recover 流程恢复为 generation 16；HEAD 未漂移、workspace 无冲突、7 个 tracked effects 全部 terminal completed。
+- 未发现开放 P0/P1 验收缺陷；未修改版本号、tag、PyPI 或全局安装。
+- 下一步仅等待用户决定是否合并该分支并另行批准正式发布动作。
 
 ---
 

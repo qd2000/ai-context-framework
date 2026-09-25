@@ -18,7 +18,7 @@ Active
 
 | ID | 状态 | 标题 | Owner | 写入范围 | 依赖 | 输出物 | 详情 |
 |---|---|---|---|---|---|---|---|
-| WS023 | Active | Continuation work-selection modes and internal dogfood | codex | 详情(22 项) |  | 机器可读 work-selection policy、兼容 CLI 与 Prompt、内部 Scheduled Task dogfood 证据和发布就绪裁决。 | active/workstreams/WS023.md |
+| WS023 | Active | Continuation work-selection modes and internal dogfood | codex | 详情(26 项) |  | 机器可读 work-selection policy、兼容 CLI 与 Prompt、内部 Scheduled Task dogfood 证据和发布就绪裁决。 | active/workstreams/WS023.md |
 
 ---
 

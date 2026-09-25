@@ -10,6 +10,16 @@
 
 本节只描述当前有效的自动化合同。已归档工作流（WS012）与已退役能力（Project Observer）的说明集中在 `## 历史演进说明` 章节，不再作为当前执行路线。
 
+### Continuation work-selection 模式
+
+`work_selection_mode` 是 continuation task 的持久 control 配置，而不是单轮 directive 或模型从自然语言猜出的临时策略。支持 `mission_wide` 与 `authority_cursor_locked` 两种值；旧 task 缺少该字段时按 `mission_wide` 读取，保持默认行为和向后兼容。`continuation init` 与无 active lease 的 `continuation configure` 可以显式设置它；active lease、无效值或直接编辑用户级 control JSON 都不能绕过安全边界。
+
+- `mission_wide` 保持长期自治合同：mission 未完成时，Agent 可以在整个 mission 内寻找安全且有价值的替代工作；`next_action` 是默认执行计划，不是工作配额。
+- `authority_cursor_locked` 锁定 authority-selected objective、stage、next_action、constraints 和 plan refs 所构成的当前目标线，不锁定解法。Agent 仍可在当前游标及直接依赖内诊断失败、调整实现顺序、修复根因和直接依赖、增加必要测试、进行有限重构并验证结果。
+- locked 模式不得仅因相邻工作有价值而静默切换到另一 Gate、组件、广泛扫描、独立文档、dogfood 或发布准备；跨游标工作必须先持久化 blocker、证据和新的 authority refresh。没有当前游标内的可执行动作时，checkpoint、刷新 authority 或 graceful handoff，不制造 busywork。
+
+`continuation prompt --json`、`list`、`doctor` 和 execution policy 必须暴露一致的 mode；prompt 同时返回 `authority_cursor`。locked policy 应明确 `next_action_is_scope_cursor=true`、`next_action_is_work_quota=false`、`safe_useful_scope=current_cursor_and_direct_dependencies` 和 `cross_cursor_switch_requires_authority_refresh=true`，但不削弱 owner、lease、workspace、effect、fencing、checkpoint 或 handoff 语义。
+
 ### Continuation dogfood 反馈闭环
 
 并行 Scheduled Task / 外部 agent 使用 `acf continuation` 时，命令级成功/失败自动进入用户级 usage log；遇到具体、可复用、证据支持的 ACF / continuation / 调度工作流缺口时，agent 通过 `acf continuation issue` 写结构化 issue。`acf log issues --all-projects --json` 按稳定 fingerprint 聚合不同 worktree 的重复 occurrence，供后续产品改进直接复用。正常 active-lease no-op、等待外部任务和业务算法失败不得记录为产品 issue。

@@ -8,14 +8,14 @@
 
 ## 审阅标记
 
-- Last reviewed: 2026-09-22 17:24
-- Review scope: 文件级；WS018「公开仓库与 MIT 许可发布闭合」阶段 B 完成后的当前事实——`v0.0.3.97` 发布与 installed-state 证据已回填，`v0.0.3.98` 以 PEP 639 许可元数据发布并完成 tag / PyPI / 全局安装三项验证。
+- Last reviewed: 2026-09-25
+- Review scope: 文件级；WS023「Continuation work-selection modes 与内部 dogfood」完成最终验收后的当前事实。实现、真实 Scheduled Task dogfood、恢复链和完整门禁已闭合，裁决为 `release_ready_for_user_decision`；尚未执行版本、tag、PyPI 或全局安装动作。
 
 ---
 
 ## 当前阶段
 
-WS017「Runtime 缺陷与欠账修复」进入收口：修复 `scripts/worktree_release_smoke.py` 的运行态隔离缺口并补 3 项无污染回归（一次性全链路证据证明真实 `<ACF_HOME>/projects` 命名空间 created / removed 均为 `[]`）；新增 `acf clock now` 分钟级时间原语（纯函数命令模块 + runtime 组合注册，命令树快照 210 -> 212 且差异仅为 `clock` / `clock now` 两条路径）；校准 [reference/Top_Level_Implementation_Gap.md](../reference/Top_Level_Implementation_Gap.md) 六域矩阵中与代码、CHANGELOG、workflow 事实矛盾的行，并把「smoke 隔离」「CI 固定 SHA」两处过期缺陷更正为已实现。WS018「公开仓库与 MIT 许可发布闭合」已完成：仓库转为 public，master 与 `v*` tag 受 rulesets 保护，`pypi` environment 与 Trusted Publisher 绑定就位，`v0.0.3.97` 的发布与 installed-state 证据回填，`v0.0.3.98` 落地 PEP 639 许可元数据并完成发布与全局安装闭合。发布状态：`v0.0.3.97` 已闭合（release workflow #39，attempt 2 / success，tag 仍指向 `33163fc8`）；`v0.0.3.98` 已完成 tag（`1b115ed`）/ PyPI（`latest=0.0.3.98`）/ 全局安装（`acf v0.0.3.98`）三项验证，是当前稳定版本，并首次让 wheel/sdist 确定地携带 MIT 许可（`License-Expression: MIT`、wheel 的 `dist-info/licenses/LICENSE`、sdist 顶层 `LICENSE`）。当前存在一个 Active Workstream（WS018），收口后回到 global-only。
+WS023「Continuation work-selection modes 与内部 dogfood」已完成实现、内部真实 dogfood 与最终独立验收。默认 `mission_wide` 保持兼容；可选 `authority_cursor_locked` 已通过正式 configure 在 WS023 自身激活并完成多轮真实 Scheduled Task 使用，覆盖 cursor 内推进、直接依赖修复、authority refresh、no-action handoff、duplicate wake/live owner 让行与 challenge/reconcile/recover。最终 T006 门禁（strict、template、minimal smoke、upgrade matrix、双模式/CLI 对照、full unittest、package build、文档一致性）均通过，未发现开放 P0/P1；当前裁决为 `release_ready_for_user_decision`。实验始终限制在 WS023 worktree 与隔离 ACF_HOME，尚未修改版本号、创建/推送 release tag、发布 PyPI、运行全局更新或把实验版本用于其他项目。
 
 ---
 

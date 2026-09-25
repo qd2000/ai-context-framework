@@ -5231,6 +5231,34 @@ class CliTests(unittest.TestCase):
             task_text = (target / "active" / "Current_Task.md").read_text(encoding="utf-8")
             self.assertIn("`--force` 启动时仍存在未完成依赖：T001", task_text)
 
+    def test_task_start_renders_explicit_workstream_into_current_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "ctx"
+            self.init_minimal_workstream_context(target)
+            self.add_workstream(target, "WS001")
+            self.run_cli(["plan", "init", str(target), "--title", "Large task", "--goal", "Goal"])
+            self.run_cli(["plan", "add-task", str(target), "--id", "T001", "--title", "First"])
+
+            exit_code, stdout, stderr = self.run_cli_output(
+                [
+                    "task",
+                    "start",
+                    str(target),
+                    "--id",
+                    "T001",
+                    "--workstream",
+                    "WS001",
+                    "--json",
+                ]
+            )
+
+            self.assertEqual(exit_code, 0, stderr)
+            payload = json.loads(stdout)
+            self.assertEqual(payload["workstreams"], ["WS001"])
+            task_text = (target / "active" / "Current_Task.md").read_text(encoding="utf-8")
+            self.assertIn("## 所属 Workstream\n\n- `WS001`", task_text)
+            self.assertIn("## 当前执行线\n\n- `WS001`", task_text)
+
     def test_plan_set_task_updates_evidence_and_next_action(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "ctx"

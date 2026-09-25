@@ -368,6 +368,7 @@ def build_task_start_fields(
             constraints,
             ["无。"],
             ["执行过程中是否发现应回写 Context、ADR、rules、Knowledge 或 archive 的内容？"],
+            workstreams,
         ),
     }
 
