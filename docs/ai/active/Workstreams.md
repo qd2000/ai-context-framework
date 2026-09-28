@@ -18,7 +18,7 @@ Inactive
 
 | ID | 状态 | 标题 | Owner | 写入范围 | 依赖 | 输出物 | 详情 |
 |---|---|---|---|---|---|---|---|
-| 暂无 | Empty | 无。 | 无。 | 无。 | 无。 | 无。 | 无。 |
+| WS024 | Open | v0.0.3.102 release hardening and publication | codex | owned: active/workstreams/WS024.md | 无。 | 稳定 error_code 回归、release commit/tag、GitHub Actions、PyPI、全局安装和 WS024 closeout 证据 | active/workstreams/WS024.md |
 
 ---
 
