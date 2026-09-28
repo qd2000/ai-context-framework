@@ -1,6 +1,6 @@
 # Continuation Work-Selection Modes：实现与内部 Dogfood 计划
 
-本文件是 WS023 的规划依据，定义 continuation 工作选择模式、内部 dogfood 边界、阶段门禁和发布条件。当前事实与执行状态仍以 `active/Task_Plan.md`、`active/Current_Task.md`、`active/workstreams/WS023.md` 和本地 continuation state 为准。
+本文件是 WS023 的规划依据，定义 continuation 工作选择模式、内部 dogfood 边界、阶段门禁和发布条件。当前事实与执行状态仍以 `active/Task_Plan.md`、`active/Current_Task.md`、`archive/workstreams/WS023.md` 和本地 continuation state 为准。
 
 ---
 

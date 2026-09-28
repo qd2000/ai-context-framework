@@ -78,6 +78,9 @@
 | 2026-09-23 | workstream | WS020 | active/workstreams/WS020.md | `archive/workstreams/WS020.md` | Done | WS020 已 Done 且 CI run #77 全绿；测试层改动不影响发行包，终态收口把详情移出 active 层 |
 | 2026-09-23 | workstream | WS021 | active/workstreams/WS021.md | `archive/workstreams/WS021.md` | Done | WS021 归档索引生成块对齐已 Done 且 CI run #79 全绿；docs-only 改动不影响发行包，终态收口把详情移出 active 层 |
 | 2026-09-23 | workstream | WS022 | active/workstreams/WS022.md | `archive/workstreams/WS022.md` | Done | 两处生产代码修复已合入 master 并发布 v0.0.3.101；全局安装待 PyPI simple index 传播后补做 |
+| 2026-09-28 | Plan | Continuation work-selection modes 与内部 dogfood | active/Task_Plan.md | `archive/plans/2026-09-28-continuation-work-selection-modes-与内部-dogfood.md` | Archived | WS023 completed, merged and verified |
+| 2026-09-28 | Task | 独立验收与发布就绪裁决 | active/Current_Task.md | `archive/tasks/2026-09-28-独立验收与发布就绪裁决.md` | Archived | WS023 completed, merged and verified |
+| 2026-09-28 | workstream | WS023 | active/workstreams/WS023.md | `archive/workstreams/WS023.md` | Done | Merged to master and post-merge verified |
 <!-- ACF:ARCHIVE:INDEX-GENERATED:END -->
 
 | 日期 | 类型 | ID | 原路径 | 归档路径 | 状态 | 原因 |
