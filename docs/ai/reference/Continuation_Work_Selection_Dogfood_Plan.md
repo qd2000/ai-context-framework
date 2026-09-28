@@ -329,6 +329,13 @@ Scheduled Task 与 WS023 Agent 均不得自行：
 5. 当前 cursor 确无动作时 checkpoint / handoff；
 6. 重复 scheduler wake、active owner 和恢复流程不回归。
 
+第 6 类按真实运行栈验收，不要求为了让内层 ACF owner 发生竞争而人为制造生命周期：
+
+- 如果重复 Scheduled Task wake 在 DevSpace checkout / writer 层已经识别 live owner，并以回执证明没有启动第二个 writer、没有修改 checkout，这属于真实的端到端 duplicate wake / active owner 证据；
+- ACF 内层 challenge / reconcile / recover 仍需独立证据，不能用外层互斥替代；已有真实 generation 的 challenge、deadline、reconcile 和 recovery 可计入本类验收；
+- 只有外层 live-owner 证据或内层 recovery 证据确实缺失时，才安排受控 overlap。主 owner 必须执行当前 cursor 内真实、有价值的工作；第二 activation 只能使用正式 coordination / challenge / wait / recover 命令，不得用纯 sleep、直接编辑运行态 JSON 或测试后门制造状态；
+- 不为等待低概率自然重叠而无限空转。真实证据充分后直接进入 G5；证据不足或当前运行栈无法验证时，明确裁决 `dogfood_not_mature`。
+
 每轮只记录有区分度的结果，不为每次轮询制造日志。
 
 ### G5：稳定化与独立验收
@@ -406,4 +413,33 @@ Scheduled Task 提示词只承担稳定启动职责：
 - 以 checkpoint/release/handoff 保存可恢复状态；
 - 不发布、不改全局安装。
 
-提示词正文由本轮初始化完成后给用户复制到 Scheduled Task；以后项目推进只更新本地 authority，不频繁修改 Scheduled Task wrapper。
+以下正文是 WS023 的稳定 Scheduled Task wrapper。以后项目推进只更新本地 authority、计划和 continuation state，不随 Stage、next action 或 blocker 变化修改该 wrapper。
+
+```text
+@DevSpace Local
+
+持续推进 ACF 项目 WS023「Continuation work-selection modes 与内部 dogfood」。
+
+固定身份：
+- Project：D:\PROJECT\Tools\ai-context-framework
+- Existing worktree：D:\PROJECT\Tools\ai-context-framework_worktrees\ws023-continuation-work-selection-dogfood
+- Branch：codex/ws023-continuation-work-selection-dogfood
+- Workstream / continuation task-id：WS023
+- Runner ID：ws023-scheduled-writer
+- Experimental ACF_HOME：D:\PROJECT\Tools\ai-context-framework_worktrees\ws023-continuation-work-selection-dogfood\.omx\acf-home-ws023
+
+这是长期 Writer scheduler bootstrap，不是当前状态备忘录。当前 Stage、执行线、next_action、blocker、测试状态和是否已切换到 authority_cursor_locked，必须每轮从该 worktree 的项目 authority 与 continuation generated prompt 恢复，不得固化在本提示词中。
+
+每轮要求：
+1. 只打开上述 existing worktree（mode=checkout）；禁止新建、替代、临时或 detached worktree。
+2. 使用 Windows PowerShell；凡调用 continuation 命令，先在同一 PowerShell 进程显式设置上述 ACF_HOME。所有 ACF 操作只用该 worktree 内的 `uv run acf`，禁止使用全局 `acf`。
+3. 先读取仓库 AGENTS，再运行 `uv run acf status --workstream WS023 --json`、`uv run acf workstream context WS023`，并使用固定 runner ID 生成 `uv run acf continuation prompt --task-id WS023 --runner-id ws023-scheduled-writer --json`。
+4. 以最新用户 directive、本地 Task_Plan、Current_Task、WS023 detail、规划依据和 generated prompt 为 authority；按 generated next_actions 完成 coordination、claim、recovery、checkpoint 和 handoff，不在 wrapper 中复制或改写 generic continuation 状态机。
+5. 有安全、有效的当前工作时必须实际执行，不要只汇报计划或状态；test、commit、checkpoint、单个 next action 或单个 Gate 完成都不是自动停止条件。刷新 authority 后仍有可执行工作就继续。
+6. 保持 Agent 的工程自由：可在当前 authority cursor 及其直接依赖内自主诊断根因、调整实现顺序、修复依赖、增加必要测试、执行有限重构或撤销失败实现。不得未经持久化 authority refresh 静默切换到其他目标线，也不得制造替代 busywork。
+7. 在产品实现和计划门禁允许前，不得伪造或手工模拟 authority_cursor_locked；达到 T004 后，只能使用项目内正式 `continuation configure --work-selection-mode authority_cursor_locked` 切换同一 task，禁止直接编辑控制 JSON。
+8. 严格遵守 WS023 write scope、Git 和 external-effect 安全边界；保留无关 WIP，不抢占 live owner，不重复不确定副作用。结束前按 generated contract checkpoint 并 release/handoff，留下可恢复的精确 next_action、证据、blocker 和 recovery condition。
+9. 本任务只允许 ACF 仓库内部 dogfood。未经用户明确批准，禁止修改版本号、创建或推送 release tag、发布 PyPI、运行 `scripts/update_acf.ps1`、更新全局安装，或把实验版本用于其他项目。
+
+最终仅简洁报告本轮实际增量、验证结果、当前 cursor/next_action、未闭合 blocker，以及是否仍满足内部 dogfood 边界。
+```

@@ -545,6 +545,15 @@ def continuation_prompt_command(args: argparse.Namespace) -> int:
         plan_refs = list(state.get("plan_refs") or [])
         constraints = list(state.get("constraints") or [])
         directive_context = continuation_directive_commands.directive_context(paths, control)
+        work_selection_mode = str(control.get("work_selection_mode") or "mission_wide")
+        authority_cursor = {
+            "objective": state.get("objective") or control["objective"],
+            "stage": state["stage"],
+            "next_action": state["next_action"],
+            "constraints": list(constraints),
+            "plan_refs": list(plan_refs),
+            "authority_refresh_required": bool(directive_context.get("authority_refresh_required")),
+        }
 
         effect_summary = effect_snapshot.get("summary")
         if not isinstance(effect_summary, dict):
@@ -611,6 +620,7 @@ def continuation_prompt_command(args: argparse.Namespace) -> int:
         continuous_execution_contract = writer_continuous_execution_contract()
         execution_policy = {
             "schema_version": "acf.continuation.execution_policy.v1",
+            "work_selection_mode": work_selection_mode,
             "mode": "goal_directed_continuous",
             "bounded_scope": "ownership_write_and_effect_risk_only",
             "scheduler_wake_is_resume_only": True,
@@ -677,6 +687,24 @@ def continuation_prompt_command(args: argparse.Namespace) -> int:
             "unchanged_failed_action_may_repeat": False,
             "hard_stop_conditions": hard_stop_conditions,
         }
+        if work_selection_mode == "authority_cursor_locked":
+            execution_policy.update(
+                {
+                    "agent_selects_work_scope": False,
+                    "mission_open_requires_active_alternative_search": False,
+                    "blocked_lane_should_switch_to_safe_alternative": False,
+                    "anti_busywork_scope": "current_cursor_and_direct_dependencies",
+                    "no_useful_work_end_requires_alternative_audit": False,
+                    "next_action_is_scope_cursor": True,
+                    "agent_selects_implementation_order_within_cursor": True,
+                    "agent_selects_cross_cursor_scope": False,
+                    "safe_useful_scope": "current_cursor_and_direct_dependencies",
+                    "alternative_search_scope": "current_cursor_and_direct_dependencies",
+                    "supporting_work_requires_causal_link": True,
+                    "cross_cursor_switch_requires_authority_refresh": True,
+                    "no_executable_action_behavior": "checkpoint_refresh_or_handoff",
+                }
+            )
         project_context = {
             "plan_refs": plan_refs,
             "constraints": constraints,
@@ -1005,6 +1033,36 @@ def continuation_prompt_command(args: argparse.Namespace) -> int:
             )
 
         conditional_text = "\n\n".join(conditional_sections) if conditional_sections else "No additional conditional safety branch is active."
+        if work_selection_mode == "authority_cursor_locked":
+            authority_rule = (
+                f"- Refresh local authority with `acf continuation doctor {json.dumps(str(root))}{task_flag} --json` plus the project-specific Git/plan/Runtime/evidence checks required by the scheduler wrapper.\n"
+                "- The persisted default execution plan may lag newer authority. Newer authoritative evidence supersedes it; otherwise execute it as the next plan instead of merely reading, explaining, or reporting it.\n"
+                "- If newer authority explicitly invalidates a persisted compact constraint or closes an old open question, an authenticated owner must retire the exact stale entry at checkpoint with `--supersede-constraint` / `--resolve-open-question` plus durable `--evidence-ref`; do not leave contradictory high-salience state beside the newer plan.\n"
+                "- The authority-selected objective, stage, next_action, constraints, and plan refs form the current execution cursor; the next action identifies scope, not a work quota.\n"
+                "- Completing the default plan is not a work quota or stopping boundary. Continue with safe useful work within the current cursor and its direct dependencies while it remains available.\n"
+                "- If evidence requires a different cursor, persist the blocker, evidence, and new authority before changing scope; the persisted authority refresh must precede the switch.\n"
+                "- Never replay an already-observed side effect merely because persisted recovery metadata is old."
+            )
+            work_selection_contract = (
+                "- Work-selection mode is `authority_cursor_locked`; safe useful scope and alternative search are limited to `current_cursor_and_direct_dependencies`.\n"
+                "- Within the current cursor and direct dependencies, the Agent may diagnose failures, change implementation order, fix direct dependencies and root causes, add necessary tests, perform limited refactoring, and validate results.\n"
+                "- Supporting work requires a direct causal link to the current cursor. Do not manufacture busywork.\n"
+                "- Do not silently switch to another Gate, component, broad scan, independent documentation, dogfood, release preparation, or other cross-cursor work.\n"
+                "- If evidence requires a cursor change, persist the blocker, evidence, and new authority before switching; this persisted authority refresh is required before cross-cursor work.\n"
+                "- If no executable action remains within the current cursor and direct dependencies, checkpoint, refresh authority, or gracefully hand off; do not create alternative busywork."
+            )
+        else:
+            authority_rule = (
+                f"- Refresh local authority with `acf continuation doctor {json.dumps(str(root))}{task_flag} --json` plus the project-specific Git/plan/Runtime/evidence checks required by the scheduler wrapper.\n"
+                "- The persisted default execution plan may lag newer authority. Newer authoritative evidence supersedes it; otherwise execute it as the next plan instead of merely reading, explaining, or reporting it.\n"
+                "- If newer authority explicitly invalidates a persisted compact constraint or closes an old open question, an authenticated owner must retire the exact stale entry at checkpoint with `--supersede-constraint` / `--resolve-open-question` plus durable `--evidence-ref`; do not leave contradictory high-salience state beside the newer plan.\n"
+                "- Completing the default plan is not a work quota or stopping boundary. Reassess the overall objective and continue with the next safe, non-repetitive, valuable action while useful work remains.\n"
+                "- Never replay an already-observed side effect merely because persisted recovery metadata is old."
+            )
+            work_selection_contract = (
+                "- The Agent chooses work scope, order, implementation strategy, and validation depth from current project authority.\n"
+                "- Mission open => search safe alternatives before no-work: diagnosis, adjacent gap, validation, contract, dogfood, release prep, diagnostics. Anti-busywork blocks only unchanged failure; prefer mission/PLAN stage; checkpoint => refresh and continue."
+            )
         prompt = f"""Use the fixed local Git worktree below as the authoritative execution target.
 
 Task: {control['task_id']} — {control['title']}
@@ -1020,11 +1078,7 @@ Current execution state:
 - Default execution plan (persisted): {state['next_action']}
 
 Authority rule:
-- Refresh local authority with `acf continuation doctor {json.dumps(str(root))}{task_flag} --json` plus the project-specific Git/plan/Runtime/evidence checks required by the scheduler wrapper.
-- The persisted default execution plan may lag newer authority. Newer authoritative evidence supersedes it; otherwise execute it as the next plan instead of merely reading, explaining, or reporting it.
-- If newer authority explicitly invalidates a persisted compact constraint or closes an old open question, an authenticated owner must retire the exact stale entry at checkpoint with `--supersede-constraint` / `--resolve-open-question` plus durable `--evidence-ref`; do not leave contradictory high-salience state beside the newer plan.
-- Completing the default plan is not a work quota or stopping boundary. Reassess the overall objective and continue with the next safe, non-repetitive, valuable action while useful work remains.
-- Never replay an already-observed side effect merely because persisted recovery metadata is old.
+{authority_rule}
 
 User directive authority:
 - Directive revision: {directive_context['revision']}; pending: {directive_context['pending_count']}; adopted: {directive_context.get('adopted_count', 0)}; active: {directive_context.get('active_count', 0)}; digest: {directive_context['digest']}.
@@ -1053,8 +1107,7 @@ Continuous execution contract:
 - Scheduler/coordination/claim activity is not project progress and does not satisfy a plan that explicitly waits for a real external or project-state change.
 - Bounded continuation limits ownership, write scope, external side effects, and recovery risk. It does not bound the amount of useful project work.
 - Control-plane checks are risk-proportional: prefer the cheapest deterministic safe path; unchanged bookkeeping is not progress; genuine ambiguity stays fail-closed.
-- The Agent chooses work scope, order, implementation strategy, and validation depth from current project authority.
-- Mission open => search safe alternatives before no-work: diagnosis, adjacent gap, validation, contract, dogfood, release prep, diagnostics. Anti-busywork blocks only unchanged failure; prefer mission/PLAN stage; checkpoint => refresh and continue.
+{work_selection_contract}
 - Tests, fixes, commits, checkpoints, and Gates are progress evidence, not session-end signals.
 - Active lease, abnormal generation, task-owned dirty, wake/checkpoint/test/commit/Gate, or one blocked lane are not stop signals; verified-live physical execution must never be duplicated.
 - At genuine safe end, persist progress/next/evidence and use authenticated graceful handoff so the mission stays running without a stale owner. Timing/overhead telemetry is diagnostic only, never an execution budget.
@@ -1101,6 +1154,8 @@ Reusable product issues:
             "status": "rendered",
             "task_id": control["task_id"],
             "identity": identity,
+            "work_selection_mode": work_selection_mode,
+            "authority_cursor": authority_cursor,
             "current": {
                 "stage": state["stage"],
                 "status": state["status"],

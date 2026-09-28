@@ -71,6 +71,23 @@ acf continuation prompt
 acf continuation issue
 ```
 
+## Work-selection 模式
+
+`work_selection_mode` 是 continuation task 的持久 control 配置，不是单轮 directive，也不由 ACF 从自然语言猜测。CLI 通过以下参数设置它：
+
+```text
+acf continuation init <worktree> ... --work-selection-mode mission_wide|authority_cursor_locked
+acf continuation configure <worktree> ... --work-selection-mode mission_wide|authority_cursor_locked
+```
+
+旧 task 缺少该字段时按 `mission_wide` 读取，以保持向后兼容；无效值必须 fail-closed。`configure` 在 active lease 存在时拒绝修改。`list`、`doctor`、`prompt --json` 和 execution policy 应暴露同一个 mode；`prompt --json` 还返回由 `objective`、`stage`、`next_action`、`constraints`、`plan_refs` 和 pending authority refresh 状态组成的 `authority_cursor`。这些信息只读自持久化 authority，不替代项目对事实和 Gate 的判断。
+
+`mission_wide` 是默认模式。它保留现有长期自治合同：mission 仍开放时，Agent 可以在整个 mission 内主动寻找安全、有价值且非重复的替代工作；`next_action` 是默认执行计划，不是工作配额。
+
+`authority_cursor_locked` 锁定的是 authority-selected 目标线，不是解决方案。Agent 仍可在当前游标及其直接依赖内阅读相关材料、定位根因、诊断失败、改变实现顺序、修复直接依赖、编写必要测试、进行与目标有直接因果关系的有限重构并验证结果。它不得仅因为相邻工作有价值而静默切换到另一 Gate、组件、广泛扫描、独立文档、dogfood 或发布准备；证据表明需要跨游标时，必须先持久化 blocker、证据和新的 authority refresh，再继续。若当前游标及直接依赖内没有可执行动作，应 checkpoint、刷新 authority 或 graceful handoff，不制造替代 busywork。
+
+locked execution policy 至少表达 `next_action_is_scope_cursor=true`、`next_action_is_work_quota=false`、`agent_selects_implementation_order_within_cursor=true`、`safe_useful_scope=current_cursor_and_direct_dependencies`、`supporting_work_requires_causal_link=true` 和 `cross_cursor_switch_requires_authority_refresh=true`。该模式只改变 work selection，不削弱 owner、lease、workspace provenance、effect replay protection、generation fencing、checkpoint、release 或 handoff 安全合同。
+
 `init` 从当前 Git HEAD 建立控制状态并捕获 bounded workspace baseline。初始化前已经存在的 tracked/untracked dirty 会作为 `baseline_external` 记录路径、Git status 和 digest；这些修改保持原样，不进入 continuation 自己的提交。可选 `--workstream WSNNN` 时，同时验证 ACF registry、path、branch 和 Git common-dir；没有 Workstream 的普通项目也可只用 `--task-id`。
 
 `doctor` 只读核对 Git top-level、branch、dirty 状态、可选 Workstream identity、pause、lease 和 compact state，并返回 `can_claim`。带 heartbeat 的 active lease 会按配置的 renew interval 区分 `fresh` 与 `stale`；stale 同时暴露 `orphan_candidate=true`，但仍然 `can_claim=false`，因为“没有新鲜 heartbeat”只能证明需要 reconciliation，不能证明接管安全。旧版没有 heartbeat/generation 的 active lease 返回 `legacy_unknown` 并继续保守阻塞。

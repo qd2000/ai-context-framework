@@ -81,6 +81,8 @@ DEFAULT_HEARTBEAT_INTERVAL_MINUTES = continuation_workspace_commands.DEFAULT_HEA
 DEFAULT_STALE_AFTER_MINUTES = continuation_workspace_commands.DEFAULT_STALE_AFTER_MINUTES
 MAX_LEASE_TTL_MINUTES = continuation_workspace_commands.MAX_LEASE_TTL_MINUTES
 TIMING_PROFILES = continuation_workspace_commands.TIMING_PROFILES
+WORK_SELECTION_MODES = tuple(continuation_inventory.WORK_SELECTION_MODES)
+DEFAULT_WORK_SELECTION_MODE = continuation_inventory.DEFAULT_WORK_SELECTION_MODE
 MAX_STATE_BYTES = 64 * 1024
 MAX_LIST_ITEMS = 64
 MAX_TEXT_BYTES = 4096
@@ -532,6 +534,21 @@ def _validate_text(value: Any, *, field: str) -> str:
     return value.strip()
 
 
+def _validate_work_selection_mode(
+    value: Any,
+    *,
+    default_if_missing: bool = False,
+) -> str:
+    if value is None and default_if_missing:
+        return DEFAULT_WORK_SELECTION_MODE
+    if not isinstance(value, str) or value not in WORK_SELECTION_MODES:
+        raise ContinuationError(
+            "invalid control field: work_selection_mode",
+            code="control_invalid",
+        )
+    return value
+
+
 def _validate_public_input_text(value: Any, *, field: str) -> str:
     text = _validate_text(value, field=field)
     if contains_credential_like_text(text):
@@ -644,6 +661,12 @@ def _load_control(paths: Mapping[str, Path], root: Path) -> dict[str, Any]:
         "updated_at",
     ):
         _validate_text(control.get(field), field=field)
+    if "work_selection_mode" not in control:
+        control["work_selection_mode"] = DEFAULT_WORK_SELECTION_MODE
+    else:
+        control["work_selection_mode"] = _validate_work_selection_mode(
+            control["work_selection_mode"]
+        )
     renew = control.get("renew_interval_minutes")
     if isinstance(renew, bool) or not isinstance(renew, int) or renew < 1:
         raise ContinuationError("invalid control field: renew_interval_minutes", code="control_invalid")

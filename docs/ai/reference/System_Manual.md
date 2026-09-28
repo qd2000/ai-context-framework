@@ -197,6 +197,14 @@ acf log issue supersede <duplicate-fingerprint> --by <canonical-fingerprint> --r
 acf log issue reject <fingerprint> --reason "project-specific, migrated to the owning project" --json
 ```
 
+#### Continuation work-selection 模式
+
+`work_selection_mode` 是 continuation task 的持久 control 配置，不是单轮 directive，也不由 Agent 从自然语言猜测。支持 `mission_wide` 与 `authority_cursor_locked`；旧 task 缺少该字段时按 `mission_wide` 读取，保持默认兼容。`continuation init` 和无 active lease 的 `continuation configure` 可以显式设置模式；无效值、active lease 下的重配置和直接编辑用户级 control JSON 都应 fail-closed。
+
+`mission_wide` 保持现有长期自治语义：mission 仍开放时，Agent 可以在整个 mission 内寻找安全、有价值且非重复的替代工作；`next_action` 是默认执行计划，不是工作配额。`authority_cursor_locked` 锁定 authority-selected objective、stage、next_action、constraints 和 plan refs 所构成的目标线，但不锁定解法。Agent 仍可在当前游标及直接依赖内诊断失败、调整实现顺序、修复根因和直接依赖、增加必要测试、进行有限重构并验证结果。
+
+locked 模式不得仅因相邻工作有价值而静默切换到另一 Gate、组件、广泛扫描、独立文档、dogfood 或发布准备；跨游标工作必须先持久化 blocker、证据和新的 authority refresh。若当前游标及直接依赖内没有可执行动作，应 checkpoint、刷新 authority 或 graceful handoff，不制造替代 busywork。`prompt --json`、`list`、`doctor` 和 execution policy 应一致暴露 mode 与 `authority_cursor`；locked policy 的 `next_action` 是作用域游标而非工作配额，并至少保持 `next_action_is_work_quota=false`、`safe_useful_scope=current_cursor_and_direct_dependencies` 和 `cross_cursor_switch_requires_authority_refresh=true`。
+
 Continuation owner transport 遵守 [Sensitive Data / Credential Transport Contract](../../Sensitive_Data_Credential_Transport.md)。`claim` / `recover` 在提交 fresh owner 之前创建并交付本地 `owner_context.handle`；handle 指向的 ephemeral owner context 绑定 workspace、task、lease、generation 与 possession credential，公共 JSON、prompt、usage log 与普通 diagnostics 不返回 reusable credential 或无业务必要的 verifier。后续 owner-protected 命令只传 `--owner-file <owner_context_handle>`，公共 parser 不再接收 `--fence-token`、`--lease-id` 或 `--generation`。pre-.90 active owner 若仍持有正确的本地 token file，可显式迁移到同一 lease/generation/runner 的 owner context；CLI 只接收该本地文件路径，旧环境变量不再参与认证。handle 缺失、错误绑定、stale generation、credential 不匹配或 migration/delivery 失败均 fail-closed。校验顺序是 binding-first：先验证 handle 文件系统边界、schema 与 workspace/task/runner 绑定，再验证 active lease identity、generation 和 credential possession；已提供 handle 的 schema、绑定、lease identity 或 credential possession 校验失败都返回通用 `owner_context_binding_mismatch`，不暴露 `owner_context_invalid`、`lease_mismatch` 或 `fence_token_*` 深层错误码；generation fencing 的状态错误仍按独立 fencing 合同返回。handle 缺失或不可用仍返回 `owner_context_required` / `owner_context_unavailable`。
 
 ```powershell

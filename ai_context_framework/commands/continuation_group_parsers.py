@@ -51,6 +51,12 @@ def register_continuation_parser(
         help="timing profile; explicit timing flags override the selected profile",
     )
     continuation_init_parser.add_argument(
+        "--work-selection-mode",
+        choices=tuple(sorted(continuation_commands.WORK_SELECTION_MODES)),
+        default=continuation_commands.DEFAULT_WORK_SELECTION_MODE,
+        help="work-selection mode persisted in continuation control",
+    )
+    continuation_init_parser.add_argument(
         "--interval-minutes",
         type=int,
         default=None,
@@ -74,6 +80,13 @@ def register_continuation_parser(
     continuation_commands.register_configure_parser(
         continuation_subparsers,
         add_json_argument,
+    )
+    configure_parser = continuation_subparsers.choices["configure"]
+    configure_parser.add_argument(
+        "--work-selection-mode",
+        choices=tuple(sorted(continuation_commands.WORK_SELECTION_MODES)),
+        default=None,
+        help="update the work-selection mode in continuation control",
     )
 
     continuation_doctor_parser = continuation_subparsers.add_parser(

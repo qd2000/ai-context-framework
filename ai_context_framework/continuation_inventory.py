@@ -19,6 +19,8 @@ from ai_context_framework import continuation_workspace
 
 MIGRATION_RECEIPT_SCHEMA = "acf.continuation.state-migration.v1"
 MAX_STATE_FILE_BYTES = 2 * 1024 * 1024
+WORK_SELECTION_MODES = ("mission_wide", "authority_cursor_locked")
+DEFAULT_WORK_SELECTION_MODE = "mission_wide"
 
 PRESERVED_HISTORY_FILES = (
     "control.json",
@@ -160,6 +162,21 @@ def inspect_task_dir(
 
     control, control_error = read_json_object(directory / "control.json")
     control = control if control_error is None and control is not None else {}
+    work_selection_mode: str | None = None
+    invalid_work_selection_mode = False
+    if control_error is None:
+        raw_work_selection_mode = control.get("work_selection_mode", DEFAULT_WORK_SELECTION_MODE)
+        if (
+            isinstance(raw_work_selection_mode, str)
+            and raw_work_selection_mode in WORK_SELECTION_MODES
+        ):
+            work_selection_mode = raw_work_selection_mode
+        else:
+            invalid_work_selection_mode = True
+    if invalid_work_selection_mode and "control.json" not in blocked_files:
+        blocked_files.append("control.json")
+        blocked_files.sort()
+        compatibility = "blocked"
     timing = {
         field: control.get(field)
         for field in (
@@ -180,6 +197,7 @@ def inspect_task_dir(
         "expected_branch": control.get("expected_branch"),
         "control_generation": control.get("generation"),
         "timing_profile": control.get("timing_profile"),
+        "work_selection_mode": work_selection_mode,
         "timing": timing,
         "schemas": schemas,
         "compatibility": compatibility,

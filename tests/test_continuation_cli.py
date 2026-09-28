@@ -290,6 +290,7 @@ class ContinuationCliTests(unittest.TestCase):
         self.assertTrue(doctor["can_claim"])
         self.assertEqual("ready", doctor["state"]["status"])
         self.assertEqual("local_first", doctor["control"]["history_policy"])
+        self.assertEqual("mission_wide", doctor["control"]["work_selection_mode"])
 
         events = [
             json.loads(line)
@@ -313,6 +314,7 @@ class ContinuationCliTests(unittest.TestCase):
         self.assertIsNone(task["workstream_id"])
         self.assertEqual(str(self.root), task["workspace_root"])
         self.assertEqual("standard", task["timing_profile"])
+        self.assertEqual("mission_wide", task["work_selection_mode"])
         self.assertEqual("current", task["compatibility"])
         self.assertFalse(task["migration_required"])
         self.assertEqual(
@@ -335,6 +337,137 @@ class ContinuationCliTests(unittest.TestCase):
         self.assertEqual("current", doctor["state_compatibility"]["compatibility"])
         self.assertFalse(doctor["state_compatibility"]["migration_required"])
         self.assertEqual(str(init["state_dir"]), str(task["state_dir"]))
+
+    def test_work_selection_mode_round_trips_through_init_configure_list_and_doctor(self) -> None:
+        code, initialized, stderr = self.run_json(
+            [
+                "continuation",
+                "init",
+                str(self.root),
+                "--task-id",
+                "WS901",
+                "--title",
+                "Continuation mode test",
+                "--objective",
+                "Validate stable work-selection configuration.",
+                "--work-selection-mode",
+                "authority_cursor_locked",
+            ]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{initialized}")
+        self.assertEqual("authority_cursor_locked", initialized["work_selection_mode"])
+        state_dir = Path(str(initialized["state_dir"]))
+        control = json.loads((state_dir / "control.json").read_text(encoding="utf-8"))
+        self.assertEqual("authority_cursor_locked", control["work_selection_mode"])
+
+        code, listed, stderr = self.run_json(
+            ["continuation", "list", str(self.root), "--task-id", "WS901"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{listed}")
+        self.assertEqual("authority_cursor_locked", listed["tasks"][0]["work_selection_mode"])
+
+        code, configured, stderr = self.run_json(
+            [
+                "continuation",
+                "configure",
+                str(self.root),
+                "--task-id",
+                "WS901",
+                "--work-selection-mode",
+                "mission_wide",
+            ]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{configured}")
+        self.assertEqual("authority_cursor_locked", configured["previous"]["work_selection_mode"])
+        self.assertEqual("mission_wide", configured["work_selection_mode"])
+        self.assertEqual("mission_wide", configured["control"]["work_selection_mode"])
+
+        code, doctor, stderr = self.run_json(
+            ["continuation", "doctor", str(self.root), "--task-id", "WS901"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{doctor}")
+        self.assertEqual("mission_wide", doctor["control"]["work_selection_mode"])
+
+    def test_legacy_control_without_work_selection_mode_reads_as_mission_wide(self) -> None:
+        initialized = self.init_task("WS902")
+        state_dir = Path(str(initialized["state_dir"]))
+        control_path = state_dir / "control.json"
+        control = json.loads(control_path.read_text(encoding="utf-8"))
+        control.pop("work_selection_mode")
+        control_path.write_text(
+            json.dumps(control, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+        code, doctor, stderr = self.run_json(
+            ["continuation", "doctor", str(self.root), "--task-id", "WS902"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{doctor}")
+        self.assertEqual("mission_wide", doctor["control"]["work_selection_mode"])
+        self.assertNotIn("work_selection_mode", json.loads(control_path.read_text(encoding="utf-8")))
+
+        code, listed, stderr = self.run_json(
+            ["continuation", "list", str(self.root), "--task-id", "WS902"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{listed}")
+        self.assertEqual("mission_wide", listed["tasks"][0]["work_selection_mode"])
+
+    def test_invalid_work_selection_mode_fails_closed(self) -> None:
+        initialized = self.init_task("WS903")
+        state_dir = Path(str(initialized["state_dir"]))
+        control_path = state_dir / "control.json"
+        control = json.loads(control_path.read_text(encoding="utf-8"))
+        control["work_selection_mode"] = "not-a-mode"
+        control_path.write_text(
+            json.dumps(control, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+        code, doctor, _ = self.run_json(
+            ["continuation", "doctor", str(self.root), "--task-id", "WS903"]
+        )
+        self.assertEqual(2, code)
+        self.assertEqual("control_invalid", doctor["error_code"])
+
+        code, listed, stderr = self.run_json(
+            ["continuation", "list", str(self.root), "--task-id", "WS903"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{listed}")
+        self.assertEqual("blocked", listed["tasks"][0]["compatibility"])
+        self.assertIn("control.json", listed["tasks"][0]["blocked_files"])
+        self.assertIsNone(listed["tasks"][0]["work_selection_mode"])
+
+    def test_work_selection_mode_configure_refuses_active_lease(self) -> None:
+        initialized = self.init_task("WS904")
+        code, claim, stderr = self.run_json(
+            [
+                "continuation",
+                "claim",
+                str(self.root),
+                "--task-id",
+                "WS904",
+                "--runner-id",
+                "mode-owner",
+            ]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{claim}")
+
+        code, refused, stderr = self.run_json(
+            [
+                "continuation",
+                "configure",
+                str(self.root),
+                "--task-id",
+                "WS904",
+                "--work-selection-mode",
+                "authority_cursor_locked",
+            ]
+        )
+        self.assertEqual(3, code, f"{stderr}\n{refused}")
+        self.assertEqual("continuation_busy", refused["error_code"])
+        state_dir = Path(str(initialized["state_dir"]))
+        control = json.loads((state_dir / "control.json").read_text(encoding="utf-8"))
+        self.assertEqual("mission_wide", control["work_selection_mode"])
 
     def test_directive_inbox_is_user_level_append_only_and_lifecycle_is_auditable(self) -> None:
         init = self.init_task()
@@ -4392,6 +4525,7 @@ class ContinuationCliTests(unittest.TestCase):
         self.assertEqual(0, code, f"{stderr}\n{configured}")
         self.assertEqual(
             {
+                "work_selection_mode": "mission_wide",
                 "timing_profile": "long-running",
                 "interval_minutes": 60,
                 "lease_ttl_minutes": 180,
@@ -9463,6 +9597,153 @@ merge_resolution: merged
         self.assertLess(len(prompt), 9000)
         self.assertLess(prompt.count("acf continuation"), 10)
         self.assertEqual(payload["next_actions"][0].split()[0:4], ["acf", "continuation", "coordination", "attempt"])
+
+    def test_prompt_exposes_mission_wide_cursor_without_changing_selection_contract(self) -> None:
+        self.init_task()
+        code, payload, stderr = self.run_json(
+            ["continuation", "prompt", str(self.root), "--task-id", "WS900"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{payload}")
+
+        self.assertEqual("mission_wide", payload["work_selection_mode"])
+        policy = payload["execution_policy"]
+        self.assertEqual("mission_wide", policy["work_selection_mode"])
+        self.assertTrue(policy["agent_selects_work_scope"])
+        self.assertTrue(policy["mission_open_requires_active_alternative_search"])
+        self.assertTrue(policy["blocked_lane_should_switch_to_safe_alternative"])
+        self.assertFalse(policy["next_action_is_work_quota"])
+
+        cursor = payload["authority_cursor"]
+        self.assertEqual("Validate model-agnostic bounded continuation.", cursor["objective"])
+        self.assertEqual(payload["current"]["stage"], cursor["stage"])
+        self.assertEqual(payload["current"]["next_action"], cursor["next_action"])
+        self.assertEqual(payload["project_context"]["constraints"], cursor["constraints"])
+        self.assertEqual(payload["project_context"]["plan_refs"], cursor["plan_refs"])
+        self.assertFalse(cursor["authority_refresh_required"])
+
+        prompt = str(payload["prompt"])
+        self.assertIn("The Agent chooses work scope, order, implementation strategy, and validation depth", prompt)
+        self.assertIn("Mission open => search safe alternatives before no-work", prompt)
+        self.assertNotIn("authority_cursor_locked", prompt)
+        self.assertNotIn("current_cursor_and_direct_dependencies", prompt)
+
+    def test_prompt_locked_mode_scopes_policy_and_prompt_to_authority_cursor(self) -> None:
+        self.init_task()
+        code, configured, stderr = self.run_json(
+            [
+                "continuation",
+                "configure",
+                str(self.root),
+                "--task-id",
+                "WS900",
+                "--work-selection-mode",
+                "authority_cursor_locked",
+            ]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{configured}")
+
+        code, payload, stderr = self.run_json(
+            ["continuation", "prompt", str(self.root), "--task-id", "WS900"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{payload}")
+        self.assertEqual("authority_cursor_locked", payload["work_selection_mode"])
+
+        policy = payload["execution_policy"]
+        self.assertEqual("authority_cursor_locked", policy["work_selection_mode"])
+        expected_cursor_policy = {
+            "next_action_is_scope_cursor": True,
+            "next_action_is_work_quota": False,
+            "agent_selects_implementation_order_within_cursor": True,
+            "agent_selects_cross_cursor_scope": False,
+            "safe_useful_scope": "current_cursor_and_direct_dependencies",
+            "alternative_search_scope": "current_cursor_and_direct_dependencies",
+            "supporting_work_requires_causal_link": True,
+            "cross_cursor_switch_requires_authority_refresh": True,
+            "no_executable_action_behavior": "checkpoint_refresh_or_handoff",
+        }
+        self.assertEqual(
+            expected_cursor_policy,
+            {key: policy[key] for key in expected_cursor_policy},
+        )
+        self.assertFalse(policy["agent_selects_work_scope"])
+        self.assertFalse(policy["mission_open_requires_active_alternative_search"])
+        self.assertFalse(policy["blocked_lane_should_switch_to_safe_alternative"])
+
+        cursor = payload["authority_cursor"]
+        self.assertEqual(payload["current"]["stage"], cursor["stage"])
+        self.assertEqual(payload["current"]["next_action"], cursor["next_action"])
+        self.assertFalse(cursor["authority_refresh_required"])
+
+        prompt = str(payload["prompt"])
+        self.assertIn("authority_cursor_locked", prompt)
+        self.assertIn("diagnose failures", prompt)
+        self.assertIn("change implementation order", prompt)
+        self.assertIn("fix direct dependencies", prompt)
+        self.assertIn("root causes", prompt)
+        self.assertIn("add necessary tests", prompt)
+        self.assertIn("limited refactoring", prompt)
+        self.assertIn("validate results", prompt)
+        self.assertIn("persist the blocker, evidence, and new authority before switching", prompt)
+        self.assertIn("persisted authority refresh", prompt)
+        self.assertIn("Continue with safe useful work within the current cursor", prompt)
+        self.assertIn("Do not manufacture busywork", prompt)
+        self.assertIn("checkpoint, refresh authority, or gracefully hand off", prompt)
+        self.assertNotIn("The Agent chooses work scope, order, implementation strategy, and validation depth", prompt)
+        self.assertNotIn("Mission open => search safe alternatives before no-work", prompt)
+        self.assertNotIn("diagnosis, adjacent gap, validation, contract, dogfood, release prep, diagnostics", prompt)
+
+    def test_prompt_authority_cursor_marks_pending_directive_refresh(self) -> None:
+        self.init_task()
+        code, added, stderr = self.run_json(
+            [
+                "continuation",
+                "directive",
+                "add",
+                str(self.root),
+                "--task-id",
+                "WS900",
+                "--kind",
+                "constraint",
+                "--priority",
+                "90",
+                "--text",
+                "Keep the current authority cursor until refreshed.",
+            ]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{added}")
+
+        code, payload, stderr = self.run_json(
+            ["continuation", "prompt", str(self.root), "--task-id", "WS900"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{payload}")
+        self.assertTrue(payload["directive_context"]["authority_refresh_required"])
+        self.assertTrue(payload["authority_cursor"]["authority_refresh_required"])
+
+        code, adopted, stderr = self.run_json(
+            [
+                "continuation",
+                "directive",
+                "adopt",
+                str(self.root),
+                "--task-id",
+                "WS900",
+                "--directive-id",
+                str(added["directive"]["id"]),
+                "--evidence-ref",
+                "docs/ai/active/Task_Plan.md",
+                "--note",
+                "Refreshed authority consumes this directive.",
+            ]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{adopted}")
+
+        code, refreshed, stderr = self.run_json(
+            ["continuation", "prompt", str(self.root), "--task-id", "WS900"]
+        )
+        self.assertEqual(0, code, f"{stderr}\n{refreshed}")
+        self.assertEqual(0, refreshed["directive_context"]["pending_count"])
+        self.assertEqual(1, refreshed["directive_context"]["active_count"])
+        self.assertFalse(refreshed["authority_cursor"]["authority_refresh_required"])
 
     def test_prompt_matching_runner_renders_current_owner_safety(self) -> None:
         self.init_task()
