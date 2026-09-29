@@ -608,9 +608,18 @@ class ContinuationExecutionTests(unittest.TestCase):
             "print('fast')",
         ]
 
-        def fail_after_child_exit(_pid: int) -> str:
-            time.sleep(0.2)
-            raise continuation_execution.ProcessIdentityError("already terminal")
+        def fail_after_child_exit(pid: int) -> str:
+            deadline = time.monotonic() + 10.0
+            while True:
+                status, _marker, reason = continuation_execution.process_start_marker(pid)
+                if status == "terminal":
+                    raise continuation_execution.ProcessIdentityError("already terminal")
+                if time.monotonic() >= deadline:
+                    self.fail(
+                        f"fast child {pid} did not reach a terminal state: "
+                        f"status={status}, reason={reason}"
+                    )
+                time.sleep(0.01)
 
         with patch.object(
             continuation_execution,

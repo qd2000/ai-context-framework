@@ -514,6 +514,21 @@ def worktree_resume_command(args: argparse.Namespace) -> int:
             },
         )
     result = resume_operation(project, args.operation_id)
+    if result.get("status") == "artifact_handoff_required":
+        return _emit(
+            args,
+            "worktree resume",
+            {
+                **result,
+                "applied": True,
+                "ok": False,
+                "error_code": "artifact_handoff_required",
+                "next_actions": [
+                    str(result.get("next_action") or "Complete artifact handoff, then resume safely.")
+                ],
+            },
+            exit_code=1,
+        )
     return _emit(
         args,
         "worktree resume",

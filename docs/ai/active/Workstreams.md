@@ -8,9 +8,9 @@ Workstream 是可选并行目标线协议。启用后采用强隔离协作约束
 
 ## Workstream 状态
 
-Inactive
+Active
 
-说明：当前没有 Active、Blocked、ReadyToMerge 或 Merging workstream。
+说明：存在 Active、Blocked、ReadyToMerge 或 Merging workstream。
 
 ---
 
@@ -18,7 +18,7 @@ Inactive
 
 | ID | 状态 | 标题 | Owner | 写入范围 | 依赖 | 输出物 | 详情 |
 |---|---|---|---|---|---|---|---|
-| WS024 | Open | v0.0.3.102 release hardening and publication | codex | owned: active/workstreams/WS024.md | 无。 | 稳定 error_code 回归、release commit/tag、GitHub Actions、PyPI、全局安装和 WS024 closeout 证据 | active/workstreams/WS024.md |
+| WS024 | Active | v0.0.3.102 release hardening and publication | codex | 详情(14 项) |  | 稳定 error_code 回归、release commit/tag、GitHub Actions、PyPI、全局安装和 WS024 closeout 证据 | active/workstreams/WS024.md |
 
 ---
 

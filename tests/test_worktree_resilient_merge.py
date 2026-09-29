@@ -505,10 +505,24 @@ class ResilientMergeCliTests(unittest.TestCase):
         output.write_bytes(b"important")
         self.mark_ready()
         before = git(self.repo, "rev-parse", "HEAD").stdout.strip()
-        code, payload, _stderr = self.merge()
+        code, payload, _stderr = self.merge(["--wait-timeout", "0"])
         self.assertNotEqual(code, 0)
         self.assertEqual(payload["status"], "artifact_handoff_required")
+        self.assertEqual(payload["error_code"], "artifact_handoff_required")
         self.assertEqual(git(self.repo, "rev-parse", "HEAD").stdout.strip(), before)
+        code, blocked_resume, stderr = self.json_cli(
+            [
+                "worktree",
+                "resume",
+                payload["operation_id"],
+                str(self.context),
+                "--apply",
+            ]
+        )
+        self.assertNotEqual(code, 0, (stderr, blocked_resume))
+        self.assertFalse(blocked_resume["ok"])
+        self.assertEqual(blocked_resume["status"], "artifact_handoff_required")
+        self.assertEqual(blocked_resume["error_code"], "artifact_handoff_required")
         destination = Path(self._root.name) / "artifacts" / "result.ksc"
         code, plan, stderr = self.json_cli(
             [
