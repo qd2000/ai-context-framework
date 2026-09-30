@@ -8,25 +8,25 @@
 
 ## 大任务状态
 
-Empty
+Active
 
 ---
 
 ## 大任务名称
 
-无。
+Scheduled Writer 控制面可靠性增强
 
 ---
 
 ## 大任务目标
 
-1. 无。
+1. 分阶段完成 release exception-atomic、durable finalize 和 finalize-handoff
 
 ---
 
 ## 成功标准
 
-1. 无。
+1. Phase A、Gate B0、Phase B/C、Gate C 和至少五轮连续 dogfood 通过，最终发布门禁后方可发行
 
 ---
 
@@ -34,7 +34,7 @@ Empty
 
 列出当前大任务必须对齐的 reference 设计、路线或差距文档；只放路径和一句话用途，不复制详细规划。
 
-- 无。
+- [reference/update-plan/ACF_Scheduled_Writer_Reliability_Final_Plan.md](../reference/update-plan/ACF_Scheduled_Writer_Reliability_Final_Plan.md)：Implementation baseline for Phase A and Gate B0。
 
 ---
 
@@ -48,7 +48,7 @@ Empty
 
 | ID | 状态 | 子任务 | 依赖 | 输出物 | 证据 | 下一步 |
 |---|---|---|---|---|---|---|
-| 暂无 |  |  |  |  |  |  |
+| T001 | Pending | Phase A release exception-atomic hardening | 无。 | Release write-set source map, atomic plan/executor, and fault-injection tests | 无。 | Inspect release and coordination callers; implement in a dedicated worktree |
 
 ---
 
