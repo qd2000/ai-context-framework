@@ -2,6 +2,17 @@
 
 本文件记录 ACF 稳定版本的用户可见变化。完整实现证据、测试矩阵和 Workstream 归档仍保存在 `docs/ai/archive/workstreams/` 与 `docs/ai/worklog/`；本文件只保留发布级摘要。
 
+## v0.0.3.102 — 2026-09-29
+
+### Continuation work-selection modes and deterministic artifact-handoff resume contract
+
+- 保持默认兼容：旧 continuation task 缺少 `work_selection_mode` 时仍按 `mission_wide` 读取；该模式继续允许 Agent 在整个 mission 内寻找安全、有价值且非重复的替代工作。
+- 新增可选 `authority_cursor_locked` 模式：锁定 authority-selected objective、stage、next action、constraints 与 plan refs 所构成的目标线，但不锁定解法。Agent 在当前 cursor 及直接依赖内仍可诊断问题、调整实现顺序、修复根因与直接依赖、补充必要测试、进行有限重构并验证结果。
+- 跨 cursor 必须先持久化 blocker 与证据并刷新 authority；不得静默切换到其他 Gate、组件、广泛扫描、独立文档、dogfood 或发布准备，也不得为了持续运行而制造 busywork。
+- WS023 已在隔离 ACF_HOME 与专属 worktree 中完成多轮真实 dogfood，覆盖 cursor 内推进、直接依赖修复、authority refresh、no-action handoff、duplicate wake/live owner 让行以及 challenge/reconcile/recover；默认 `mission_wide` 与可选 locked 模式的 CLI、prompt、doctor、list 和 execution policy 契约均已验证。
+- 修复窄机器合同：当 artifact handoff 未完成时，初次 `acf worktree merge --apply --json` 与后续 `acf worktree resume --apply --json` 现在都会以非零退出码返回 `ok=false`、`status=artifact_handoff_required`、`error_code=artifact_handoff_required`；完成 artifact 分类与迁移后仍可继续 resume 并正常合并。
+- 回归覆盖同一临时 Git fixture 的初次 merge、未完成 handoff 的 resume，以及 artifact 处理后的成功 resume；未扩展 worktree 生命周期功能或 CLI 参数面。
+
 ## v0.0.3.101 — 2026-09-23
 
 ### Archive index source path is now written from the same source the sync renderer reads
