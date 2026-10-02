@@ -19,6 +19,8 @@ inside one Python process, not process or machine interruption.
 from __future__ import annotations
 
 import json
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -77,6 +79,38 @@ def delete_mutation(path: Path) -> ReleaseMutation:
 
 def _unlink_path(path: Path, *, missing_ok: bool) -> None:
     path.unlink(missing_ok=missing_ok)
+
+
+def _is_redirecting_component(path: Path) -> bool:
+    """Return whether one existing path component can redirect traversal."""
+
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if is_junction is not None and is_junction():
+        return True
+    if os.name == "nt":
+        try:
+            attributes = getattr(path.lstat(), "st_file_attributes", 0)
+        except FileNotFoundError:
+            return False
+        if attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    return False
+
+
+def _assert_unredirected_target(path: Path) -> None:
+    """Reject a target if it or any existing ancestor redirects traversal."""
+
+    absolute = Path(os.path.abspath(os.fspath(path)))
+    try:
+        for component in (absolute, *absolute.parents):
+            if _is_redirecting_component(component):
+                raise ReleaseSnapshotError(path)
+    except ReleaseSnapshotError:
+        raise
+    except OSError as exc:
+        raise ReleaseSnapshotError(path) from exc
 
 
 class ReleasePlanBuilder:
@@ -152,8 +186,7 @@ class ExceptionAtomicReleaseExecutor:
         before: dict[Path, bytes | None] = {}
         for mutation in planned:
             path = Path(mutation.path)
-            if path.is_symlink():
-                raise ReleaseSnapshotError(path)
+            _assert_unredirected_target(path)
             try:
                 before[path] = self._read_bytes(path)
             except FileNotFoundError:

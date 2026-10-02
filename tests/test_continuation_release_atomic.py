@@ -279,6 +279,83 @@ class ExceptionAtomicReleaseExecutorTests(unittest.TestCase):
         self.assertEqual(broken, caught.exception.path)
         self.assertEqual([], reads)
 
+    def test_snapshot_rejects_real_symlink_ancestor_before_any_mutation(self) -> None:
+        safe = self.root / "state.json"
+        real_dir = self.root / "real"
+        linked_dir = self.root / "linked"
+        redirected = real_dir / "rounds.json"
+        safe.write_bytes(b"before state")
+        real_dir.mkdir()
+        redirected.write_bytes(b"before redirected")
+        try:
+            linked_dir.symlink_to(real_dir, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"directory symlink unavailable: {exc}")
+
+        writes: list[Path] = []
+
+        def write_bytes(path: Path, content: bytes) -> None:
+            writes.append(path)
+            continuation_release_atomic._atomic_write_bytes(path, content)
+
+        executor = continuation_release_atomic.ExceptionAtomicReleaseExecutor(write_bytes=write_bytes)
+        with self.assertRaises(continuation_release_atomic.ReleaseSnapshotError) as caught:
+            executor.execute(
+                [
+                    continuation_release_atomic.ReleaseMutation(safe, b"after state"),
+                    continuation_release_atomic.ReleaseMutation(linked_dir / "rounds.json", b"after redirected"),
+                ]
+            )
+
+        self.assertEqual(linked_dir / "rounds.json", caught.exception.path)
+        self.assertEqual([], writes)
+        self.assertEqual(b"before state", safe.read_bytes())
+        self.assertEqual(b"before redirected", redirected.read_bytes())
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction semantics")
+    def test_snapshot_rejects_windows_junction_ancestor_before_any_mutation(self) -> None:
+        safe = self.root / "state.json"
+        real_dir = self.root / "junction-target"
+        junction_dir = self.root / "junction"
+        redirected = real_dir / "rounds.json"
+        safe.write_bytes(b"before state")
+        real_dir.mkdir()
+        redirected.write_bytes(b"before redirected")
+        completed = subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", str(junction_dir), str(real_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            self.skipTest(f"junction creation unavailable: {completed.stderr or completed.stdout}")
+
+        try:
+            writes: list[Path] = []
+
+            def write_bytes(path: Path, content: bytes) -> None:
+                writes.append(path)
+                continuation_release_atomic._atomic_write_bytes(path, content)
+
+            executor = continuation_release_atomic.ExceptionAtomicReleaseExecutor(write_bytes=write_bytes)
+            with self.assertRaises(continuation_release_atomic.ReleaseSnapshotError) as caught:
+                executor.execute(
+                    [
+                        continuation_release_atomic.ReleaseMutation(safe, b"after state"),
+                        continuation_release_atomic.ReleaseMutation(
+                            junction_dir / "rounds.json", b"after redirected"
+                        ),
+                    ]
+                )
+
+            self.assertEqual(junction_dir / "rounds.json", caught.exception.path)
+            self.assertEqual([], writes)
+            self.assertEqual(b"before state", safe.read_bytes())
+            self.assertEqual(b"before redirected", redirected.read_bytes())
+        finally:
+            if junction_dir.exists():
+                junction_dir.rmdir()
+
     def test_commit_readback_failures_restore_before_images(self) -> None:
         for fault in ("wrong_write", "silent_delete", "write_read_error", "delete_read_error"):
             with self.subTest(fault=fault):
