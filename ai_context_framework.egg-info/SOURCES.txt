@@ -20,6 +20,7 @@ ai_context_framework/continuation_handoff_review.py
 ai_context_framework/continuation_inventory.py
 ai_context_framework/continuation_owner_context.py
 ai_context_framework/continuation_recovery.py
+ai_context_framework/continuation_release_atomic.py
 ai_context_framework/continuation_rounds.py
 ai_context_framework/continuation_transaction.py
 ai_context_framework/continuation_workspace.py
@@ -166,6 +167,7 @@ tests/test_continuation_execution.py
 tests/test_continuation_handoff_takeover.py
 tests/test_continuation_owner_context.py
 tests/test_continuation_owner_fixture.py
+tests/test_continuation_release_atomic.py
 tests/test_docs_retired_references.py
 tests/test_entrypoint_smoke.py
 tests/test_install_scripts.py
