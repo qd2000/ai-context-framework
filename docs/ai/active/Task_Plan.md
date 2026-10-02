@@ -40,7 +40,7 @@ Scheduled Writer 控制面可靠性增强
 
 ## 当前焦点
 
-无。
+T001
 
 ---
 
@@ -48,7 +48,7 @@ Scheduled Writer 控制面可靠性增强
 
 | ID | 状态 | 子任务 | 依赖 | 输出物 | 证据 | 下一步 |
 |---|---|---|---|---|---|---|
-| T001 | Pending | Phase A release exception-atomic hardening | 无。 | Release write-set source map, atomic plan/executor, and fault-injection tests | 无。 | Inspect release and coordination callers; implement in a dedicated worktree |
+| T001 | Active | Phase A release exception-atomic hardening | 无。 | Release write-set source map, atomic plan/executor, and fault-injection tests | WS025 exact-candidate full gate PASS；merge request 已 checkpoint 到 0f1e5ce | 记录 WS025 ready authorization → ReadyToMerge → ACF-managed merge → 收口 WS025/WS026 → Gate B0 |
 
 ---
 
