@@ -48,7 +48,7 @@ T001
 
 | ID | 状态 | 子任务 | 依赖 | 输出物 | 证据 | 下一步 |
 |---|---|---|---|---|---|---|
-| T001 | Active | Phase A release exception-atomic hardening | 无。 | Release write-set source map, atomic plan/executor, and fault-injection tests | WS025 exact-candidate full gate PASS；merge request 已 checkpoint 到 0f1e5ce | 记录 WS025 ready authorization → ReadyToMerge → ACF-managed merge → 收口 WS025/WS026 → Gate B0 |
+| T001 | Active | Phase A release exception-atomic hardening | 无。 | Release write-set source map, atomic plan/executor, and fault-injection tests | WS025 product candidate 30a6031 durable full gate PASS; governance HEAD 0f1e5ce clean; exact worktree Ready fingerprint 246c4ee...; primary-target approval rev64 is stale for source worktree; three supported exact-source approval attempts were blocked before execution by outer host safety. | Retry the supported exact-source-context Ready approval only after fresh fingerprint/ledger check; once authorized, ReadyToMerge -> ACF-managed merge -> integrated verification -> close/archive WS025/WS026 -> Gate B0. Do not rerun Phase A full suite unless product candidate changes. |
 
 ---
 
