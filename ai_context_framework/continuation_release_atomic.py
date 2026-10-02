@@ -152,6 +152,8 @@ class ExceptionAtomicReleaseExecutor:
         before: dict[Path, bytes | None] = {}
         for mutation in planned:
             path = Path(mutation.path)
+            if path.is_symlink():
+                raise ReleaseSnapshotError(path)
             try:
                 before[path] = self._read_bytes(path)
             except FileNotFoundError:

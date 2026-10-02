@@ -228,6 +228,57 @@ class ExceptionAtomicReleaseExecutorTests(unittest.TestCase):
         self.assertEqual([], writes)
         self.assertEqual(b"before", first.read_bytes())
 
+    def test_snapshot_rejects_symlink_target_before_any_mutation(self) -> None:
+        first = self.root / "state.json"
+        linked = self.root / "rounds.json"
+        first.write_bytes(b"before state")
+        linked.write_bytes(b"before linked")
+        writes: list[Path] = []
+
+        def write_bytes(path: Path, content: bytes) -> None:
+            writes.append(path)
+            continuation_release_atomic._atomic_write_bytes(path, content)
+
+        path_type = type(first)
+        real_is_symlink = path_type.is_symlink
+
+        def is_symlink(path: Path) -> bool:
+            if path == linked:
+                return True
+            return real_is_symlink(path)
+
+        executor = continuation_release_atomic.ExceptionAtomicReleaseExecutor(write_bytes=write_bytes)
+        with patch.object(path_type, "is_symlink", autospec=True, side_effect=is_symlink):
+            with self.assertRaises(continuation_release_atomic.ReleaseSnapshotError) as caught:
+                executor.execute(
+                    [
+                        continuation_release_atomic.ReleaseMutation(first, b"after state"),
+                        continuation_release_atomic.ReleaseMutation(linked, b"after linked"),
+                    ]
+                )
+
+        self.assertEqual(linked, caught.exception.path)
+        self.assertEqual([], writes)
+        self.assertEqual(b"before state", first.read_bytes())
+        self.assertEqual(b"before linked", linked.read_bytes())
+
+    def test_snapshot_rejects_broken_symlink_before_read(self) -> None:
+        broken = self.root / "lease.json"
+        reads: list[Path] = []
+
+        def read_bytes(path: Path) -> bytes:
+            reads.append(path)
+            return path.read_bytes()
+
+        path_type = type(broken)
+        with patch.object(path_type, "is_symlink", autospec=True, return_value=True):
+            executor = continuation_release_atomic.ExceptionAtomicReleaseExecutor(read_bytes=read_bytes)
+            with self.assertRaises(continuation_release_atomic.ReleaseSnapshotError) as caught:
+                executor.execute([continuation_release_atomic.delete_mutation(broken)])
+
+        self.assertEqual(broken, caught.exception.path)
+        self.assertEqual([], reads)
+
     def test_commit_readback_failures_restore_before_images(self) -> None:
         for fault in ("wrong_write", "silent_delete", "write_read_error", "delete_read_error"):
             with self.subTest(fault=fault):
