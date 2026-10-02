@@ -18,7 +18,7 @@ Active
 
 | ID | 状态 | 标题 | Owner | 写入范围 | 依赖 | 输出物 | 详情 |
 |---|---|---|---|---|---|---|---|
-| WS025 | Active | Phase A Release Exception-Atomic Hardening | Scheduled Writer | 详情(6 项) |  | 待补充。 | active/workstreams/WS025.md |
+| WS025 | ReadyToMerge | Phase A Release Exception-Atomic Hardening | Scheduled Writer | 详情(6 项) |  | 待补充。 | active/workstreams/WS025.md |
 
 ---
 
