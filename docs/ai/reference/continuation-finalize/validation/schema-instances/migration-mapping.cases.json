@@ -102,7 +102,29 @@
             "target": "preserved_generation",
             "default_if_absent": 0
           }
-        ]
+        ],
+        "default_rules": {
+          "work_selection_mode_if_absent": "mission_wide",
+          "heartbeat_interval_minutes_if_absent": "min(10,max(1,renew_interval_minutes//2))",
+          "stale_after_minutes_if_absent": "renew_interval_minutes",
+          "timing_profile_if_absent_null_or_blank": {
+            "standard": {
+              "interval_minutes": 60,
+              "lease_ttl_minutes": 120,
+              "renew_interval_minutes": 30,
+              "heartbeat_interval_minutes": 10,
+              "stale_after_minutes": 30
+            },
+            "long-running": {
+              "interval_minutes": 60,
+              "lease_ttl_minutes": 180,
+              "renew_interval_minutes": 45,
+              "heartbeat_interval_minutes": 10,
+              "stale_after_minutes": 25
+            },
+            "fallback": "legacy"
+          }
+        }
       },
       "name": "valid-versioned-mapping-v1",
       "rationale": "固定版本映射完整保留 17 个 v1 semantic fields，并显式绑定 injected migration authority。",
@@ -208,7 +230,29 @@
             "target": "preserved_generation",
             "default_if_absent": 0
           }
-        ]
+        ],
+        "default_rules": {
+          "work_selection_mode_if_absent": "mission_wide",
+          "heartbeat_interval_minutes_if_absent": "min(10,max(1,renew_interval_minutes//2))",
+          "stale_after_minutes_if_absent": "renew_interval_minutes",
+          "timing_profile_if_absent_null_or_blank": {
+            "standard": {
+              "interval_minutes": 60,
+              "lease_ttl_minutes": 120,
+              "renew_interval_minutes": 30,
+              "heartbeat_interval_minutes": 10,
+              "stale_after_minutes": 30
+            },
+            "long-running": {
+              "interval_minutes": 60,
+              "lease_ttl_minutes": 180,
+              "renew_interval_minutes": 45,
+              "heartbeat_interval_minutes": 10,
+              "stale_after_minutes": 25
+            },
+            "fallback": "legacy"
+          }
+        }
       },
       "name": "omitted-or-renamed-source-field",
       "rationale": "mapping v1 不得省略或重命名任何 source config 字段。",
@@ -307,7 +351,29 @@
         },
         "excluded_source_fields": [
           "schema_version"
-        ]
+        ],
+        "default_rules": {
+          "work_selection_mode_if_absent": "mission_wide",
+          "heartbeat_interval_minutes_if_absent": "min(10,max(1,renew_interval_minutes//2))",
+          "stale_after_minutes_if_absent": "renew_interval_minutes",
+          "timing_profile_if_absent_null_or_blank": {
+            "standard": {
+              "interval_minutes": 60,
+              "lease_ttl_minutes": 120,
+              "renew_interval_minutes": 30,
+              "heartbeat_interval_minutes": 10,
+              "stale_after_minutes": 30
+            },
+            "long-running": {
+              "interval_minutes": 60,
+              "lease_ttl_minutes": 180,
+              "renew_interval_minutes": 45,
+              "heartbeat_interval_minutes": 10,
+              "stale_after_minutes": 25
+            },
+            "fallback": "legacy"
+          }
+        }
       },
       "name": "missing-runtime-field-mapping",
       "rationale": "固定 descriptor 不得省略 control-v2 generation 映射。",

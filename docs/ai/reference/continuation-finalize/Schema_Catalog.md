@@ -8,8 +8,10 @@
 
 | 对象 | schema / domain tag | 用途 |
 |---|---|---|
+| finalize-handoff wire request | schemas/finalize-request-wire.schema.json | Authority Plan §27.1 的外部 API 输入；不是 durable envelope，也不参与 request digest |
 | typed request payload | schemas/request-payload.schema.json | 仅 handoff；digest 不包含 durable envelope |
 | handoff checkpoint | schemas/checkpoint-payload.schema.json | 完整 checkpoint 作为 request payload 子对象参与 request_digest |
+| candidate marker | schemas/candidate-marker.schema.json / acf.finalize.candidate-marker.v1 | formal operation 的 durable publication marker；绑定 package 与 guard-publication lineage |
 | guard publication lineage | schemas/guard-publication.schema.json | 候选 guard 发布前/意图/已发布的 durable 单调证明 |
 | unsigned resolution intent | schemas/resolution-intent.schema.json | 原始/当前 before-image 与 mixed target dispositions；不含 authority |
 | resolution activation package | schemas/resolution-package.schema.json | 绑定 intent/authority/plan/manifest/reservation，供 guard CAS 激活 |
@@ -54,6 +56,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | record | schema | authority / purpose |
 |---|---|---|
 | shared types | schemas/common.schema.json | ID、digest、state 与分离的运行期/terminal domain-outcome 枚举 |
+| finalize-handoff wire request | schemas/finalize-request-wire.schema.json | Authority Plan §27.1 API wire contract；checkpoint 使用原始字段形状、不含 nested schema_version；normalize 后才注入 durable checkpoint 固定版本；caller 不能直接选择 reconciling disposition |
 | handoff checkpoint | schemas/checkpoint-payload.schema.json | complete typed checkpoint input；嵌入 request 而不是另行提交 |
 | guard publication | schemas/guard-publication.schema.json | candidate marker 的 never-published positive proof 与 guard lineage |
 | control v2 | schemas/control-v2.schema.json | protocol/migration enablement；必须与 v1 不兼容 |
@@ -61,6 +64,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | v2 migration config | schemas/migration-config-v2.schema.json | config-v2.json durable configuration authority；staged revision 1, enabled revision 2 |
 | v1→v2 mapping | schemas/migration-mapping.schema.json | immutable mapping version 1；每个 v1 semantic config field exactly maps to v2 |
 | caller request | schemas/caller-request.schema.json | caller-first durable request/locator |
+| candidate marker | schemas/candidate-marker.schema.json | package + guard-publication lineage 完整后发布；其 durable presence 是 formal operation 存在性的线性化证据 |
 | original plan | schemas/original-plan.schema.json | immutable original business write plan |
 | transaction package | schemas/transaction-package.schema.json | immutable formal candidate identity + complete classified target manifest + plan/effect/workspace refs |
 | transaction guard | schemas/transaction-guard.schema.json | current task mutation gate + active plan pointer |
@@ -91,6 +95,7 @@ common.domain_outcome 可描述运行中的 blocker；terminal-receipt 与 opera
 | finalize_scope_id | SHA-256(acf.finalize.scope.v1 NUL canonical({task_instance_id,lease_id,generation,kind="finalize-handoff"}))，输出小写 64-hex |
 | operation_id | SHA-256(acf.finalize.operation.v1 NUL canonical({task_instance_id,lease_id,generation,client_request_id}))，输出小写 64-hex |
 | request_digest | 下述 Closure 精确 request-payload 投影；envelope.payload 与 decoded canonical_request_bytes_b64 必须逐字节一致 |
+| candidate_marker_digest | 下述 Closure 精确 candidate-marker 投影；排除 marker_digest/published_at |
 | original_plan_digest | original-plan 中除 plan_digest、published_at 外全部字段 |
 | resolution_plan_digest | 下述 Closure 无环链：unsigned intent → signed authority → plan；authority 不含 resolution_plan_digest |
 | target_manifest_digest | ordered target array；每项包含 ordinal/logical_target/classification/disposition/before/after/blob locator+digest |
@@ -140,12 +145,12 @@ common.domain_outcome 可描述运行中的 blocker；terminal-receipt 与 opera
   "source_config_projection_digest": {
     "domain": "acf.finalize.migration-config-content.v1",
     "fields": ["task_id", "title", "objective", "workspace_root", "expected_branch", "bootstrap_head", "workstream_id", "work_selection_mode", "timing_profile", "interval_minutes", "lease_ttl_minutes", "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy", "created_at", "updated_at"],
-    "source_record": "migration-source-control.schema.json#/$defs/control_v1",
+    "source_record": "effective control-v1 projection after mapping-v1 default_rules",
     "source_excluded": ["schema_version"]
   },
   "mapping_digest": {
     "domain": "acf.finalize.migration-mapping.v1",
-    "fields": ["schema_version", "mapping_version", "source_schema_version", "target_schema_version", "field_mappings", "runtime_field_mappings", "bound_fields", "target_constants", "excluded_source_fields"],
+    "fields": ["schema_version", "mapping_version", "source_schema_version", "target_schema_version", "field_mappings", "runtime_field_mappings", "default_rules", "bound_fields", "target_constants", "excluded_source_fields"],
     "excluded": []
   },
   "target_config_digest": {
@@ -188,7 +193,7 @@ common.domain_outcome 可描述运行中的 blocker；terminal-receipt 与 opera
 ```
 <!-- MIGRATION:DIGEST-PROJECTIONS:END -->
 
-mapping v1 将 control-v1 中恰好 17 个 semantic config 字段逐字段映射到 config-v2 同名字段；独立 runtime_field_mappings 将可选 source generation 原值映射至 control-v2.preserved_generation，source field 缺失时仅在 target 取显式常量 0，且不得改写原始 source snapshot。timing_profile 的 standard/long-running/custom/legacy 均按原值保存，migration-config-v2.schema.json 四值均接受；legacy 正向 source→target fixture 固定于 migration-config-v2.cases.json。额外绑定 migration/task identity、snapshot digest/locator、source digests 与 mapping version/digest。mapping descriptor 的完整 canonical bytes 计算 mapping_digest。config content digest 在 source 和 target 上使用同一 domain+字段次序，任何缺失、额外或不同字段均在 M2 前进入 needs_review。
+mapping v1 明确区分 raw source snapshot 与 effective config projection。raw snapshot 保留磁盘上的原始字段存在性和值，不补默认；effective projection 先按 versioned `default_rules` 复现 v1 loader 语义，再得到恰好 17 个 semantic config 字段并逐字段映射到 config-v2 同名字段。固定默认规则为：缺失 work_selection_mode→mission_wide；缺失 heartbeat→min(10,max(1,renew_interval_minutes//2))；缺失 stale_after→renew_interval_minutes；timing_profile 缺失/null/blank 时，若 effective 五项 timing 精确匹配 standard(60,120,30,10,30) 或 long-running(60,180,45,10,25) 则取对应 profile，否则取 legacy。`source_control_digest`/`source_snapshot_digest` 绑定 raw source；`source_config_projection_digest` 绑定 default normalization 后的 effective 17-field projection。M2 同时比较当前 raw v1 source 与 immutable raw snapshot，并用相同 default_rules 重算 effective projection/config digest。独立 runtime_field_mappings 将可选 source generation 原值映射至 control-v2.preserved_generation，source field 缺失时 target 取显式常量 0，且原始 source snapshot 保持不变。显式 timing_profile 的 standard/long-running/custom/legacy 均按原值保存。额外绑定 migration/task identity、snapshot digest/locator、source digests 与 mapping version/digest。mapping descriptor 的完整 canonical bytes 计算 mapping_digest。任何 raw drift、default-rule 变化或 effective config 字段不一致均在 M2 前进入 needs_review。
 
 source-control artifact 固定位于 task-local `migration/source-control.json`；v2 config authority 固定位于 `config-v2.json`。control-v2、migration intent、staged/final receipt 必须交叉绑定这两个 locator 与 digest。final receipt 从已验证 staged receipt 派生：复制除 staged schema_version、staged_receipt_digest、published_at 外的全部 typed 字段；将 schema_version 改为 acf.continuation.migration-receipt.v1，加入验证后的 staged_receipt_digest，计算最终 receipt_digest，再冻结首次 publish 的 published_at。final receipt 没有 state/revision/control.record_digest/intent.record_digest，也没有 final control 的 migration_receipt_digest。
 
@@ -225,7 +230,7 @@ staged_control_digest 绑定版本、protocol、migration/task identity、preser
 21. `resolution_candidate` 尚未激活 authority；guard 的 active_plan_kind 必须仍是 original 且 resolution_id=null，只有 CAS 到 resolution_prepared 才切换 pointer。
 22. operation-result 的 queried 与 replayed 都是 read-only：changed_files/runtime_changed_files 必须为空；计划动作列表不是实际写入。
 23. migration source snapshot、source config projection、mapping-v1、staged config、control-v2、intent 与 receipts 的 identity/digest/17 个 mapped values 必须 cross-validate；可选 v1 generation 原值（缺失→明确 default 0）进入 control-v2.preserved_generation，并受 control record digest 与 staged projection 保护。snapshot/config 在 M2 replacement 前 durable；M3 在 v1 control 被替换后只信 durable snapshot/config，不得读取 v2 当 v1 重映射。
-24. candidate marker 只有在 exact guard-publication record 预先 durable 后才存在；只有完整 not_attempted/revision=0、all-before、无 guard/receipt 才能证明 guard 从未发布。not_attempted+guard、publish_intent/published+no guard、record 遗失/损坏/异身份或 target drift 均须 needs_review，不得从 absence 推断。
+24. candidate marker 只有在 exact guard-publication record 预先 durable 后才存在；marker.guard_publication_digest 永久绑定初始 not_attempted/revision=0 projection digest，而不是后续 mutable publication record 的当前 digest。lookup/recovery 必须重建并验证该初始 projection，同时独立验证当前 publication record 的 state/revision/current digest 单调演进；revision 1/2 不重发 marker、不增加 formal operation count。只有完整 not_attempted/revision=0、all-before、无 guard/receipt 才能证明 guard 从未发布。not_attempted+guard、publish_intent/published+no guard、record 遗失/损坏/异身份或 target drift 均须 needs_review，不得从 absence 推断。
 25. owner abort、abandon-before-guard 与 restore_original_before resolution abort 使用互不替代的 proof/domain outcome；ordinary abort 只能是 prepared/original 且 commit_started=false，resolution restore-abort 保留 resolution/authority identity。receipt 后必须先 durable 写明 cleanup/index/handoff/reservation 的 not_required 或精确责任终态，才可 clear own guard；不得触碰 successor 或 revoke 原 owner-context。
 26. `continuation init --force` 是 legacy mutation entrypoint。v2-aware gate 必须在 shared task-state lock 下检查完整 protocol namespace，并先于 mkdir/write/replace/unlink；v2 authority、活动事务、活动 lease、未解决 external effect、不完整 lookup、未知/损坏状态均零 namespace 写拒绝。v2-unaware binary 若不可隔离，禁止 M2 activation。
 
@@ -296,7 +301,6 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "generation",
       "expected_head",
       "mode",
-      "target_disposition",
       "checkpoint"
     ],
     "excluded": [],
@@ -309,6 +313,12 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "request_file_locator",
       "persisted_at"
     ]
+  },
+  "candidate_marker_digest": {
+    "domain": "acf.finalize.candidate-marker.v1",
+    "source": "candidate-marker.schema.json",
+    "fields": ["schema_version", "task_instance_id", "operation_id", "transaction_epoch", "package_digest", "guard_publication_digest"],
+    "excluded": ["marker_digest", "published_at"]
   },
   "resolution_manifest_digest": {
     "domain": "acf.finalize.resolution-manifest.v1",
@@ -882,7 +892,7 @@ resolution_manifest_digest 来自 unsigned intent 的完整 targets（含 resolu
 
 resolution-current before-image 是 resolution draft 时当前 task-local canonical bytes，独立于 original before/after；recovery 只能接受 current-before 或批准的 resolution-after。preserve_current 以 current-before 为 after/no-op；restore_before 的 after 精确等于 original-before；apply_resolution_after 使用批准的显式 blob。resolution id 与 approved guard revision 进入 authority binding；active_package_digest 进入 guard CAS，package 同时绑定 exact reservation 与 effect/workspace。
 
-request_digest 的 payload 必须包含完整 typed checkpoint：status、stage、next_action、completed、constraints、supersede_constraints、evidence_refs、open_questions、resolve_open_questions、plan_refs、verification 全字段随 request 一同 canonicalize；status/stage/next_action 的 null 表示保留 current value，列表必须显式提供且空列表表示本次无修改；不接受旧的根级 checkpoint 子集或单独 checkpoint mode。request envelope 的 base64 decoded bytes 必须恰好为该 payload 的 canonical encoding；domain 不放入 base64，仅在 hashing 时前缀 domain+NUL。finalize scope/operation identity 沿用既有 typed vectors。canonical_result_digest 是 receipt 终态语义；当前 observation/查询 exit/cleanup 进度/后继 owner 不改变历史 digest。
+request_digest 的 payload 必须包含完整 typed checkpoint：status、stage、next_action、completed、constraints、supersede_constraints、evidence_refs、open_questions、resolve_open_questions、plan_refs、verification 全字段随 request 一同 canonicalize；status/stage/next_action 的 null 表示保留 current value，列表必须显式提供且空列表表示本次无修改；不接受旧的根级 checkpoint 子集或单独 checkpoint mode。Authority Plan §27.1 的 finalize-request wire 先确定性 normalize：expected_lease_id→lease_id、expected_generation→generation，并由当前已选 task authority 填充 task_instance_id/task_id；caller 不能提供 target_disposition，也不能直接选择 released_to_reconciling。normalized durable request payload 因此同样不含 target_disposition；后续 running/reconciling terminal outcome 由 fresh state/effect/resolution 协议决定，不改变 caller request identity。request envelope 的 base64 decoded bytes 必须恰好为该 payload 的 canonical encoding；domain 不放入 base64，仅在 hashing 时前缀 domain+NUL。finalize scope/operation identity 沿用既有 typed vectors。canonical_result_digest 是 receipt 终态语义；当前 observation/查询 exit/cleanup 进度/后继 owner 不改变历史 digest。
 
 workspace-components 的 entries_from 只换名为 entries；entry_fields 是每个 entry 精确字段，不得漏 staged/unstaged。各 array 按 path 的 Unicode scalar 顺序排序；index_stage 再按 stage；rename_copy 按 source,destination,kind 排序。重复路径（index 允许同 path 不同 stage）/Windows case-fold alias/未知模式/不稳定样本 fail closed。file content digest 为 SHA-256(acf.finalize.workspace-content.v1 ASCII || NUL || exact file bytes)，symlink target 不跟随链接；其 target string 原样 canonical，不 normalize。HEAD 与 snapshot_version 纳入最终 workspace-fingerprint 投影；其余仅已列七个 component digest，排除 fingerprint_digest/sampled_at。changed_during_sample 不生成可用 fingerprint。
 

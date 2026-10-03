@@ -21,7 +21,7 @@ CONFIG_FIELDS = ["task_id", "title", "objective", "workspace_root", "expected_br
     "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy",
     "created_at", "updated_at"]
 MAPPING_FIELDS = ["schema_version", "mapping_version", "source_schema_version", "target_schema_version",
-    "field_mappings", "runtime_field_mappings", "bound_fields", "target_constants", "excluded_source_fields"]
+    "field_mappings", "runtime_field_mappings", "default_rules", "bound_fields", "target_constants", "excluded_source_fields"]
 RECEIPT_FIELDS = ["schema_version", "migration_id", "task_instance_id", "source_control_digest",
     "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest",
     "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
@@ -31,6 +31,18 @@ MAPPED_FIELDS = [{"source": field, "target": field} for field in CONFIG_FIELDS]
 BOUND_FIELDS = ["migration_id", "task_instance_id", "source_snapshot_digest", "source_snapshot_locator",
     "source_control_digest", "source_config_projection_digest", "mapping_version", "mapping_digest"]
 RUNTIME_FIELD_MAPPINGS = [{"source": "generation", "target": "preserved_generation", "default_if_absent": 0}]
+DEFAULT_RULES = {
+    "work_selection_mode_if_absent": "mission_wide",
+    "heartbeat_interval_minutes_if_absent": "min(10,max(1,renew_interval_minutes//2))",
+    "stale_after_minutes_if_absent": "renew_interval_minutes",
+    "timing_profile_if_absent_null_or_blank": {
+        "standard": {"interval_minutes": 60, "lease_ttl_minutes": 120, "renew_interval_minutes": 30,
+                     "heartbeat_interval_minutes": 10, "stale_after_minutes": 30},
+        "long-running": {"interval_minutes": 60, "lease_ttl_minutes": 180, "renew_interval_minutes": 45,
+                         "heartbeat_interval_minutes": 10, "stale_after_minutes": 25},
+        "fallback": "legacy",
+    },
+}
 SPECS = {
     "source_control_digest": {
         "domain": "acf.finalize.migration-source-control.v1",
@@ -44,7 +56,7 @@ SPECS = {
         "excluded": ["source_snapshot_digest"]},
     "source_config_projection_digest": {
         "domain": "acf.finalize.migration-config-content.v1", "fields": CONFIG_FIELDS,
-        "source_record": "migration-source-control.schema.json#/$defs/control_v1",
+        "source_record": "effective control-v1 projection after mapping-v1 default_rules",
         "source_excluded": ["schema_version"]},
     "mapping_digest": {
         "domain": "acf.finalize.migration-mapping.v1", "fields": MAPPING_FIELDS, "excluded": []},
@@ -173,6 +185,7 @@ def mapping_descriptor():
         "target_schema_version": "acf.continuation.config.v2",
         "field_mappings": copy.deepcopy(MAPPED_FIELDS),
         "runtime_field_mappings": copy.deepcopy(RUNTIME_FIELD_MAPPINGS),
+        "default_rules": copy.deepcopy(DEFAULT_RULES),
         "bound_fields": list(BOUND_FIELDS),
         "target_constants": {"config_locator": "config-v2.json", "config_state": "staged", "revision": 1},
         "excluded_source_fields": ["schema_version"],
@@ -218,14 +231,35 @@ def make_snapshot(source=None, migration_id="m-1", task_instance_id="t-1"):
     return snapshot
 
 
+def effective_config(source, descriptor=None):
+    descriptor = descriptor or mapping_descriptor()
+    assert descriptor == mapping_descriptor()
+    allowed = set(CONFIG_FIELDS) | {"schema_version", "generation"}
+    required = allowed - {"generation", "work_selection_mode", "heartbeat_interval_minutes", "stale_after_minutes", "timing_profile"}
+    assert set(source) <= allowed and required <= set(source)
+    result = {field: source[field] for field in CONFIG_FIELDS if field in source}
+    result.setdefault("work_selection_mode", "mission_wide")
+    result.setdefault("heartbeat_interval_minutes", min(10, max(1, source["renew_interval_minutes"] // 2)))
+    result.setdefault("stale_after_minutes", source["renew_interval_minutes"])
+    profile = source.get("timing_profile")
+    if profile is None or (isinstance(profile, str) and not profile.strip()):
+        timing = {field: result[field] for field in ("interval_minutes", "lease_ttl_minutes", "renew_interval_minutes",
+                                                     "heartbeat_interval_minutes", "stale_after_minutes")}
+        profiles = descriptor["default_rules"]["timing_profile_if_absent_null_or_blank"]
+        profile = next((name for name in ("standard", "long-running") if timing == profiles[name]), profiles["fallback"])
+    result["timing_profile"] = profile
+    assert set(result) == set(CONFIG_FIELDS)
+    return result
+
+
 def mapped_values(source, descriptor=None):
     descriptor = descriptor or mapping_descriptor()
     assert descriptor == mapping_descriptor()
-    assert set(source) in (set(CONFIG_FIELDS) | {"schema_version"}, set(CONFIG_FIELDS) | {"schema_version", "generation"})
+    effective = effective_config(source, descriptor)
     result = {}
     for pair in descriptor["field_mappings"]:
-        assert pair["source"] in source and pair["target"] not in result
-        result[pair["target"]] = source[pair["source"]]
+        assert pair["source"] in effective and pair["target"] not in result
+        result[pair["target"]] = effective[pair["source"]]
     assert set(result) == set(CONFIG_FIELDS)
     return result
 
@@ -248,7 +282,7 @@ def make_config(snapshot, state="staged", revision=1):
         "source_snapshot_digest": snapshot["source_snapshot_digest"],
         "source_snapshot_locator": snapshot["source_snapshot_locator"],
         "source_control_digest": snapshot["source_control_digest"],
-        "source_config_projection_digest": digest("source_config_projection_digest", snapshot["source_control"]),
+        "source_config_projection_digest": digest("source_config_projection_digest", effective_config(snapshot["source_control"], descriptor)),
         "mapping_version": 1,
         "mapping_digest": digest("mapping_digest", descriptor),
         "config_state": state,
@@ -343,7 +377,9 @@ def verify_artifact_chain(snapshot, config):
     assert snapshot["source_snapshot_digest"] == digest("source_snapshot_digest", snapshot)
     source = snapshot["source_control"]
     assert source["schema_version"] == "acf.continuation.control.v1"
-    assert set(source) in (set(CONFIG_FIELDS) | {"schema_version"}, set(CONFIG_FIELDS) | {"schema_version", "generation"})
+    allowed = set(CONFIG_FIELDS) | {"schema_version", "generation"}
+    required = allowed - {"generation", "work_selection_mode", "heartbeat_interval_minutes", "stale_after_minutes", "timing_profile"}
+    assert set(source) <= allowed and required <= set(source)
     descriptor = mapping_descriptor()
     assert config["mapping_version"] == descriptor["mapping_version"]
     assert config["mapping_digest"] == digest("mapping_digest", descriptor)
@@ -355,7 +391,7 @@ def verify_artifact_chain(snapshot, config):
     assert config["source_snapshot_digest"] == snapshot["source_snapshot_digest"]
     assert config["source_snapshot_locator"] == snapshot["source_snapshot_locator"]
     assert config["source_control_digest"] == snapshot["source_control_digest"]
-    source_projection = digest("source_config_projection_digest", source)
+    source_projection = digest("source_config_projection_digest", effective_config(source, descriptor))
     target_projection = digest("target_config_digest", actual_values)
     assert config["source_config_projection_digest"] == source_projection
     assert config["target_config_digest"] == target_projection == source_projection
@@ -392,7 +428,7 @@ def records_for_vectors():
     return {
         "source_control_digest": snapshot,
         "source_snapshot_digest": snapshot,
-        "source_config_projection_digest": snapshot["source_control"],
+        "source_config_projection_digest": effective_config(snapshot["source_control"]),
         "mapping_digest": mapping_descriptor(),
         "target_config_digest": config,
         "staged_control_digest": control,
@@ -466,7 +502,7 @@ def assert_m3_expected(expected, control, intent, config, source_snapshot, recei
     assert control["target_config_digest"] == intent["target_config_digest"] == config["target_config_digest"]
     assert control["target_config_locator"] == intent["target_config_locator"] == config["config_locator"]
     assert intent["source_control_digest"] == config["source_control_digest"] == source_snapshot["source_control_digest"]
-    assert intent["source_config_projection_digest"] == config["source_config_projection_digest"] == digest("source_config_projection_digest", source_snapshot["source_control"])
+    assert intent["source_config_projection_digest"] == config["source_config_projection_digest"] == digest("source_config_projection_digest", effective_config(source_snapshot["source_control"]))
     assert intent["mapping_version"] == config["mapping_version"] == 1
     assert intent["mapping_digest"] == config["mapping_digest"] == digest("mapping_digest", mapping_descriptor())
     assert mapped == {field: config[field] for field in CONFIG_FIELDS}
@@ -662,8 +698,9 @@ class MigrationContractRegression(unittest.TestCase):
                 self.assertEqual(len(expected_fields), len(set(expected_fields)))
         source_control = schema("migration-source-control")["$defs"]["control_v1"]
         self.assertEqual(set(CONFIG_FIELDS + SPECS["source_config_projection_digest"]["source_excluded"] + ["generation"]), set(source_control["properties"]))
-        self.assertNotIn("generation", source_control["required"])
-        self.assertEqual(source_control["properties"]["timing_profile"]["enum"], ["standard", "long-running", "custom", "legacy"])
+        for optional in ("generation", "work_selection_mode", "heartbeat_interval_minutes", "stale_after_minutes", "timing_profile"):
+            self.assertNotIn(optional, source_control["required"])
+        self.assertIn({"enum": ["standard", "long-running", "custom", "legacy"]}, source_control["properties"]["timing_profile"]["anyOf"])
         target_config = schema("migration-config-v2")
         target_spec = SPECS["target_config_digest"]
         self.assertEqual(set(target_spec["fields"] + target_spec["target_excluded"]), set(target_config["properties"]))
@@ -836,7 +873,7 @@ class MigrationContractRegression(unittest.TestCase):
         self.assertEqual(source_fixture["timing_profile"], "legacy")
         self.assertEqual(mapped_values(source_fixture), {field: target_fixture[field] for field in CONFIG_FIELDS})
         self.assertEqual(target_fixture["timing_profile"], "legacy")
-        self.assertEqual(digest("source_config_projection_digest", source_fixture), target_fixture["source_config_projection_digest"])
+        self.assertEqual(digest("source_config_projection_digest", effective_config(source_fixture)), target_fixture["source_config_projection_digest"])
         self.assertEqual(digest("target_config_digest", {field: target_fixture[field] for field in CONFIG_FIELDS}), target_fixture["target_config_digest"])
         self.assertEqual(target_fixture["source_config_projection_digest"], target_fixture["target_config_digest"])
         legacy_control = make_control(legacy_snapshot, legacy_config)
@@ -876,10 +913,37 @@ class MigrationContractRegression(unittest.TestCase):
             immutable_create_if_absent(prematurely_enabled, config, "config_record_digest",
                                        ("migration_id", "task_instance_id", "config_locator"))
 
-        missing = copy.deepcopy(source_snapshot)
-        del missing["source_control"]["heartbeat_interval_minutes"]
-        with self.assertRaises(AssertionError):
-            verify_artifact_chain(missing, config)
+        defaulted = sample_source()
+        for field in ("work_selection_mode", "heartbeat_interval_minutes", "stale_after_minutes", "timing_profile", "generation"):
+            defaulted.pop(field, None)
+        defaulted_snapshot = make_snapshot(defaulted, migration_id="mig-defaults", task_instance_id="task-defaults")
+        defaulted_config = make_config(defaulted_snapshot)
+        self.assertTrue(all(field not in defaulted_snapshot["source_control"] for field in
+                            ("work_selection_mode", "heartbeat_interval_minutes", "stale_after_minutes", "timing_profile", "generation")))
+        self.assertEqual(defaulted_config["work_selection_mode"], "mission_wide")
+        self.assertEqual(defaulted_config["heartbeat_interval_minutes"], 10)
+        self.assertEqual(defaulted_config["stale_after_minutes"], defaulted["renew_interval_minutes"])
+        self.assertEqual(defaulted_config["timing_profile"], "legacy")
+        self.assertEqual(make_control(defaulted_snapshot, defaulted_config)["preserved_generation"], 0)
+        self.assertEqual(defaulted_config["source_config_projection_digest"],
+                         digest("source_config_projection_digest", effective_config(defaulted)))
+        self.assertEqual(defaulted_config["source_config_projection_digest"], defaulted_config["target_config_digest"])
+        verify_artifact_chain(defaulted_snapshot, defaulted_config)
+
+        standard = sample_source()
+        standard.update(interval_minutes=60, lease_ttl_minutes=120, renew_interval_minutes=30)
+        for field in ("heartbeat_interval_minutes", "stale_after_minutes", "timing_profile"):
+            standard.pop(field, None)
+        standard_config = make_config(make_snapshot(standard, migration_id="mig-standard", task_instance_id="task-standard"))
+        self.assertEqual((standard_config["heartbeat_interval_minutes"], standard_config["stale_after_minutes"], standard_config["timing_profile"]),
+                         (10, 30, "standard"))
+
+        default_intent = make_intent(make_staged_receipt(defaulted_snapshot, defaulted_config,
+                                                          make_control(defaulted_snapshot, defaulted_config)))
+        after_m2 = m2_replace(defaulted, defaulted_snapshot, defaulted_config, default_intent)
+        recovered_defaults = m3_complete_from_authorities(after_m2, default_intent, defaulted_config, defaulted_snapshot)
+        self.assertEqual(recovered_defaults[2]["work_selection_mode"], "mission_wide")
+        self.assertEqual(recovered_defaults[2]["timing_profile"], "legacy")
         omitted_mapping = mapping_descriptor()
         omitted_mapping["field_mappings"].pop()
         with self.assertRaises(AssertionError):

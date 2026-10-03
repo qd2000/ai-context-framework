@@ -54,21 +54,18 @@
           "expected_branch": "feature/custom-config",
           "bootstrap_head": "0123456789abcdef0123456789abcdef01234567",
           "workstream_id": "WS-custom",
-          "work_selection_mode": "authority_cursor_locked",
-          "timing_profile": "custom",
           "interval_minutes": 17,
           "lease_ttl_minutes": 97,
           "renew_interval_minutes": 29,
-          "stale_after_minutes": 41,
           "history_policy": "local_first",
           "created_at": "2026-10-02T08:00:00Z",
           "updated_at": "2026-10-03T09:00:00Z"
         },
         "source_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       },
-      "name": "missing-source-config-field",
-      "rationale": "快照不得遗漏 heartbeat_interval_minutes；v1 typed source 必须完整。",
-      "expected_valid": false
+      "name": "valid-loader-defaulted-source-fields-absent",
+      "rationale": "合法旧 v1 control 可缺省 work_selection_mode、heartbeat/stale timing 与 timing_profile；raw snapshot 保持字段缺失，由 mapping-v1 default_rules 计算 effective config。",
+      "expected_valid": true
     },
     {
       "instance": {

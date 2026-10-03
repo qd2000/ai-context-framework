@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "finalize-request-wire.schema.json",
+  "title": "ACF Finalize-Handoff v1 API request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "client_request_id",
+    "mode",
+    "expected_lease_id",
+    "expected_generation",
+    "expected_head",
+    "checkpoint"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.finalize-request.v1"},
+    "client_request_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "mode": {"const": "handoff"},
+    "expected_lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "expected_generation": {"type": "integer", "minimum": 0},
+    "expected_head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+    "checkpoint": {"$ref": "#/$defs/checkpoint_wire"}
+  },
+  "$defs": {
+    "text_list": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 4096}
+    },
+    "checkpoint_wire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "stage", "next_action", "completed", "constraints", "supersede_constraints", "evidence_refs", "open_questions", "resolve_open_questions", "plan_refs", "verification"],
+      "properties": {
+        "status": {"anyOf": [{"enum": ["ready", "running", "waiting_external", "reconciling", "blocked_human", "paused", "done"]}, {"type": "null"}]},
+        "stage": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
+        "next_action": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
+        "completed": {"$ref": "#/$defs/text_list"},
+        "constraints": {"$ref": "#/$defs/text_list"},
+        "supersede_constraints": {"$ref": "#/$defs/text_list"},
+        "evidence_refs": {"$ref": "#/$defs/text_list"},
+        "open_questions": {"$ref": "#/$defs/text_list"},
+        "resolve_open_questions": {"$ref": "#/$defs/text_list"},
+        "plan_refs": {"$ref": "#/$defs/text_list"},
+        "verification": {"$ref": "#/$defs/text_list"}
+      }
+    }
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "schema": "resolution-reauthorization.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid-exact-plan-reauthorization",
+      "rationale": "Fresh authority is bound to the existing resolution identity, active plan/package, guard revision and effect snapshot.",
+      "expected_valid": true,
+      "instance": {
+        "schema_version": "acf.continuation.resolution-reauthorization.v1",
+        "reauthorization_id": "reauth-1",
+        "task_instance_id": "task-1",
+        "operation_id": "operation-1",
+        "transaction_epoch": "epoch-1",
+        "resolution_id": "resolution-1",
+        "original_authority_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fresh_authority_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "resolution_intent_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "resolution_manifest_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "resolution_plan_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "resolution_package_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "active_plan_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "active_package_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+        "expected_guard_revision": 2,
+        "workspace_fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+        "effect_snapshot_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+        "reason": "authority_expired",
+        "issued_at": "2026-10-04T00:00:00Z",
+        "expires_at": null,
+        "reauthorization_digest": "5555555555555555555555555555555555555555555555555555555555555555",
+        "published_at": "2026-10-04T00:00:01Z"
+      }
+    },
+    {
+      "name": "unsupported-reauthorization-reason",
+      "rationale": "Only authority expiry, revocation, or credential epoch change can trigger this exact-plan reauthorization record.",
+      "expected_valid": false,
+      "instance": {
+        "schema_version": "acf.continuation.resolution-reauthorization.v1",
+        "reauthorization_id": "reauth-1",
+        "task_instance_id": "task-1",
+        "operation_id": "operation-1",
+        "transaction_epoch": "epoch-1",
+        "resolution_id": "resolution-1",
+        "original_authority_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fresh_authority_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "resolution_intent_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "resolution_manifest_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "resolution_plan_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "resolution_package_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "active_plan_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "active_package_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+        "expected_guard_revision": 2,
+        "workspace_fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+        "effect_snapshot_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+        "reason": "manual_override",
+        "issued_at": "2026-10-04T00:00:00Z",
+        "expires_at": null,
+        "reauthorization_digest": "5555555555555555555555555555555555555555555555555555555555555555",
+        "published_at": "2026-10-04T00:00:01Z"
+      }
+    },
+    {
+      "name": "missing-active-package-binding",
+      "rationale": "A reauthorization must bind the exact package currently activated by the transaction guard.",
+      "expected_valid": false,
+      "instance": {
+        "schema_version": "acf.continuation.resolution-reauthorization.v1",
+        "reauthorization_id": "reauth-1",
+        "task_instance_id": "task-1",
+        "operation_id": "operation-1",
+        "transaction_epoch": "epoch-1",
+        "resolution_id": "resolution-1",
+        "original_authority_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fresh_authority_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "resolution_intent_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "resolution_manifest_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "resolution_plan_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "resolution_package_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "active_plan_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+        "expected_guard_revision": 2,
+        "workspace_fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+        "effect_snapshot_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+        "reason": "authority_expired",
+        "issued_at": "2026-10-04T00:00:00Z",
+        "expires_at": null,
+        "reauthorization_digest": "5555555555555555555555555555555555555555555555555555555555555555",
+        "published_at": "2026-10-04T00:00:01Z"
+      }
+    }
+  ]
+}

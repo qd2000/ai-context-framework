@@ -118,7 +118,7 @@ def resolution_release(targets, facts):
 def request_envelope(value, request_spec):
     payload = value["payload"]
     assert payload["mode"] == "handoff"
-    assert payload["target_disposition"] in ("release_to_running_handoff", "release_to_reconciling")
+    assert "target_disposition" not in payload
     assert set(payload) == set(request_spec["fields"])
     assert base64.b64decode(value["canonical_request_bytes_b64"], validate=True) == canonical(payload).encode("utf-8")
     assert value["request_digest"] == digest(request_spec, payload)
@@ -265,6 +265,10 @@ class ClosureRegression(unittest.TestCase):
         self.assertIn("payload", schema("caller-request")["required"], "H4: typed payload/envelope still conflated")
         payload = schema("request-payload")
         self.assertEqual(payload["properties"]["mode"], {"const": "handoff"})
+        self.assertNotIn("target_disposition", payload["properties"])
+        wire_request = schema("finalize-request-wire")
+        self.assertEqual(wire_request["properties"]["mode"], {"const": "handoff"})
+        self.assertNotIn("target_disposition", wire_request["properties"])
         checkpoint = schema("checkpoint-payload")
         checkpoint_fields = ["schema_version", "status", "stage", "next_action", "completed", "constraints",
                              "supersede_constraints", "evidence_refs", "open_questions", "resolve_open_questions",
@@ -280,6 +284,22 @@ class ClosureRegression(unittest.TestCase):
         self.assertEqual(set(ss["request_digest"]["fields"]), set(payload["required"]))
         self.assertIn("checkpoint", ss["request_digest"]["fields"])
         req = fixture("request-payload")
+        wire_req = fixture("finalize-request-wire")
+        self.assertNotIn("schema_version", wire_req["checkpoint"])
+        normalized_checkpoint = dict(wire_req["checkpoint"])
+        normalized_checkpoint["schema_version"] = checkpoint["properties"]["schema_version"]["const"]
+        normalized = {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-1",
+            "task_id": "task-1",
+            "client_request_id": wire_req["client_request_id"],
+            "lease_id": wire_req["expected_lease_id"],
+            "generation": wire_req["expected_generation"],
+            "expected_head": wire_req["expected_head"],
+            "mode": wire_req["mode"],
+            "checkpoint": normalized_checkpoint,
+        }
+        self.assertEqual(normalized, req)
         envelope = fixture("caller-request")
         request_envelope(envelope, ss["request_digest"])
         request_envelope(dict(envelope, persisted_at="different", request_file_locator="continuation/other.json"), ss["request_digest"])
@@ -592,6 +612,41 @@ class ClosureRegression(unittest.TestCase):
         self.assertIn("aborted**", transitions["resolution_committing"])
         self.assertNotIn("aborted*", transitions["needs_recovery"], "P1: recovery state exposes ordinary abort")
         self.assertNotIn("aborted*", transitions["needs_review"], "P1: review state exposes ordinary abort")
+
+    def test_17_wire_normalization_and_frozen_marker_publication_binding(self):
+        wire_schema = schema("finalize-request-wire")
+        checkpoint_wire = wire_schema["$defs"]["checkpoint_wire"]
+        self.assertNotIn("schema_version", checkpoint_wire["properties"])
+        self.assertNotIn("schema_version", checkpoint_wire["required"])
+        wire_cases = json.loads(read(BASE + "validation/schema-instances/finalize-request-wire.cases.json", True))["cases"]
+        raw = next(c for c in wire_cases if c["name"] == "authority-plan-v1")
+        self.assertTrue(raw["expected_valid"])
+        self.assertNotIn("schema_version", raw["instance"]["checkpoint"])
+        preversioned = next(c for c in wire_cases if c["name"] == "caller-cannot-pre-normalize-checkpoint-version")
+        self.assertFalse(preversioned["expected_valid"])
+        normalized_checkpoint = dict(raw["instance"]["checkpoint"], schema_version="acf.continuation.checkpoint-payload.v1")
+        self.assertEqual(set(normalized_checkpoint), set(schema("checkpoint-payload")["required"]))
+
+        marker = fixture("candidate-marker")
+        publication_cases = json.loads(read(BASE + "validation/schema-instances/guard-publication.cases.json", True))["cases"]
+        records = {c["name"]: c["instance"] for c in publication_cases}
+        spec = specs()["guard_publication_digest"]
+        initial = records["not-attempted-before-marker"]
+        self.assertEqual(marker["guard_publication_digest"], digest(spec, initial))
+        for name in ("publish-intent-before-guard", "published-guard-bound"):
+            current = records[name]
+            self.assertNotEqual(digest(spec, current), marker["guard_publication_digest"])
+            rebuilt_initial = dict(initial,
+                                   task_instance_id=current["task_instance_id"],
+                                   operation_id=current["operation_id"],
+                                   transaction_epoch=current["transaction_epoch"],
+                                   package_digest=current["package_digest"])
+            self.assertEqual(digest(spec, rebuilt_initial), marker["guard_publication_digest"])
+        bad_marker = dict(marker, guard_publication_digest="0" * 64)
+        self.assertNotEqual(bad_marker["guard_publication_digest"], digest(spec, initial))
+        protocol = read(BASE + "Protocol_State_Machine.md")
+        self.assertIn("永久冻结为这一初始 not_attempted/revision=0 record_digest", protocol)
+        self.assertIn("不得重新发布 marker，也不得增加 formal_operation_count", protocol)
 
     def test_12_activated_resolution_review_recovery_reachability(self):
         text = read(BASE + "Protocol_State_Machine.md")

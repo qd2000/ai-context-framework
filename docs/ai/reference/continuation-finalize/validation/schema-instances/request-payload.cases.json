@@ -15,7 +15,6 @@
         "generation": 7,
         "expected_head": "1111111111111111111111111111111111111111",
         "mode": "handoff",
-        "target_disposition": "release_to_reconciling",
         "checkpoint": {
           "schema_version": "acf.continuation.checkpoint-payload.v1",
           "status": "ready",
@@ -50,7 +49,7 @@
       }
     },
     {
-      "name": "targeted-invalid",
+      "name": "checkpoint-mode-invalid",
       "expected_valid": false,
       "rationale": "checkpoint/checkpoint_only 不是 v2 handoff mode，且 payload 必须内嵌完整 checkpoint。",
       "instance": {
@@ -62,7 +61,6 @@
         "generation": 7,
         "expected_head": "1111111111111111111111111111111111111111",
         "mode": "checkpoint",
-        "target_disposition": "checkpoint_only",
         "checkpoint": {
           "schema_version": "acf.continuation.checkpoint-payload.v1",
           "status": "ready",
@@ -93,6 +91,36 @@
           "verification": [
             "all checkpoint fields are typed and included in request identity."
           ]
+        }
+      }
+    },
+    {
+      "name": "caller-disposition-invalid",
+      "expected_valid": false,
+      "rationale": "target_disposition 不是 normalized durable request identity；caller 不得直接选择 reconciling。",
+      "instance": {
+        "schema_version": "acf.continuation.request-payload.v1",
+        "task_instance_id": "task-1",
+        "task_id": "task-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "mode": "handoff",
+        "target_disposition": "release_to_reconciling",
+        "checkpoint": {
+          "schema_version": "acf.continuation.checkpoint-payload.v1",
+          "status": "ready",
+          "stage": "contract-review",
+          "next_action": "Resolve the two cited review items.",
+          "completed": ["Gate B0 contract reviewed."],
+          "constraints": ["preserve unrelated work", "old deadline"],
+          "supersede_constraints": ["old deadline"],
+          "evidence_refs": ["validation/whole-gate-review.md#checkpoint"],
+          "open_questions": ["which runner owns the task?"],
+          "resolve_open_questions": ["which runner owns the task?"],
+          "plan_refs": ["ADR-0008#decision"],
+          "verification": ["all checkpoint fields are typed and included in request identity."]
         }
       }
     }

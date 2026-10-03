@@ -16,7 +16,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "acf.continuation.finalize-request.v1"
+      "const": "acf.continuation.caller-request-envelope.v1"
     },
     "payload": {
       "$ref": "request-payload.schema.json"

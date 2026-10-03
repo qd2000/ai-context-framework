@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "resolution-reauthorization.schema.json",
+  "title": "ACF Activated Resolution Exact-Plan Reauthorization v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "reauthorization_id", "task_instance_id", "operation_id", "transaction_epoch",
+    "resolution_id", "original_authority_digest", "fresh_authority_digest", "resolution_intent_digest",
+    "resolution_manifest_digest", "resolution_plan_digest", "resolution_package_digest", "active_plan_digest",
+    "active_package_digest", "expected_guard_revision", "workspace_fingerprint", "effect_snapshot_digest",
+    "reason", "issued_at", "expires_at", "reauthorization_digest", "published_at"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.resolution-reauthorization.v1"},
+    "reauthorization_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "resolution_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "original_authority_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "fresh_authority_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_intent_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_manifest_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_package_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "active_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "active_package_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "expected_guard_revision": {"type": "integer", "minimum": 1},
+    "workspace_fingerprint": {"$ref": "common.schema.json#/$defs/digest"},
+    "effect_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "reason": {"enum": ["authority_expired", "authority_revoked", "credential_epoch_changed"]},
+    "issued_at": {"$ref": "common.schema.json#/$defs/timestamp"},
+    "expires_at": {"anyOf": [{"$ref": "common.schema.json#/$defs/timestamp"}, {"type": "null"}]},
+    "reauthorization_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  }
+}

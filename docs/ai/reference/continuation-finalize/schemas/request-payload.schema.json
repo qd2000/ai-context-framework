@@ -13,7 +13,6 @@
     "generation",
     "expected_head",
     "mode",
-    "target_disposition",
     "checkpoint"
   ],
   "properties": {
@@ -42,12 +41,6 @@
     },
     "mode": {
       "const": "handoff"
-    },
-    "target_disposition": {
-      "enum": [
-        "release_to_running_handoff",
-        "release_to_reconciling"
-      ]
     },
     "checkpoint": {"$ref": "checkpoint-payload.schema.json"}
   }

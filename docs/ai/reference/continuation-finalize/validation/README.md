@@ -47,7 +47,7 @@ $LASTEXITCODE
 $LASTEXITCODE
 ```
 
-[schema-instances/](schema-instances/) 内每个 `*.cases.json` 都包含可审阅的完整 instance、明确 expected_valid 和针对具体约束的 rationale；harness 不改写 fixture。当前 30 个 concrete record schema 均须有正例和针对性反例，新增/缺失 schema 或 fixture 会失败。common 只作为共享 `$defs` 验证，由单独 adapter 引用真实定义，绝不作为 concrete record 计数。另有 prefixItems/items=false 的三项 dialect 探针。解析、编译、引用失败不算反例通过。覆盖矩阵、执行结果与限制见 [Schema_Instance_Evidence.md](Schema_Instance_Evidence.md)。
+[schema-instances/](schema-instances/) 内每个 `*.cases.json` 都包含可审阅的完整 instance、明确 expected_valid 和针对具体约束的 rationale；harness 不改写 fixture。当前 33 个 concrete record schema 均须有正例和针对性反例，新增/缺失 schema 或 fixture 会失败，其中 resolution-reauthorization 包含 exact-plan 有效绑定及 reason/required-binding 反例。common 只作为共享 `$defs` 验证，由单独 adapter 引用真实定义，绝不作为 concrete record 计数。另有 prefixItems/items=false 的三项 dialect 探针。解析、编译、引用失败不算反例通过。覆盖矩阵、执行结果与限制见 [Schema_Instance_Evidence.md](Schema_Instance_Evidence.md)。
 
 present no-op locator 修复起点为 `9684b68318ea4c4ca5e17fba92b24fff8eedbdfb`。同一 harness 从既有 `transaction-package/valid-preserve-present-optional` 在内存中确定性派生 original plan、resolution intent 和 final plan，保留 original present→present、相同 digest、null after locator；逐字段校验 original before/after 精确复制及 intent→plan 内容相同。另覆盖 original no-op 后 resolution 真正写入的合法形状；original 的 present-before/same-digest write 与 absent-before write、resolution 自身的 present 写入，缺失或 null locator/digest 都必须拒绝。复制 real original write 时丢 locator、final plan 补造 no-op locator 由跨记录断言拒绝，不能从 resolution disposition 推断 original disposition。原 schema 下先运行新增回归，恰好 intent/plan 两个合法 no-op 正例失败（exit=1）；修复后 156 个静态实例 + 40 个派生实例、5 个复制断言、3 个 dialect 探针通过（exit=0）。这些是有界合同证据，不验证记录的签名真实性或新增真实事务执行。
 
@@ -64,7 +64,7 @@ uv run python docs/ai/reference/continuation-finalize/validation/closure_contrac
 uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py --baseline-ref 037fe213f219d3f4af1dd00e6e9d54762f1a485e
 ```
 
-当前正控预期 16 tests / exit=0；037fe21 历史只读负控覆盖原九项缺陷，eca72cab followup-only 负控捕获 guard/cleanup 两项，普通 abort transition assertion 检查新限制；不 checkout、不删除 WIP。23 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 30 concrete schemas + common defs / 241 instances + 5 copy assertions + 3 probes；不替代其余跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
+当前正控预期 17 tests / exit=0；037fe21 历史只读负控覆盖原九项缺陷，eca72cab followup-only 负控捕获 guard/cleanup 两项，普通 abort transition assertion 检查新限制；不 checkout、不删除 WIP。24 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 33 concrete schemas + common defs / 250 instances + 5 copy assertions + 3 probes；不替代其余跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
 
 ## Migration config authority recovery
 

@@ -19,7 +19,7 @@
     "control_v1": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "task_id", "title", "objective", "workspace_root", "expected_branch", "bootstrap_head", "workstream_id", "work_selection_mode", "timing_profile", "interval_minutes", "lease_ttl_minutes", "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy", "created_at", "updated_at"],
+      "required": ["schema_version", "task_id", "title", "objective", "workspace_root", "expected_branch", "bootstrap_head", "workstream_id", "interval_minutes", "lease_ttl_minutes", "renew_interval_minutes", "history_policy", "created_at", "updated_at"],
       "properties": {
         "schema_version": {"const": "acf.continuation.control.v1"},
         "task_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
@@ -30,7 +30,13 @@
         "bootstrap_head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
         "workstream_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
         "work_selection_mode": {"enum": ["mission_wide", "authority_cursor_locked"]},
-        "timing_profile": {"enum": ["standard", "long-running", "custom", "legacy"]},
+        "timing_profile": {
+          "anyOf": [
+            {"enum": ["standard", "long-running", "custom", "legacy"]},
+            {"type": "null"},
+            {"type": "string", "pattern": "^\\s*$"}
+          ]
+        },
         "interval_minutes": {"type": "integer", "minimum": 1},
         "lease_ttl_minutes": {"type": "integer", "minimum": 1, "maximum": 1440},
         "renew_interval_minutes": {"type": "integer", "minimum": 1},
