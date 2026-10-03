@@ -173,6 +173,16 @@
         "work_selection_mode_if_absent": "mission_wide",
         "heartbeat_interval_minutes_if_absent": "min(10,max(1,renew_interval_minutes//2))",
         "stale_after_minutes_if_absent": "renew_interval_minutes",
+        "timing_profile_nonblank": {
+          "normalization": "strip_surrounding_whitespace",
+          "accepted": [
+            "standard",
+            "long-running",
+            "custom",
+            "legacy"
+          ],
+          "unknown": "reject"
+        },
         "timing_profile_if_absent_null_or_blank": {
           "standard": {
             "interval_minutes": 60,
@@ -210,8 +220,8 @@
         "schema_version"
       ]
     },
-    "canonical_utf8": "{\"bound_fields\":[\"migration_id\",\"task_instance_id\",\"source_snapshot_digest\",\"source_snapshot_locator\",\"source_control_digest\",\"source_config_projection_digest\",\"mapping_version\",\"mapping_digest\"],\"default_rules\":{\"heartbeat_interval_minutes_if_absent\":\"min(10,max(1,renew_interval_minutes//2))\",\"stale_after_minutes_if_absent\":\"renew_interval_minutes\",\"timing_profile_if_absent_null_or_blank\":{\"fallback\":\"legacy\",\"long-running\":{\"heartbeat_interval_minutes\":10,\"interval_minutes\":60,\"lease_ttl_minutes\":180,\"renew_interval_minutes\":45,\"stale_after_minutes\":25},\"standard\":{\"heartbeat_interval_minutes\":10,\"interval_minutes\":60,\"lease_ttl_minutes\":120,\"renew_interval_minutes\":30,\"stale_after_minutes\":30}},\"work_selection_mode_if_absent\":\"mission_wide\"},\"excluded_source_fields\":[\"schema_version\"],\"field_mappings\":[{\"source\":\"task_id\",\"target\":\"task_id\"},{\"source\":\"title\",\"target\":\"title\"},{\"source\":\"objective\",\"target\":\"objective\"},{\"source\":\"workspace_root\",\"target\":\"workspace_root\"},{\"source\":\"expected_branch\",\"target\":\"expected_branch\"},{\"source\":\"bootstrap_head\",\"target\":\"bootstrap_head\"},{\"source\":\"workstream_id\",\"target\":\"workstream_id\"},{\"source\":\"work_selection_mode\",\"target\":\"work_selection_mode\"},{\"source\":\"timing_profile\",\"target\":\"timing_profile\"},{\"source\":\"interval_minutes\",\"target\":\"interval_minutes\"},{\"source\":\"lease_ttl_minutes\",\"target\":\"lease_ttl_minutes\"},{\"source\":\"renew_interval_minutes\",\"target\":\"renew_interval_minutes\"},{\"source\":\"heartbeat_interval_minutes\",\"target\":\"heartbeat_interval_minutes\"},{\"source\":\"stale_after_minutes\",\"target\":\"stale_after_minutes\"},{\"source\":\"history_policy\",\"target\":\"history_policy\"},{\"source\":\"created_at\",\"target\":\"created_at\"},{\"source\":\"updated_at\",\"target\":\"updated_at\"}],\"mapping_version\":1,\"runtime_field_mappings\":[{\"default_if_absent\":0,\"source\":\"generation\",\"target\":\"preserved_generation\"}],\"schema_version\":\"acf.continuation.migration-mapping.v1\",\"source_schema_version\":\"acf.continuation.control.v1\",\"target_constants\":{\"config_locator\":\"config-v2.json\",\"config_state\":\"staged\",\"revision\":1},\"target_schema_version\":\"acf.continuation.config.v2\"}",
-    "sha256": "3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc"
+    "canonical_utf8": "{\"bound_fields\":[\"migration_id\",\"task_instance_id\",\"source_snapshot_digest\",\"source_snapshot_locator\",\"source_control_digest\",\"source_config_projection_digest\",\"mapping_version\",\"mapping_digest\"],\"default_rules\":{\"heartbeat_interval_minutes_if_absent\":\"min(10,max(1,renew_interval_minutes//2))\",\"stale_after_minutes_if_absent\":\"renew_interval_minutes\",\"timing_profile_if_absent_null_or_blank\":{\"fallback\":\"legacy\",\"long-running\":{\"heartbeat_interval_minutes\":10,\"interval_minutes\":60,\"lease_ttl_minutes\":180,\"renew_interval_minutes\":45,\"stale_after_minutes\":25},\"standard\":{\"heartbeat_interval_minutes\":10,\"interval_minutes\":60,\"lease_ttl_minutes\":120,\"renew_interval_minutes\":30,\"stale_after_minutes\":30}},\"timing_profile_nonblank\":{\"accepted\":[\"standard\",\"long-running\",\"custom\",\"legacy\"],\"normalization\":\"strip_surrounding_whitespace\",\"unknown\":\"reject\"},\"work_selection_mode_if_absent\":\"mission_wide\"},\"excluded_source_fields\":[\"schema_version\"],\"field_mappings\":[{\"source\":\"task_id\",\"target\":\"task_id\"},{\"source\":\"title\",\"target\":\"title\"},{\"source\":\"objective\",\"target\":\"objective\"},{\"source\":\"workspace_root\",\"target\":\"workspace_root\"},{\"source\":\"expected_branch\",\"target\":\"expected_branch\"},{\"source\":\"bootstrap_head\",\"target\":\"bootstrap_head\"},{\"source\":\"workstream_id\",\"target\":\"workstream_id\"},{\"source\":\"work_selection_mode\",\"target\":\"work_selection_mode\"},{\"source\":\"timing_profile\",\"target\":\"timing_profile\"},{\"source\":\"interval_minutes\",\"target\":\"interval_minutes\"},{\"source\":\"lease_ttl_minutes\",\"target\":\"lease_ttl_minutes\"},{\"source\":\"renew_interval_minutes\",\"target\":\"renew_interval_minutes\"},{\"source\":\"heartbeat_interval_minutes\",\"target\":\"heartbeat_interval_minutes\"},{\"source\":\"stale_after_minutes\",\"target\":\"stale_after_minutes\"},{\"source\":\"history_policy\",\"target\":\"history_policy\"},{\"source\":\"created_at\",\"target\":\"created_at\"},{\"source\":\"updated_at\",\"target\":\"updated_at\"}],\"mapping_version\":1,\"runtime_field_mappings\":[{\"default_if_absent\":0,\"source\":\"generation\",\"target\":\"preserved_generation\"}],\"schema_version\":\"acf.continuation.migration-mapping.v1\",\"source_schema_version\":\"acf.continuation.control.v1\",\"target_constants\":{\"config_locator\":\"config-v2.json\",\"config_state\":\"staged\",\"revision\":1},\"target_schema_version\":\"acf.continuation.config.v2\"}",
+    "sha256": "5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb"
   },
   "target_config_digest": {
     "domain": "acf.finalize.migration-config-content.v1",
@@ -263,7 +273,7 @@
       "source_control_schema_version": "acf.continuation.control.v1",
       "source_config_projection_digest": "66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed",
       "mapping_version": 1,
-      "mapping_digest": "3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc",
+      "mapping_digest": "5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb",
       "source_snapshot_digest": "d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646",
       "source_snapshot_locator": "migration/source-control.json",
       "target_config_digest": "66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed",
@@ -273,8 +283,8 @@
       "legacy_writer_matrix_digest": "4444444444444444444444444444444444444444444444444444444444444444",
       "legacy_binary_manifest_digest": "5555555555555555555555555555555555555555555555555555555555555555"
     },
-    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"schema_version\":\"acf.continuation.migration-staged-receipt.v1\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"staged_control_digest\":\"b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b\",\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"target_config_locator\":\"config-v2.json\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
-    "sha256": "6956e1946f210229a6dba5e774b4a7150cc58f620cb3201ee62116111ff42e6a"
+    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"schema_version\":\"acf.continuation.migration-staged-receipt.v1\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"staged_control_digest\":\"b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b\",\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"target_config_locator\":\"config-v2.json\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
+    "sha256": "1e8625a49a8cda8a7a188e14c9d1e215a8a27cbaee29c9243abed8b53ddcd144"
   },
   "receipt_digest": {
     "domain": "acf.finalize.migration-receipt.v1",
@@ -286,7 +296,7 @@
       "source_control_schema_version": "acf.continuation.control.v1",
       "source_config_projection_digest": "66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed",
       "mapping_version": 1,
-      "mapping_digest": "3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc",
+      "mapping_digest": "5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb",
       "source_snapshot_digest": "d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646",
       "source_snapshot_locator": "migration/source-control.json",
       "target_config_digest": "66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed",
@@ -295,10 +305,10 @@
       "staged_control_digest": "b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b",
       "legacy_writer_matrix_digest": "4444444444444444444444444444444444444444444444444444444444444444",
       "legacy_binary_manifest_digest": "5555555555555555555555555555555555555555555555555555555555555555",
-      "staged_receipt_digest": "6956e1946f210229a6dba5e774b4a7150cc58f620cb3201ee62116111ff42e6a"
+      "staged_receipt_digest": "1e8625a49a8cda8a7a188e14c9d1e215a8a27cbaee29c9243abed8b53ddcd144"
     },
-    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"schema_version\":\"acf.continuation.migration-receipt.v1\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"staged_control_digest\":\"b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b\",\"staged_receipt_digest\":\"6956e1946f210229a6dba5e774b4a7150cc58f620cb3201ee62116111ff42e6a\",\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"target_config_locator\":\"config-v2.json\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
-    "sha256": "32c3d3096628e8a5081fd8697d60ef412cb1f7af22a9537199e5f2bd3bc5f6e6"
+    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"schema_version\":\"acf.continuation.migration-receipt.v1\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"staged_control_digest\":\"b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b\",\"staged_receipt_digest\":\"1e8625a49a8cda8a7a188e14c9d1e215a8a27cbaee29c9243abed8b53ddcd144\",\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"target_config_locator\":\"config-v2.json\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
+    "sha256": "33650b1f1f22fc595e6ee605ec6bd3175eb40d05ab040c423291288d0830889f"
   },
   "control_record_digest": {
     "domain": "acf.finalize.control-v2.v1",
@@ -330,7 +340,7 @@
       "source_control_digest": "908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea",
       "source_config_projection_digest": "66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed",
       "mapping_version": 1,
-      "mapping_digest": "3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc",
+      "mapping_digest": "5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb",
       "config_state": "staged",
       "revision": 1,
       "config_locator": "config-v2.json",
@@ -353,8 +363,8 @@
       "created_at": "2026-10-02T08:00:00Z",
       "updated_at": "2026-10-03T09:00:00Z"
     },
-    "canonical_utf8": "{\"bootstrap_head\":\"0123456789abcdef0123456789abcdef01234567\",\"config_locator\":\"config-v2.json\",\"config_state\":\"staged\",\"created_at\":\"2026-10-02T08:00:00Z\",\"expected_branch\":\"feature/custom-config\",\"heartbeat_interval_minutes\":11,\"history_policy\":\"local_first\",\"interval_minutes\":17,\"lease_ttl_minutes\":97,\"mapping_digest\":\"3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"objective\":\"Preserve non-default settings across migration\",\"renew_interval_minutes\":29,\"revision\":1,\"schema_version\":\"acf.continuation.config.v2\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"stale_after_minutes\":41,\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"task_id\":\"task-custom\",\"task_instance_id\":\"t-1\",\"timing_profile\":\"custom\",\"title\":\"Custom timing configuration\",\"updated_at\":\"2026-10-03T09:00:00Z\",\"work_selection_mode\":\"authority_cursor_locked\",\"workspace_root\":\"D:/tasks/custom-workspace\",\"workstream_id\":\"ws-custom\"}",
-    "sha256": "2e8fe37b9c63e7580ad4186d8dd8efa8df205e340c7ae635302d987c86ce7519"
+    "canonical_utf8": "{\"bootstrap_head\":\"0123456789abcdef0123456789abcdef01234567\",\"config_locator\":\"config-v2.json\",\"config_state\":\"staged\",\"created_at\":\"2026-10-02T08:00:00Z\",\"expected_branch\":\"feature/custom-config\",\"heartbeat_interval_minutes\":11,\"history_policy\":\"local_first\",\"interval_minutes\":17,\"lease_ttl_minutes\":97,\"mapping_digest\":\"5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"objective\":\"Preserve non-default settings across migration\",\"renew_interval_minutes\":29,\"revision\":1,\"schema_version\":\"acf.continuation.config.v2\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"stale_after_minutes\":41,\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"task_id\":\"task-custom\",\"task_instance_id\":\"t-1\",\"timing_profile\":\"custom\",\"title\":\"Custom timing configuration\",\"updated_at\":\"2026-10-03T09:00:00Z\",\"work_selection_mode\":\"authority_cursor_locked\",\"workspace_root\":\"D:/tasks/custom-workspace\",\"workstream_id\":\"ws-custom\"}",
+    "sha256": "90b5a983f88da54a70f12c3738aad024f52e07fde025d9e32295a2fe6eab8a19"
   },
   "migration_record_digest": {
     "domain": "acf.finalize.migration.v1",
@@ -366,7 +376,7 @@
       "source_control_schema_version": "acf.continuation.control.v1",
       "source_config_projection_digest": "66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed",
       "mapping_version": 1,
-      "mapping_digest": "3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc",
+      "mapping_digest": "5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb",
       "target_protocol_version": 2,
       "source_snapshot_digest": "d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646",
       "source_snapshot_locator": "migration/source-control.json",
@@ -376,13 +386,13 @@
       "state": "prepared",
       "staging_prefix": "prepared",
       "staged_control_digest": "b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b",
-      "staged_receipt_digest": "6956e1946f210229a6dba5e774b4a7150cc58f620cb3201ee62116111ff42e6a",
+      "staged_receipt_digest": "1e8625a49a8cda8a7a188e14c9d1e215a8a27cbaee29c9243abed8b53ddcd144",
       "legacy_writer_matrix_digest": "4444444444444444444444444444444444444444444444444444444444444444",
       "legacy_binary_manifest_digest": "5555555555555555555555555555555555555555555555555555555555555555",
       "legacy_binary_manifest_locator": "migration/legacy-writers.json",
       "receipt_digest": null
     },
-    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_binary_manifest_locator\":\"migration/legacy-writers.json\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"3b8ec42e6ecaf4557150566b8d5391a5504151dcd57f8c4cbb100de79ddf8dcc\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"receipt_digest\":null,\"revision\":7,\"schema_version\":\"acf.continuation.migration.v1\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"staged_control_digest\":\"b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b\",\"staged_receipt_digest\":\"6956e1946f210229a6dba5e774b4a7150cc58f620cb3201ee62116111ff42e6a\",\"staging_prefix\":\"prepared\",\"state\":\"prepared\",\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"target_config_locator\":\"config-v2.json\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
-    "sha256": "a87c64f5e3e8d326d7675fa63d793169520b234de55bd5793607d039fcc3ddae"
+    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_binary_manifest_locator\":\"migration/legacy-writers.json\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"5c8a1cbb2161b4a242840eb15b81b0bd0ec235bc03b76fd07ac003de89e0bdbb\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"receipt_digest\":null,\"revision\":7,\"schema_version\":\"acf.continuation.migration.v1\",\"source_config_projection_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"source_control_digest\":\"908125c7ca5ca1f0e79e2923fcb14ec8b5ebff3f751b26e24c38351560b905ea\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"source_snapshot_digest\":\"d2a2befad444a5c8b6d85a4650e89438812f018a05c0d7b94e4e145a3e5e8646\",\"source_snapshot_locator\":\"migration/source-control.json\",\"staged_control_digest\":\"b49cf75e252fc7d8369129beadf51ad77334708fe55fb87d19efcf3fa4edb40b\",\"staged_receipt_digest\":\"1e8625a49a8cda8a7a188e14c9d1e215a8a27cbaee29c9243abed8b53ddcd144\",\"staging_prefix\":\"prepared\",\"state\":\"prepared\",\"target_config_digest\":\"66f49251882526a83f68c173e8a343416edea2aa09f1add17b92efa499e490ed\",\"target_config_locator\":\"config-v2.json\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
+    "sha256": "847f625b78602679f72086144f87e4391544d4bc47f5005f2b4c9c983f753646"
   }
 }

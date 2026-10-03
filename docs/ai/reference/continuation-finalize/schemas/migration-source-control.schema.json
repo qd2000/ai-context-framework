@@ -34,7 +34,8 @@
           "anyOf": [
             {"enum": ["standard", "long-running", "custom", "legacy"]},
             {"type": "null"},
-            {"type": "string", "pattern": "^\\s*$"}
+            {"type": "string", "pattern": "^\\s*$"},
+            {"type": "string", "pattern": "^\\s*(standard|long-running|custom|legacy)\\s*$"}
           ]
         },
         "interval_minutes": {"type": "integer", "minimum": 1},

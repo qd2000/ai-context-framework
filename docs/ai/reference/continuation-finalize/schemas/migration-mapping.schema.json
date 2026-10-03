@@ -17,6 +17,11 @@
         "work_selection_mode_if_absent": "mission_wide",
         "heartbeat_interval_minutes_if_absent": "min(10,max(1,renew_interval_minutes//2))",
         "stale_after_minutes_if_absent": "renew_interval_minutes",
+        "timing_profile_nonblank": {
+          "normalization": "strip_surrounding_whitespace",
+          "accepted": ["standard", "long-running", "custom", "legacy"],
+          "unknown": "reject"
+        },
         "timing_profile_if_absent_null_or_blank": {
           "standard": {"interval_minutes":60,"lease_ttl_minutes":120,"renew_interval_minutes":30,"heartbeat_interval_minutes":10,"stale_after_minutes":30},
           "long-running": {"interval_minutes":60,"lease_ttl_minutes":180,"renew_interval_minutes":45,"heartbeat_interval_minutes":10,"stale_after_minutes":25},
