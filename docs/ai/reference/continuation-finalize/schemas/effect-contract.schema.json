@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "effect-contract.schema.json",
+  "title": "ACF Continuation Effect Contract v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "effect_contract_id",
+    "effect_kind",
+    "allowed_proposed_states",
+    "requires_external_identity",
+    "contract_digest"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.effect-contract.v1"},
+    "effect_contract_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "effect_kind": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "allowed_proposed_states": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": ["waiting_external", "reconciling"]}
+    },
+    "requires_external_identity": {"type": "boolean"},
+    "contract_digest": {"$ref": "common.schema.json#/$defs/digest"}
+  }
+}

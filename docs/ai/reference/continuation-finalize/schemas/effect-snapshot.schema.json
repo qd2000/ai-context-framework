@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "effect-snapshot.schema.json",
+  "title": "ACF Continuation Effect Snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "effect_contract_digest",
+    "status",
+    "external_identity",
+    "responsibility",
+    "local_writer_live",
+    "terminality",
+    "snapshot_digest",
+    "sampled_at"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.effect-snapshot.v1"},
+    "effect_contract_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "status": {"enum": ["none", "prepared", "submitted", "acknowledged", "failed", "unknown"]},
+    "external_identity": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
+    "responsibility": {"enum": ["none", "current_owner", "external_system", "reconciler", "unknown"]},
+    "local_writer_live": {"type": "boolean"},
+    "terminality": {"enum": ["none", "nonterminal", "terminal", "unknown"]},
+    "snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "sampled_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  }
+}

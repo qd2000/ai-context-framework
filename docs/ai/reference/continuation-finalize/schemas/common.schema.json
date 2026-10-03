@@ -12,6 +12,18 @@
       "minLength": 1,
       "maxLength": 256
     },
+    "safe_identity": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+    },
+    "safe_locator": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,1023}$"
+    },
+    "logical_target": {
+      "type": "string",
+      "pattern": "^(control\\.json|workspace\\.json|continuation/[A-Za-z0-9][A-Za-z0-9._/-]{0,1000}|transactions/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}/[A-Za-z0-9][A-Za-z0-9._/-]{0,700}|receipts/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\\.json|cleanup/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\\.json|migration/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}/[A-Za-z0-9][A-Za-z0-9._/-]{0,700})$"
+    },
     "timestamp": {
       "type": "string",
       "format": "date-time"
@@ -29,6 +41,18 @@
         "needs_review",
         "committed",
         "aborted"
+      ]
+    },
+    "guard_state": {
+      "enum": [
+        "prepared",
+        "committing",
+        "needs_recovery",
+        "needs_workspace_review",
+        "resolution_candidate",
+        "resolution_prepared",
+        "resolution_committing",
+        "needs_review"
       ]
     },
     "active_plan_kind": {
@@ -64,6 +88,30 @@
     },
     "durability_level": {
       "enum": ["E", "P", "R", "L"]
+    },
+    "error_code": {
+      "enum": [
+        "preflight_rejected",
+        "state_busy",
+        "operation_not_found",
+        "operation_lookup_incomplete",
+        "candidate_scan_limit_exceeded",
+        "identity_conflict",
+        "authorization_required",
+        "idempotency_conflict",
+        "transaction_guard_changed",
+        "transaction_restricted",
+        "resolution_plan_incomplete",
+        "blocked_by_effect",
+        "blocked_by_workspace",
+        "authority_evidence_invalid",
+        "storage_capacity_unknown",
+        "durability_unsupported",
+        "capability_store_unprotected",
+        "package_invalid",
+        "transaction_corrupt",
+        "internal_error"
+      ]
     }
   }
 }

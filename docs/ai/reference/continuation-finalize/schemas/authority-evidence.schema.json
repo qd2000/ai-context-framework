@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "authority-evidence.schema.json",
+  "title": "ACF Resolution Authority Verification Evidence v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "evidence_id",
+    "trust_root_id",
+    "trust_policy_id",
+    "issuer",
+    "verification_key_id",
+    "verification_method",
+    "policy_digest",
+    "authority_epoch",
+    "revocation_epoch",
+    "status",
+    "valid_from",
+    "expires_at",
+    "evidence_digest"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.authority-evidence.v1"},
+    "evidence_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "trust_root_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "trust_policy_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "issuer": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "verification_key_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "verification_method": {"enum": ["durable_approval_record", "signed_authority_record", "configured_policy"]},
+    "policy_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "authority_epoch": {"type": "integer", "minimum": 0},
+    "revocation_epoch": {"type": "integer", "minimum": 0},
+    "status": {"enum": ["active", "revoked"]},
+    "valid_from": {"$ref": "common.schema.json#/$defs/timestamp"},
+    "expires_at": {"anyOf": [{"$ref": "common.schema.json#/$defs/timestamp"}, {"type": "null"}]},
+    "evidence_digest": {"$ref": "common.schema.json#/$defs/digest"}
+  }
+}

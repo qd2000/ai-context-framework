@@ -10,7 +10,11 @@
     "covered_path_start",
     "covered_path_end",
     "last_rebuilt_revision",
+    "authority_epoch",
+    "coverage_through_authority_revision",
+    "coverage_snapshot_digest",
     "completeness",
+    "index_digest",
     "entries",
     "updated_at"
   ],
@@ -20,20 +24,25 @@
     "covered_path_start": {"type": "string"},
     "covered_path_end": {"type": "string"},
     "last_rebuilt_revision": {"type": "integer", "minimum": 0},
+    "authority_epoch": {"type": "integer", "minimum": 0},
+    "coverage_through_authority_revision": {"type": "integer", "minimum": 0},
+    "coverage_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "completeness": {"enum": ["complete", "partial", "unknown"]},
+    "index_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "entries": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["operation_id", "client_request_id", "lease_id", "generation", "receipt_digest", "receipt_path"],
+        "required": ["entry_type", "operation_id", "client_request_id", "lease_id", "generation", "record_digest", "record_locator"],
         "properties": {
-          "operation_id": {"$ref": "common.schema.json#/$defs/identity"},
-          "client_request_id": {"$ref": "common.schema.json#/$defs/identity"},
-          "lease_id": {"$ref": "common.schema.json#/$defs/identity"},
+          "entry_type": {"enum": ["terminal_receipt", "candidate_package", "transaction_guard"]},
+          "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+          "client_request_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+          "lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
           "generation": {"type": "integer", "minimum": 0},
-          "receipt_digest": {"$ref": "common.schema.json#/$defs/digest"},
-          "receipt_path": {"type": "string", "minLength": 1}
+          "record_digest": {"$ref": "common.schema.json#/$defs/digest"},
+          "record_locator": {"$ref": "common.schema.json#/$defs/safe_locator"}
         }
       }
     },

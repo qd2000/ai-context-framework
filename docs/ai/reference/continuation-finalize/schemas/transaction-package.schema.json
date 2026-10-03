@@ -16,31 +16,42 @@
     "generation",
     "expected_head",
     "transaction_epoch",
+    "package_digest",
     "credential_verifier_digest",
+    "effect_contract_digest",
     "effect_snapshot_digest",
+    "effect_snapshot_locator",
     "original_plan_digest",
+    "original_plan_locator",
     "target_manifest_digest",
     "targets",
     "prepared_workspace_fingerprint",
+    "prepared_workspace_snapshot_digest",
+    "reservation_id",
     "durability_level",
     "storage_reservation_bytes",
+    "cleanup_intent_source",
     "published_at"
   ],
   "properties": {
     "schema_version": {"const": "acf.continuation.transaction-package.v1"},
-    "operation_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "finalize_scope_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "task_instance_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "task_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "client_request_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "finalize_scope_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "task_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "client_request_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "request_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "lease_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "generation": {"type": "integer", "minimum": 0},
     "expected_head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
-    "transaction_epoch": {"$ref": "common.schema.json#/$defs/identity"},
+    "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "package_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "credential_verifier_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "effect_contract_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "effect_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "effect_snapshot_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
     "original_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "original_plan_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
     "target_manifest_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "targets": {
       "type": "array",
@@ -52,21 +63,31 @@
           "logical_target",
           "classification",
           "path_safety",
+          "ordinal",
+          "disposition",
           "before_state",
           "before_digest",
+          "before_blob_locator",
           "after_state",
-          "after_digest"
+          "after_digest",
+          "after_blob_locator"
         ],
         "properties": {
-          "logical_target": {"type": "string", "minLength": 1, "maxLength": 1024},
-          "classification": {
-            "enum": ["canonical_state", "owner_context", "external_effect", "unsupported"]
-          },
-          "path_safety": {"enum": ["allowlisted", "forbidden"]},
+          "logical_target": {"$ref": "common.schema.json#/$defs/logical_target"},
+          "classification": {"const": "canonical_state"},
+          "path_safety": {"const": "allowlisted"},
+          "ordinal": {"type": "integer", "minimum": 0},
+          "disposition": {"enum": ["write_after", "delete_after"]},
           "before_state": {"enum": ["present", "absent"]},
           "before_digest": {
             "anyOf": [
               {"$ref": "common.schema.json#/$defs/digest"},
+              {"type": "null"}
+            ]
+          },
+          "before_blob_locator": {
+            "anyOf": [
+              {"$ref": "common.schema.json#/$defs/safe_locator"},
               {"type": "null"}
             ]
           },
@@ -76,31 +97,61 @@
               {"$ref": "common.schema.json#/$defs/digest"},
               {"type": "null"}
             ]
+          },
+          "after_blob_locator": {
+            "anyOf": [
+              {"$ref": "common.schema.json#/$defs/safe_locator"},
+              {"type": "null"}
+            ]
           }
         },
         "allOf": [
           {
             "if": {"properties": {"before_state": {"const": "present"}}},
-            "then": {"properties": {"before_digest": {"$ref": "common.schema.json#/$defs/digest"}}}
+            "then": {"properties": {"before_digest": {"$ref": "common.schema.json#/$defs/digest"}, "before_blob_locator": {"$ref": "common.schema.json#/$defs/safe_locator"}}}
           },
           {
             "if": {"properties": {"before_state": {"const": "absent"}}},
-            "then": {"properties": {"before_digest": {"type": "null"}}}
+            "then": {"properties": {"before_digest": {"type": "null"}, "before_blob_locator": {"type": "null"}}}
           },
           {
             "if": {"properties": {"after_state": {"const": "present"}}},
-            "then": {"properties": {"after_digest": {"$ref": "common.schema.json#/$defs/digest"}}}
+            "then": {"properties": {"after_digest": {"$ref": "common.schema.json#/$defs/digest"}, "after_blob_locator": {"$ref": "common.schema.json#/$defs/safe_locator"}}}
           },
           {
             "if": {"properties": {"after_state": {"const": "absent"}}},
-            "then": {"properties": {"after_digest": {"type": "null"}}}
+            "then": {"properties": {"after_digest": {"type": "null"}, "after_blob_locator": {"type": "null"}}}
           }
         ]
       }
     },
     "prepared_workspace_fingerprint": {"$ref": "common.schema.json#/$defs/digest"},
+    "prepared_workspace_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "reservation_id": {"$ref": "common.schema.json#/$defs/identity"},
     "durability_level": {"$ref": "common.schema.json#/$defs/durability_level"},
     "storage_reservation_bytes": {"type": "integer", "minimum": 0},
+    "cleanup_intent_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_context_id",
+        "owner_context_digest",
+        "runner_id",
+        "handoff_obligation_id",
+        "handoff_payload_digest",
+        "handoff_payload_locator",
+        "cleanup_intent_digest"
+      ],
+      "properties": {
+        "owner_context_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
+        "owner_context_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
+        "runner_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
+        "handoff_obligation_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
+        "handoff_payload_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
+        "handoff_payload_locator": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_locator"}, {"type": "null"}]},
+        "cleanup_intent_digest": {"$ref": "common.schema.json#/$defs/digest"}
+      }
+    },
     "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
   }
 }

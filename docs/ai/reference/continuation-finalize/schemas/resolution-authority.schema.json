@@ -12,6 +12,11 @@
     "trust_policy_id",
     "verification_method",
     "authorization_evidence_digest",
+    "authorization_evidence_locator",
+    "verification_key_id",
+    "signature_b64",
+    "revocation_snapshot_digest",
+    "revocation_snapshot_locator",
     "authority_epoch",
     "task_instance_id",
     "operation_id",
@@ -24,6 +29,8 @@
     "original_request_digest",
     "original_plan_digest",
     "active_plan_digest",
+    "resolution_plan_digest",
+    "resolution_manifest_digest",
     "workspace_fingerprint",
     "effect_snapshot_digest",
     "permitted_resolution_mode",
@@ -34,26 +41,43 @@
   ],
   "properties": {
     "schema_version": {"const": "acf.continuation.resolution-authority.v1"},
-    "authority_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "issuer": {"$ref": "common.schema.json#/$defs/identity"},
-    "trust_root_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "trust_policy_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "authority_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "issuer": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "trust_root_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "trust_policy_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "verification_method": {
       "enum": ["durable_approval_record", "signed_authority_record", "configured_policy"]
     },
     "authorization_evidence_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "authorization_evidence_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
+    "verification_key_id": {
+      "anyOf": [
+        {"$ref": "common.schema.json#/$defs/safe_identity"},
+        {"type": "null"}
+      ]
+    },
+    "signature_b64": {
+      "anyOf": [
+        {"type": "string", "contentEncoding": "base64", "minLength": 4, "maxLength": 16384},
+        {"type": "null"}
+      ]
+    },
+    "revocation_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "revocation_snapshot_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
     "authority_epoch": {"type": "integer", "minimum": 0},
-    "task_instance_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "operation_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "lease_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "generation": {"type": "integer", "minimum": 0},
     "credential_verifier_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "credential_epoch": {"type": "integer", "minimum": 0},
-    "transaction_epoch": {"$ref": "common.schema.json#/$defs/identity"},
+    "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "guard_revision": {"type": "integer", "minimum": 1},
     "original_request_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "original_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "active_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_manifest_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "workspace_fingerprint": {"$ref": "common.schema.json#/$defs/digest"},
     "effect_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "permitted_resolution_mode": {
@@ -68,5 +92,16 @@
     },
     "revocation_epoch": {"type": "integer", "minimum": 0},
     "authority_digest": {"$ref": "common.schema.json#/$defs/digest"}
-  }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"verification_method": {"const": "signed_authority_record"}}},
+      "then": {
+        "properties": {
+          "verification_key_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+          "signature_b64": {"type": "string", "contentEncoding": "base64", "minLength": 4}
+        }
+      }
+    }
+  ]
 }

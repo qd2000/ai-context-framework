@@ -9,22 +9,48 @@
     "migration_id",
     "task_instance_id",
     "source_control_digest",
+    "source_control_schema_version",
+    "source_config_projection_digest",
+    "mapping_version",
+    "mapping_digest",
     "target_protocol_version",
     "state",
+    "staging_prefix",
     "staged_control_digest",
     "staged_receipt_digest",
+    "legacy_writer_matrix_digest",
+    "legacy_binary_manifest_digest",
+    "legacy_binary_manifest_locator",
     "receipt_digest",
     "updated_at"
   ],
   "properties": {
     "schema_version": {"const": "acf.continuation.migration.v1"},
-    "migration_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "task_instance_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "migration_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "source_control_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "source_control_schema_version": {"type": "string", "minLength": 1},
+    "source_config_projection_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "mapping_version": {"const": 1},
+    "mapping_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "target_protocol_version": {"const": 2},
     "state": {"enum": ["prepared", "activating", "enabled", "needs_recovery", "needs_review"]},
-    "staged_control_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "staged_receipt_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "staging_prefix": {"enum": ["intent_published", "task_identity_published", "protocol_dirs_published", "control_staged", "receipt_staged", "prepared"]},
+    "staged_control_digest": {
+      "anyOf": [
+        {"$ref": "common.schema.json#/$defs/digest"},
+        {"type": "null"}
+      ]
+    },
+    "staged_receipt_digest": {
+      "anyOf": [
+        {"$ref": "common.schema.json#/$defs/digest"},
+        {"type": "null"}
+      ]
+    },
+    "legacy_writer_matrix_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "legacy_binary_manifest_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "legacy_binary_manifest_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
     "receipt_digest": {
       "anyOf": [
         {"$ref": "common.schema.json#/$defs/digest"},
@@ -34,6 +60,43 @@
     "updated_at": {"$ref": "common.schema.json#/$defs/timestamp"}
   },
   "allOf": [
+    {
+      "if": {
+        "properties": {
+          "staging_prefix": {
+            "enum": ["intent_published", "task_identity_published", "protocol_dirs_published"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "staged_control_digest": {"type": "null"},
+          "staged_receipt_digest": {"type": "null"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"staging_prefix": {"const": "control_staged"}}},
+      "then": {
+        "properties": {
+          "staged_control_digest": {"$ref": "common.schema.json#/$defs/digest"},
+          "staged_receipt_digest": {"type": "null"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"staging_prefix": {"enum": ["receipt_staged", "prepared"]}}},
+      "then": {
+        "properties": {
+          "staged_control_digest": {"$ref": "common.schema.json#/$defs/digest"},
+          "staged_receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"state": {"enum": ["prepared", "activating", "enabled"]}}},
+      "then": {"properties": {"staging_prefix": {"const": "prepared"}}}
+    },
     {
       "if": {"properties": {"state": {"const": "enabled"}}},
       "then": {"properties": {"receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}}}

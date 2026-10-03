@@ -13,22 +13,26 @@
     "generation",
     "transaction_epoch",
     "guard_revision",
+    "guard_digest",
     "state",
     "active_plan_kind",
     "active_plan_digest",
     "resolution_id",
+    "commit_started",
+    "commit_started_at",
     "updated_at"
   ],
   "properties": {
     "schema_version": {"const": "acf.continuation.transaction-guard.v1"},
-    "operation_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "finalize_scope_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "client_request_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "lease_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "finalize_scope_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "client_request_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "generation": {"type": "integer", "minimum": 0},
-    "transaction_epoch": {"$ref": "common.schema.json#/$defs/identity"},
+    "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "guard_revision": {"type": "integer", "minimum": 1},
-    "state": {"$ref": "common.schema.json#/$defs/operation_state"},
+    "guard_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "state": {"$ref": "common.schema.json#/$defs/guard_state"},
     "active_plan_kind": {"$ref": "common.schema.json#/$defs/active_plan_kind"},
     "active_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "resolution_id": {
@@ -37,6 +41,7 @@
         {"type": "null"}
       ]
     },
+    "commit_started": {"type": "boolean"},
     "commit_started_at": {
       "anyOf": [
         {"$ref": "common.schema.json#/$defs/timestamp"},
@@ -53,6 +58,26 @@
     {
       "if": {"properties": {"active_plan_kind": {"const": "resolution"}}},
       "then": {"properties": {"resolution_id": {"$ref": "common.schema.json#/$defs/identity"}}}
+    },
+    {
+      "if": {"properties": {"commit_started": {"const": false}}},
+      "then": {"properties": {"commit_started_at": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"commit_started": {"const": true}}},
+      "then": {"properties": {"commit_started_at": {"$ref": "common.schema.json#/$defs/timestamp"}}}
+    },
+    {
+      "if": {"properties": {"state": {"enum": ["committing", "resolution_committing"]}}},
+      "then": {"properties": {"commit_started": {"const": true}, "commit_started_at": {"$ref": "common.schema.json#/$defs/timestamp"}}}
+    },
+    {
+      "if": {"properties": {"state": {"const": "prepared"}}},
+      "then": {"properties": {"commit_started": {"const": false}, "commit_started_at": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"state": {"enum": ["resolution_prepared", "resolution_committing"]}}},
+      "then": {"properties": {"active_plan_kind": {"const": "resolution"}, "resolution_id": {"$ref": "common.schema.json#/$defs/identity"}}}
     }
   ]
 }

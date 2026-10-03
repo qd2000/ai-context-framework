@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "resolution-plan.schema.json",
+  "title": "ACF Finalize Resolution Plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "operation_id", "resolution_id", "authority_digest", "original_plan_digest", "resolution_plan_digest", "resolution_manifest_digest", "mode", "targets", "published_at"],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.resolution-plan.v1"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "resolution_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "authority_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "original_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_manifest_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "mode": {"enum": ["preserve_current_workspace_and_release_to_reconciling", "restore_original_before", "apply_explicit_resolution_after"]},
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ordinal",
+          "logical_target",
+          "original_before_state",
+          "original_before_digest",
+          "original_before_blob_locator",
+          "original_after_state",
+          "original_after_digest",
+          "original_after_blob_locator",
+          "disposition",
+          "resolution_state",
+          "resolution_digest",
+          "resolution_blob_locator"
+        ],
+        "properties": {
+          "ordinal": {"type": "integer", "minimum": 0},
+          "logical_target": {"$ref": "common.schema.json#/$defs/logical_target"},
+          "original_before_state": {"enum": ["present", "absent"]},
+          "original_before_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
+          "original_before_blob_locator": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_locator"}, {"type": "null"}]},
+          "original_after_state": {"enum": ["present", "absent"]},
+          "original_after_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
+          "original_after_blob_locator": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_locator"}, {"type": "null"}]},
+          "disposition": {"enum": ["preserve_current", "restore_before", "apply_resolution_after"]},
+          "resolution_state": {"enum": ["present", "absent", "preserve"]},
+          "resolution_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
+          "resolution_blob_locator": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_locator"}, {"type": "null"}]}
+        },
+        "allOf": [
+          {"if": {"properties": {"original_before_state": {"const": "present"}}}, "then": {"properties": {"original_before_digest": {"$ref": "common.schema.json#/$defs/digest"}, "original_before_blob_locator": {"$ref": "common.schema.json#/$defs/safe_locator"}}}},
+          {"if": {"properties": {"original_before_state": {"const": "absent"}}}, "then": {"properties": {"original_before_digest": {"type": "null"}, "original_before_blob_locator": {"type": "null"}}}},
+          {"if": {"properties": {"original_after_state": {"const": "present"}}}, "then": {"properties": {"original_after_digest": {"$ref": "common.schema.json#/$defs/digest"}, "original_after_blob_locator": {"$ref": "common.schema.json#/$defs/safe_locator"}}}},
+          {"if": {"properties": {"original_after_state": {"const": "absent"}}}, "then": {"properties": {"original_after_digest": {"type": "null"}, "original_after_blob_locator": {"type": "null"}}}},
+          {"if": {"properties": {"resolution_state": {"const": "present"}}}, "then": {"properties": {"resolution_digest": {"$ref": "common.schema.json#/$defs/digest"}, "resolution_blob_locator": {"type": "string", "minLength": 1}}}},
+          {"if": {"properties": {"resolution_state": {"const": "absent"}}}, "then": {"properties": {"resolution_digest": {"type": "null"}, "resolution_blob_locator": {"type": "null"}}}},
+          {"if": {"properties": {"resolution_state": {"const": "preserve"}}}, "then": {"properties": {"resolution_digest": {"type": "null"}, "resolution_blob_locator": {"type": "null"}}}}
+        ]
+      }
+    },
+    "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "preserve_current_workspace_and_release_to_reconciling"}}},
+      "then": {"properties": {"targets": {"items": {"properties": {"disposition": {"const": "preserve_current"}, "resolution_state": {"const": "preserve"}}}}}}
+    },
+    {
+      "if": {"properties": {"mode": {"const": "restore_original_before"}}},
+      "then": {"properties": {"targets": {"items": {"properties": {"disposition": {"const": "restore_before"}}}}}}
+    },
+    {
+      "if": {"properties": {"mode": {"const": "apply_explicit_resolution_after"}}},
+      "then": {"properties": {"targets": {"items": {"properties": {"disposition": {"const": "apply_resolution_after"}}}}}}
+    }
+  ]
+}
