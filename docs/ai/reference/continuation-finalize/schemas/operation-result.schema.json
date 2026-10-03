@@ -1716,6 +1716,9 @@
           },
           "runtime_changed_files": {
             "maxItems": 0
+          },
+          "planned_runtime_changes": {
+            "maxItems": 0
           }
         }
       }

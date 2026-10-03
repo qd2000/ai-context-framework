@@ -125,6 +125,58 @@ def republish(existing,incoming):
     return 'create_if_absent' if existing is None else 'read_only_replay' if c.canonical(existing)==c.canonical(incoming) else 'idempotency_conflict'
 
 
+def proposal_locator(g):
+    return f"guard-history/{g['guard_revision']}/{g['guard_digest']}.json"
+
+
+def publish_proposal(store, g):
+    assert g['guard_digest'] == guard_hash(g)
+    key = proposal_locator(g)
+    result = republish(store.get(key), g)
+    if result == 'create_if_absent': store[key] = copy.deepcopy(g)
+    return result
+
+
+def consumed_history(store, live):
+    """Bounded chain oracle: exact pointers only, never enumerate proposal files."""
+    chain = []
+    revision, digest = live['guard_revision'], live['guard_digest']
+    while revision:
+        g = store[f'guard-history/{revision}/{digest}.json']
+        assert g['guard_revision'] == revision and g['guard_digest'] == digest == guard_hash(g)
+        assert all(g[k] == live[k] for k in GUARD_ID[:6])
+        chain.append(g)
+        revision, digest = revision - 1, g['previous_guard_digest']
+    assert digest is None and c.canonical(chain[0]) == c.canonical(live)
+    chain.reverse()
+    assert chain[0]['state'] == 'prepared' and chain[0]['active_plan_kind'] == 'original'
+    assert not chain[0]['commit_started']
+    for before, after in zip(chain, chain[1:]):
+        assert not before['commit_started'] or after['commit_started']
+        assert (after['commit_started_at'] is None) == (not after['commit_started'])
+        row = next(l for l in c.read(c.BASE+'Protocol_State_Machine.md').splitlines()
+                   if l.startswith('| '+before['state']+' |'))
+        if after['state'] == before['state']:
+            assert before['active_plan_kind'] == 'resolution'
+            assert after['consumed_reauthorization_digest'] != before['consumed_reauthorization_digest']
+            assert after['commit_started'] == before['commit_started']
+        else:
+            assert after['state'] in [v.strip().rstrip('*') for v in row.split('|')[2].split('、')]
+        if before['active_plan_kind'] == 'resolution':
+            assert all(after[k] == before[k] for k in GUARD_ID[6:])
+    return chain
+
+
+def consume_proposal(store, live, expected, proposed, *, fresh_valid):
+    if any(live[k] != expected[k] for k in CAS): return 'transaction_guard_changed', live
+    if not fresh_valid: return 'authority_evidence_invalid', live
+    assert proposed['guard_revision'] == live['guard_revision'] + 1
+    assert proposed['previous_guard_digest'] == live['guard_digest']
+    assert c.canonical(store[proposal_locator(proposed)]) == c.canonical(proposed)
+    consumed_history(store, proposed)
+    return 'consumed', copy.deepcopy(proposed)
+
+
 def audit_valid(receipt, records, package_digest, original_authority_digest):
     previous=None
     for r in records:
@@ -140,6 +192,97 @@ def audit_valid(receipt, records, package_digest, original_authority_digest):
 
 
 class P1Regression(unittest.TestCase):
+    def test_content_addressed_proposal_contract(self):
+        protocol = c.read(c.BASE+'Protocol_State_Machine.md')
+        self.assertTrue('guard-history/<next_revision>/<guard_digest>.json' in protocol,
+                        'Interrupted proposal occupies a revision-only locator')
+        self.assertIn('consumed history 只能从 live guard', protocol)
+        self.assertNotIn('guard-history/<next_revision>.json', protocol)
+        self.assertIn('guard-history/1/<published_guard_digest>.json',
+                      c.schema('guard-publication')['description'])
+
+    def test_interrupted_original_proposal_does_not_poison_recovery(self):
+        x = original_example('needs_review'); store = {}
+        for g in x['history']: publish_proposal(store, g)
+        live = x['current']
+        # A was valid, then interrupted before CAS; owner proof subsequently changes.
+        a = dict(live, state='prepared', guard_revision=3, previous_guard_digest=live['guard_digest'])
+        a['guard_digest'] = guard_hash(a)
+        self.assertEqual(publish_proposal(store, a), 'create_if_absent')
+        status, unchanged = consume_proposal(store, live, live, a, fresh_valid=False)
+        self.assertEqual(status, 'authority_evidence_invalid'); self.assertEqual(unchanged, live)
+        # A different legal recovery proposal at the same revision remains publishable.
+        b = dict(a, state='resolution_candidate'); b['guard_digest'] = guard_hash(b)
+        self.assertNotEqual(proposal_locator(a), proposal_locator(b))
+        self.assertEqual(publish_proposal(store, b), 'create_if_absent')
+        status, live_b = consume_proposal(store, live, live, b, fresh_valid=True)
+        self.assertEqual(status, 'consumed')
+        self.assertEqual(consumed_history(store, live_b), x['history'] + [b])
+        self.assertEqual(store[proposal_locator(a)], a)
+        self.assertEqual(consume_proposal(store, live_b, live, a, fresh_valid=True)[0],
+                         'transaction_guard_changed')
+
+    def test_interrupted_reauthorization_a_then_b_consumed_audit(self):
+        x = resolution_example('authority_expired'); store = {}
+        initial = dict(x['guard'], state='prepared', active_plan_kind='original', resolution_id=None,
+                       guard_revision=1, previous_guard_digest=None, consumed_reauthorization_digest=None,
+                       commit_started=False, commit_started_at=None)
+        initial['guard_digest'] = guard_hash(initial)
+        history = [initial]
+        for state in ('resolution_candidate', 'resolution_prepared', 'needs_review'):
+            g = dict(history[-1], state=state, guard_revision=len(history)+1,
+                     previous_guard_digest=history[-1]['guard_digest'])
+            if state == 'resolution_prepared':
+                for k in GUARD_ID[6:]: g[k] = x['guard'][k]
+            g['guard_digest'] = guard_hash(g); history.append(g)
+        for g in history: publish_proposal(store, g)
+        live = history[-1]
+        x['guard'] = x['expected_guard'] = copy.deepcopy(live)
+        ra = x['record']; ra.update(expected_guard_revision=live['guard_revision'],
+                                   expected_guard_digest=live['guard_digest'], expected_guard_state=live['state'],
+                                   expected_commit_started=live['commit_started'],
+                                   previous_reauthorization_digest=live['consumed_reauthorization_digest'])
+        ra['reauthorization_digest'] = c.digest(c.specs()['reauthorization_digest'], ra)
+        x['fresh_authority']['guard_revision'] = live['guard_revision']
+        self.assertEqual(resolution_decision(x), 'consume_same_plan_zero_business_writes')
+        a = dict(live, guard_revision=5, previous_guard_digest=live['guard_digest'],
+                 consumed_reauthorization_digest=ra['reauthorization_digest'])
+        a['guard_digest'] = guard_hash(a); publish_proposal(store, a)
+        self.assertEqual(consumed_history(store, live), history)
+        x['fresh_authority_verified'] = False
+        self.assertEqual(resolution_decision(x), 'authority_evidence_invalid')
+        self.assertEqual(consume_proposal(store, live, live, a, fresh_valid=False)[0], 'authority_evidence_invalid')
+        rb = dict(ra, reauthorization_id='fresh-B', fresh_authority_digest='9'*64)
+        rb['reauthorization_digest'] = c.digest(c.specs()['reauthorization_digest'], rb)
+        x['record'] = rb
+        x['fresh_authority_verified'] = True
+        x['fresh_authority'].update(authority_digest=rb['fresh_authority_digest'], guard_revision=live['guard_revision'])
+        self.assertEqual(resolution_decision(x), 'consume_same_plan_zero_business_writes')
+        b = dict(a, consumed_reauthorization_digest=rb['reauthorization_digest']); b['guard_digest'] = guard_hash(b)
+        self.assertEqual(publish_proposal(store, b), 'create_if_absent')
+        self.assertEqual(publish_proposal(store, copy.deepcopy(b)), 'read_only_replay')
+        self.assertEqual(publish_proposal(store, dict(b, updated_at='2026-10-04T00:00:02Z')), 'idempotency_conflict')
+        status, live_b = consume_proposal(store, live, live, b, fresh_valid=True)
+        self.assertEqual(status, 'consumed')
+        future = dict(b, guard_revision=6, previous_guard_digest=b['guard_digest'], state='resolution_prepared')
+        future['guard_digest'] = guard_hash(future); publish_proposal(store, future)
+        chain = consumed_history(store, live_b)
+        consumed = [g['consumed_reauthorization_digest'] for g in chain if g['consumed_reauthorization_digest']]
+        self.assertEqual(consumed, [rb['reauthorization_digest']])
+        receipt = dict(c.fixture('terminal-receipt'), resolution_package_digest=rb['resolution_package_digest'],
+                       resolution_authority_digest=rb['original_authority_digest'],
+                       effective_resolution_authority_digest=rb['fresh_authority_digest'],
+                       resolution_reauthorization_digests=consumed)
+        self.assertTrue(audit_valid(receipt, [rb], rb['resolution_package_digest'], rb['original_authority_digest']))
+        self.assertFalse(audit_valid(receipt, [ra], rb['resolution_package_digest'], rb['original_authority_digest']))
+        self.assertEqual(consume_proposal(store, live_b, live, a, fresh_valid=True)[0], 'transaction_guard_changed')
+        # Exact-chain damage must fail even though an alternative A file is available.
+        broken = copy.deepcopy(store); del broken[proposal_locator(b)]
+        with self.assertRaises(KeyError): consumed_history(broken, live_b)
+        broken = copy.deepcopy(store); broken[proposal_locator(b)]['previous_guard_digest'] = '0'*64
+        with self.assertRaises(AssertionError): consumed_history(broken, live_b)
+        self.assertEqual(store[proposal_locator(a)], a)
+
     def test_a_existing_protocol_semantics(self):
         text=c.read(c.BASE+'Protocol_State_Machine.md')
         for state in RECOVERY:
@@ -302,12 +445,20 @@ def negative_control():
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--baseline-ref');p.add_argument('--negative-controls',action='store_true')
+    p.add_argument('--followup-only', action='store_true', help='Only content-addressed proposal contract cases')
     args=p.parse_args();c.BASELINE=args.baseline_ref
     if args.negative_controls:
         if not args.baseline_ref: p.error('--negative-controls requires --baseline-ref')
         negative_control()
     else:
-        suite=(unittest.TestSuite(P1Regression(n) for n in ('test_a_existing_protocol_semantics','test_b_existing_protocol_semantics'))
-               if args.baseline_ref else unittest.defaultTestLoader.loadTestsFromTestCase(P1Regression))
+        followup = ('test_content_addressed_proposal_contract',
+                    'test_interrupted_original_proposal_does_not_poison_recovery',
+                    'test_interrupted_reauthorization_a_then_b_consumed_audit')
+        if args.followup_only:
+            suite = unittest.TestSuite(P1Regression(n) for n in followup)
+        elif args.baseline_ref:
+            suite = unittest.TestSuite(P1Regression(n) for n in ('test_a_existing_protocol_semantics','test_b_existing_protocol_semantics'))
+        else:
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(P1Regression)
         result=unittest.TextTestRunner(verbosity=2).run(suite)
         raise SystemExit(0 if result.wasSuccessful() else 1)

@@ -118,7 +118,7 @@ def fixture(code=None):
         "transaction": {"requires_recovery": False, "guard_state": "none"},
         "authorization": {"state": "unavailable", "credential_authenticated": False,
                           "write_authority_granted": False},
-        "changed_files": [], "runtime_changed_files": [],
+        "changed_files": [], "runtime_changed_files": [], "planned_runtime_changes": [],
         "cleanup": {"state": "not_required", "revision": 0, "warning": None, "index_state": "not_required", "handoff_state": "not_required", "reservation_state": "not_required"},
         "next_actions": [],
     }
@@ -146,6 +146,7 @@ def assert_projection(value):
     assert call in ("started", "resumed", "replayed", "queried", "preflight_rejected", "conflict", "indeterminate")
     if call in ("queried", "replayed"):
         assert value["changed_files"] == [] and value["runtime_changed_files"] == []
+        assert value["planned_runtime_changes"] == []
     if call == "indeterminate":
         assert value["formal_operation_created"] is None
         assert code == "internal_error" and exit_code == 70 and route == "fail_closed"
@@ -594,14 +595,22 @@ class ContractRegression(unittest.TestCase):
         self.assertEqual(mapping_intersection(schema, "state_busy", False), {"retry_same_request"})
 
     def test_query_and_replay_are_strictly_read_only(self):
+        condition = {"properties": {"call_disposition": {"enum": ["queried", "replayed"]}},
+                     "required": ["call_disposition"]}
+        clauses = [c["then"] for c in result_schema()["allOf"] if c["if"] == condition]
+        self.assertEqual(clauses, [{"properties": {field: {"maxItems": 0} for field in
+            ("changed_files", "runtime_changed_files", "planned_runtime_changes")}}])
         for call in ("queried", "replayed"):
-            value = complete_evidence(historical(terminal="committed", call=call))
-            assert_projection(value)
-            for field in ("changed_files", "runtime_changed_files"):
-                invalid = copy.deepcopy(value)
-                invalid[field] = ["state.json"]
-                with self.subTest(call=call, field=field), self.assertRaises(AssertionError):
-                    assert_projection(invalid)
+            for code in (None, "internal_error"):
+                value = complete_evidence(historical(terminal="committed", call=call))
+                if code:
+                    value.update(error_code=code, exit_code=70, ok=False, routing="fail_closed")
+                assert_projection(value)
+                for field in ("changed_files", "runtime_changed_files", "planned_runtime_changes"):
+                    invalid = copy.deepcopy(value)
+                    invalid[field] = ["state.json"]
+                    with self.subTest(call=call, error=code, field=field), self.assertRaises(AssertionError):
+                        assert_projection(invalid)
 
     def test_resolution_candidate_oracle_keeps_original_pointer(self):
         value = fixture()

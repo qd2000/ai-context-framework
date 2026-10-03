@@ -1,5 +1,14 @@
 # WS027 公共合同有界回归
 
+当前 99cfd3f 两项 followup 见 [Proposal_ReadOnly_Fix_Evidence.md](Proposal_ReadOnly_Fix_Evidence.md)：guard-history 按 revision/digest 定位 proposal，只从 live guard 链识别消费；queried/replayed 的三项 change lists 为空。新增原生实例覆盖与 P1 interrupted A→consumed B oracle；当前计数为 281 instances / 5 copy assertions / 3 probes，P1 9 tests，migration 11、closure 18（内含 P1 9项）、public 19。下段与其余旧计数是历史基线。
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --followup-only --baseline-ref 99cfd3f
+uv run python docs/ai/reference/continuation-finalize/validation/contract_regression.py --baseline-ref 99cfd3f
+```
+
+两条固定基线负控均预期 exit=1：分别恰好检测 revision-only proposal locator 和只读 schema 缺少 planned_runtime_changes 空约束；不是 missing-file/解析失败。正控使用下方既有全套命令。
+
 当前 c3d6e7 whole-Gate 的两项 P1 修复见 [P1_Fix_Evidence.md](P1_Fix_Evidence.md)，行为权威为 Protocol §1.2 / §4.1。新增 exact-plan reauthorization signature/digest 投影、initial-publication guard history hash 链、guard 消费 pointer 与 terminal audit；没有 Phase B/C executor。下方各历史轮次的计数/范围只适用于其标注基线；本轮为 268 schema instances / 5 copy assertions / 3 dialect probes，migration 11、closure 18（内含 P1 的6项）、public contract 19 tests。
 
 ```powershell

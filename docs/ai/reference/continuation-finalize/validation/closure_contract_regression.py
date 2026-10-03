@@ -440,7 +440,7 @@ class ClosureRegression(unittest.TestCase):
         query = next((r for r in schema("operation-result")["allOf"]
                       if r["if"] == {"properties": {"call_disposition": {"enum": ["queried", "replayed"]}}, "required": ["call_disposition"]}), None)
         self.assertIsNotNone(query, "review: queried or replayed accepts writes")
-        self.assertEqual(query["then"], {"properties": {"changed_files": {"maxItems": 0}, "runtime_changed_files": {"maxItems": 0}}})
+        self.assertEqual(query["then"], {"properties": {"changed_files": {"maxItems": 0}, "runtime_changed_files": {"maxItems": 0}, "planned_runtime_changes": {"maxItems": 0}}})
         result_cases = json.loads(read(BASE + "validation/schema-instances/operation-result.cases.json", True))["cases"]
         case_map = {c["name"]: c for c in result_cases}
         for name, disposition in (("valid", "queried"), ("valid-replayed-read-only", "replayed")):
@@ -448,6 +448,7 @@ class ClosureRegression(unittest.TestCase):
             self.assertEqual(case_map[name]["instance"]["call_disposition"], disposition)
             self.assertEqual(case_map[name]["instance"]["changed_files"], [])
             self.assertEqual(case_map[name]["instance"]["runtime_changed_files"], [])
+            self.assertEqual(case_map[name]["instance"]["planned_runtime_changes"], [])
         for name, disposition, field in (
             ("queried-with-changed-file-rejected", "queried", "changed_files"),
             ("queried-with-runtime-change-rejected", "queried", "runtime_changed_files"),

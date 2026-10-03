@@ -34,7 +34,7 @@
 
 | ID | 标题 | 状态 | 摘要 | 需要确认的问题 |
 |---|---|---|---|---|
-| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | 保留 migration/public 修复与原生实例 harness；串行闭合 resolution 无环授权/混合安全释放、业务六目标、精确 identity 投影、lookup authority、reservation GC 和 public cleanup/guard 合同。唯一行为与投影见 Protocol/Schema Catalog，有限 finding 映射见 continuation-finalize/validation/Gate_Review_Resolution.md。 | 当前合同 closure 待独立 whole-Gate 复核；actual legacy binary matrix 在 Phase B activation 前，完整 Gate/运行时证明不由有界 regression 或实例 PASS 替代。 |
+| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | 保留 migration/public/closure 修复；补齐 content-addressed guard proposals、live-chain consumption 与只读三项空 change lists。唯一行为与投影见 Protocol/Schema Catalog，本轮证据见 continuation-finalize/validation/Proposal_ReadOnly_Fix_Evidence.md。 | 当前合同 closure 待独立 whole-Gate 复核；actual legacy binary matrix 在 Phase B activation 前，完整 Gate/运行时证明不由有界 regression 或实例 PASS 替代。 |
 
 ---
 

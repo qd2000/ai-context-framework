@@ -3,6 +3,903 @@
   "kind": "concrete_record",
   "cases": [
     {
+      "name": "operation-status-success-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：queried 结果即使失败也不得发布 runtime mutation 计划。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-status",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "index/receipt-index.json"
+        ],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "operation-status-incomplete-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：queried 结果即使失败也不得发布 runtime mutation 计划。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-status",
+        "ok": false,
+        "error_code": "operation_lookup_incomplete",
+        "exit_code": 4,
+        "review_required": true,
+        "call_disposition": "queried",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "unknown",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "none",
+          "active_plan_kind": null,
+          "active_plan_digest": null,
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "index/receipt-index.json"
+        ],
+        "warnings": [],
+        "next_actions": [
+          "review_lookup_completeness"
+        ]
+      }
+    },
+    {
+      "name": "operation-find-success-empty-change-lists",
+      "expected_valid": true,
+      "rationale": "只读成功/非零诊断：三项 change lists 均为空，建议仅放 next_actions。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-find",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "operation-find-success-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：queried 结果即使失败也不得发布 runtime mutation 计划。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-find",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "index/receipt-index.json"
+        ],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "operation-find-incomplete-empty-change-lists",
+      "expected_valid": true,
+      "rationale": "只读成功/非零诊断：三项 change lists 均为空，建议仅放 next_actions。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-find",
+        "ok": false,
+        "error_code": "operation_lookup_incomplete",
+        "exit_code": 4,
+        "review_required": true,
+        "call_disposition": "queried",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "unknown",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "none",
+          "active_plan_kind": null,
+          "active_plan_digest": null,
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [
+          "review_lookup_completeness"
+        ]
+      }
+    },
+    {
+      "name": "operation-find-incomplete-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：queried 结果即使失败也不得发布 runtime mutation 计划。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-find",
+        "ok": false,
+        "error_code": "operation_lookup_incomplete",
+        "exit_code": 4,
+        "review_required": true,
+        "call_disposition": "queried",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "unknown",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "none",
+          "active_plan_kind": null,
+          "active_plan_digest": null,
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "index/receipt-index.json"
+        ],
+        "warnings": [],
+        "next_actions": [
+          "review_lookup_completeness"
+        ]
+      }
+    },
+    {
+      "name": "operation-diagnose-success-empty-change-lists",
+      "expected_valid": true,
+      "rationale": "只读成功/非零诊断：三项 change lists 均为空，建议仅放 next_actions。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-diagnose",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "operation-diagnose-success-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：queried 结果即使失败也不得发布 runtime mutation 计划。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-diagnose",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "index/receipt-index.json"
+        ],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "operation-diagnose-incomplete-empty-change-lists",
+      "expected_valid": true,
+      "rationale": "只读成功/非零诊断：三项 change lists 均为空，建议仅放 next_actions。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-diagnose",
+        "ok": false,
+        "error_code": "operation_lookup_incomplete",
+        "exit_code": 4,
+        "review_required": true,
+        "call_disposition": "queried",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "unknown",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "none",
+          "active_plan_kind": null,
+          "active_plan_digest": null,
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [
+          "review_lookup_completeness"
+        ]
+      }
+    },
+    {
+      "name": "operation-diagnose-incomplete-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：queried 结果即使失败也不得发布 runtime mutation 计划。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation operation-diagnose",
+        "ok": false,
+        "error_code": "operation_lookup_incomplete",
+        "exit_code": 4,
+        "review_required": true,
+        "call_disposition": "queried",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "unknown",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "none",
+          "active_plan_kind": null,
+          "active_plan_digest": null,
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "index/receipt-index.json"
+        ],
+        "warnings": [],
+        "next_actions": [
+          "review_lookup_completeness"
+        ]
+      }
+    },
+    {
+      "name": "replayed-success-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：历史 replay 不能规划 runtime mutation。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "replayed",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "cleanup/progress.json"
+        ],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "replayed-error-empty-change-lists",
+      "expected_valid": true,
+      "rationale": "非零历史 replay 保留已证明 receipt；三项 change lists 为空。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "internal_error",
+        "exit_code": 70,
+        "review_required": false,
+        "call_disposition": "replayed",
+        "routing": "fail_closed",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "replayed-error-forbids-planned-runtime-change",
+      "expected_valid": false,
+      "rationale": "只改 planned_runtime_changes：历史 replay 不能规划 runtime mutation。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "internal_error",
+        "exit_code": 70,
+        "review_required": false,
+        "call_disposition": "replayed",
+        "routing": "fail_closed",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "not_required"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [
+          "cleanup/progress.json"
+        ],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
       "name": "valid",
       "expected_valid": true,
       "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",

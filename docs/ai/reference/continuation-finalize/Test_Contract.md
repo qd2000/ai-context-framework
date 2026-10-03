@@ -20,6 +20,8 @@
 | fresh authority durable 前/后、reauthorization durable 前/后、guard-history snapshot 前/后、live guard CAS 前/后、review exit CAS 后、terminal receipt durable 后强杀或 response loss | 恢复相同发布前缀；未消费无权限；已消费历史只读 replay，不重复 CAS/operation count/business writes；terminal 只读 receipt replay |
 | 同 ID 相同 canonical bytes vs 同 ID altered bytes/time | 只读 replay vs idempotency_conflict，零覆盖 |
 | consumed chain receipt audit、重复/遗漏/未消费 digest、latest authority 或 package audit 改动 | exact audit 必须入 canonical_result/receipt digest；重复 schema 拒绝，遗漏/未消费跨记录拒绝；terminal 后权限变化不修改历史 |
+| proposal A 已 durable、live guard CAS 前中断；A 授权随后失效，B 使用同 predecessor/target revision 的有效 fresh authority | A/B 按不同 guard_digest 共存；B 可 fresh CAS 消费；只有 live guard 反向 hash 链计入 consumed history/权限/receipt audit，A 不阻塞 B |
+| B 消费后 A 重试；目录含未消费更高 revision；链引用缺失/错误 digest | A stale 零消费；未引用 proposal 不改变当前状态；缺失/错误引用 fail closed，禁止通过枚举替代链 |
 
 Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/reopen/CAS fault injection；Gate B0 当前只提供结构、固定字节与行为 oracle。尤其要验证预写 next snapshot 未消费不变为 authority、恢复后 abort 重新检验 owner、最新授权再次失效可追加相同 plan 的新链、receipt 发布失败时不得清 guard。以上不授权 Phase B/C 开始。
 
@@ -122,7 +124,7 @@ Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/r
 - blocking preflight、state_busy、identity/auth/idempotency conflict：本轮 business_write_count=0；本轮新建 formal_operation_count=0，不代表历史 operation 不存在；present 时保留既有 operation identity。
 - candidate 已发布后 response-loss/retry：相同 request 只能观察/恢复同一个 operation_id；不得增加 formal_operation_count。
 - terminal receipt 已存在：业务 replay 的 business_write_count=0；同 digest 返回同 receipt identity，不同 digest fail closed。
-- `call_disposition=queried` 与 `replayed` 均要求 `changed_files=[]`、`runtime_changed_files=[]`；各自有完整正例及两个字段各自的写入反例，计划诊断字段不计作实际写入。
+- status/find/diagnose 的 `call_disposition=queried` 与 `replayed` 均要求 `changed_files=[]`、`runtime_changed_files=[]`、`planned_runtime_changes=[]`；成功及非零结果有完整正例和三字段各自的非空反例；schema 与公共 oracle 必须一致，诊断建议放在 next_actions。
 - guard CAS stale：stale actor 的 business_write_count=0，successor guard_revision/identity 不变。
 - resolution 激活前（包括 `resolution_candidate`）：active/effective plan 仍为 original 且 `resolution_id=null`；只有 CAS 到 `resolution_prepared` 才激活 exact approved resolution id/digest。激活后任意 retry/recovery 的 effective plan 只能为同 resolution_id/digest。
 - `finalize_scope_id` 的 canonical projection 精确为 task_instance_id、lease_id、generation、固定 `kind=finalize-handoff`；必须通过 Schema Catalog/closure golden vector 的 domain+NUL+UTF-8 bytes 与 SHA-256 正反控。`operation_id` 维持独立投影，不引入该 kind。
