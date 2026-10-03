@@ -82,6 +82,8 @@
 | 2026-09-28 | Task | 独立验收与发布就绪裁决 | active/Current_Task.md | `archive/tasks/2026-09-28-独立验收与发布就绪裁决.md` | Archived | WS023 completed, merged and verified |
 | 2026-09-28 | workstream | WS023 | active/workstreams/WS023.md | `archive/workstreams/WS023.md` | Done | Merged to master and post-merge verified |
 | 2026-09-30 | workstream | WS024 | active/workstreams/WS024.md | `archive/workstreams/WS024.md` | Done | v0.0.3.102 release, PyPI publication, canonical global installation, and merge closeout verified |
+| 2026-10-03 | workstream | WS025 | active/workstreams/WS025.md | `archive/workstreams/WS025.md` | Done | Phase A merged as 06f44ac; approved terminal closeout after verified artifact handoff |
+| 2026-10-03 | workstream | WS026 | active/workstreams/WS026.md | `archive/workstreams/WS026.md` | Done | Curated handoff completed; equivalent fixture fix preserved in master; branch retained |
 <!-- ACF:ARCHIVE:INDEX-GENERATED:END -->
 
 | 日期 | 类型 | ID | 原路径 | 归档路径 | 状态 | 原因 |
