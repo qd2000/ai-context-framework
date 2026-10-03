@@ -152,7 +152,7 @@ staged_control_digest 只绑定版本、protocol 和 migration/task identity；a
 5. resolution activation 后 guard active plan 永不回退 original。
 6. cleanup identity 必须精确绑定原 operation/lease/generation，不能批量清 successor。
 7. raw credential、token、owner-context secret 禁止出现在 package/request/receipt/snapshot/log schema 字段。
-8. caller request 在 dispatch 前必须同时持久化 task_id、request locator 与 deterministic operation_id；formal_operation_created 仅报告本轮新建，operation_existence=present/absent/unknown 独立报告 authoritative 存在性；queried/replayed/resumed 为 false 时仍可 present 并保留 operation。
+8. caller request 在 dispatch 前必须同时持久化 task_id、request locator 与 deterministic operation_id；formal_operation_created=true/false/null 独立报告本轮已证明新建/已证明未新建/无法证明；null 仅对应 internal_error/70 的 indeterminate。operation_existence=present/absent/unknown 独立报告 authoritative 存在性，不能替代调用效果；queried/replayed/resumed 为 false 时仍可 present 并保留 operation，indeterminate 时仍可保留已证明的历史结果。
 9. transaction package 的 targets 必须覆盖完整 original business write-set；任何 unknown/unsupported classification、unsafe path 或 target omission 都在 guard publish 前 fail closed。
 10. resolution authority 只有在 trust_root + verification_method + evidence_digest + credential binding 全部验证后才具有权限语义；authority_digest 只证明 canonical record identity，不证明 issuer authenticity。
 11. commit_started 一旦 durable 发布不可回退；任何由 committing 派生的 recovery state 均继承该事实，普通 abort 永久不再 eligible。

@@ -16,6 +16,16 @@ $LASTEXITCODE
 - 所有本目录 schema 的 JSON 解析、离线相对 `$ref`/JSON pointer、required/enums 去重与字段结构检查；对公共 schema 的存在性、调用新建计数、查询、非零状态、权限隔离和 reconciling 关键条件作固定结构断言。
 - 公共结果的固定**语义投影**正反例：既有 committed/aborted query/replay、本轮 false + 历史 present、exact absence/unknown、idempotency conflict、非零可解析 JSON、exit=0 review/recovery 无写权限、正常 handoff、reconciling 和 unexpected/70。投影不是完整 result 实例；它测试规范 oracle，不证明生产 wrapper 或事务行为。
 - 内存中重新引入 2/3 错误映射的 mutation 必须被断言拒绝。
+- public 复审 H1/H2：保留完整 recovery/error evidence，断言实际 schema routing 条款交集与非 4 错误 fail_closed 优先级；正常 busy 仍可 retry。受限 indeterminate/null + internal_error/70 表达本轮发布效果未知，保留已证明历史结果。复审记录见 [Public_Review_Resolution.md](Public_Review_Resolution.md)。当前正控 14 tests，含原 11 项回归与新增 3 项。
+
+新 H1/H2 的 focused baseline 负控使用 migration 已提交、public 尚未修复的 HEAD（避免把新增 migration schema 的不存在混入该负控）：
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/contract_regression.py --baseline-ref badd7387294178f7daaea3c66209a3c4ec89af2d
+$LASTEXITCODE
+```
+
+预期 exit=1；完整 authorization/recovery 场景必须因实际旧 schema routing 交集为空失败，indeterminate/null 必须因实际旧 schema 类型/枚举/条件缺失失败。
 
 修复前历史负控（读取 Git 对象，不 checkout/reset）：
 

@@ -263,14 +263,14 @@ Windows 无通用可依赖的 parent-directory fsync 语义，因此 P 声明只
 | check_failed | 1 | fail_closed | 检查失败；修正检查缺陷后重新检查 |
 | input_invalid | 2 | fail_closed | 输入非法；修正输入，不盲目重发 |
 | request_invalid | 2 | fail_closed | canonical bytes / typed request 不一致；修正 caller record |
-| operation_not_found | 2 | no_action | 仅 exact authoritative absence；查询本身零写；不是 dispatch retry 授权 |
-| identity_conflict | 2 | refresh_authority | 重新核对 identity；刷新不是自动重发 |
+| operation_not_found | 2 | no_action / fail_closed | exact authoritative absence；如当前另有 restricted observation 则 fail_closed，不授予 dispatch |
+| identity_conflict | 2 | refresh_authority / fail_closed | 无 restricted observation 才提示刷新；否则保留证据并 fail_closed |
 | idempotency_conflict | 2 | fail_closed | 同 ID 不同 digest；保留原 request，禁止变更 payload 后同 ID 重发 |
 | resolution_plan_incomplete | 2 | fail_closed | 修正完整 dispositions 后重新获得 exact plan authority |
-| preflight_rejected | 3 | no_action | 安全门禁拒绝；诊断并修复 blocker 后重做 fresh gates |
-| state_busy | 3 | retry_same_request | bounded wait 后只可重发相同 durable ID+digest；不授予普通写权限 |
-| authorization_required | 3 | refresh_authority | 必须正式获得/刷新 authority 并重新验证 |
-| transaction_guard_changed | 3 | refresh_authority | stale CAS 零业务写；重读 exact guard，禁止触碰 successor |
+| preflight_rejected | 3 | no_action / fail_closed | 安全门禁拒绝；restricted observation 时 fail_closed，保留 blocker/operation |
+| state_busy | 3 | retry_same_request / fail_closed | 无 restricted observation 时 bounded same-ID+digest retry；否则 fail_closed，禁止盲目 retry |
+| authorization_required | 3 | refresh_authority / fail_closed | restricted observation 时 fail_closed；处理 review 后正式刷新 authority，不能绕过恢复门禁 |
+| transaction_guard_changed | 3 | refresh_authority / fail_closed | stale CAS 零业务写；restricted observation 时 fail_closed，保留 exact guard/successor 证据 |
 | authority_evidence_invalid | 3 | fail_closed | evidence/trust/revocation 验证失败；禁止自行伪造 authority |
 | capability_store_unprotected | 3 | fail_closed | capability 保护不满足；安全拒绝，不属于内部事务失败 |
 | storage_capacity_unknown | 3 | fail_closed | 容量不能证明；安全拒绝，禁止盲目 reserve |
@@ -286,7 +286,8 @@ Windows 无通用可依赖的 parent-directory fsync 语义，因此 P 声明只
 
 ### 12.1 Invocation、存在性与历史结果
 
-- formal_operation_created 只指本轮是否新建服务端 formal candidate。started 必须为 true；queried/replayed/resumed/preflight_rejected/conflict 必须为 false。本轮零新建不能证明 operation 历史不存在。
+- formal_operation_created 只指本轮是否新建服务端 formal candidate：true=已证明本轮新建，false=已证明本轮未新建，null=本轮发布效果无法证明。started 必须 true；queried/replayed/resumed/preflight_rejected/conflict 必须 false，producer 只有证明本轮未新建才可选择它们，不能因 response-loss/unexpected 就猜 false。本轮零新建不能证明 operation 历史不存在。
+- indeterminate 仅用于 internal_error/70，必须 formal_operation_created=null、routing=fail_closed、operation_existence=unknown 或已独立证明的 present。null 也反向要求 indeterminate。不得把 indeterminate 当 retry/normal handoff/写权限；保留能证明的 immutable historical_result 和当前 guard/review evidence，不伪造未证明的历史结果。internal_error 若已证明本轮 publish 或已证明零新建，仍可分别使用 started/true 或既有非新建 disposition/false；不能仅凭 existence=unknown 推断调用发布效果。
 - operation_existence=present 表示 authoritative candidate/guard/receipt 已存在，必须保留 operation_id/state/active plan；absent 仅在完整 authoritative exact lookup 证明不存在时使用；unknown 表示没有查明（包括 busy、partial/unknown lookup）。absent/unknown 的 operation_state=none、active plan/resolution 字段为空；operation_id 可保留 deterministic locator，不因此成为 existence 证据。
 - operation_not_found 要求 queried + absent；operation_lookup_incomplete 要求 queried + unknown。idempotency_conflict 不因本轮零新建而清空已有 operation，若已定位原 operation 则 present。
 - ok 只报告本轮调用完成情况：exit=0 时 true，其他 exit 时 false。historical_result.business_committed 只报告已有 immutable receipt 证明的业务提交；无 terminal receipt 时 false 表示未证明 committed，不能证明未发生部分写。queried/replayed 可 exit=0、ok=true，且历史 committed/aborted 分别为 true/false，绝不重做历史业务。
@@ -295,10 +296,11 @@ Windows 无通用可依赖的 parent-directory fsync 语义，因此 P 声明只
 
 Wrapper MUST 先解析合法 JSON（包括非零退出），核对 schema_version、实际 process exit 与 JSON exit_code；无 JSON、未知版本/枚举或二者不一致均 fail_closed。旧 JSON 不强套新 schema；future error_code 必须显式 versioned contract change。
 
-1. error_code 非空使用唯一表；exit=1/2/3/5/70 必须有对应 error_code。null 只允许 exit=0 或 4；exit=4 必须 review_required 或 requires_recovery，并路由 recover/review/reconcile。error_code=internal_error 不得被 wrapper 当可恢复的已识别 transaction error。
-2. requires_recovery、review_required、workspace_observation.review_required 或 needs_recovery/needs_workspace_review/needs_review/resolution lane 任一成立，write_authority_granted=false，禁止 normal_handoff/retry_same_request；严重错误的 fail_closed 优先，否则进入显式 recover/review lane（exit=0 的成功只读观察也适用）。无具体错误的 released_to_reconciling 固定 exit=4/routing=reconcile，并设置 review_required=true；有具体错误时按表优先（例如 unexpected/70/fail_closed），仍不得 normal handoff。已有历史提交不回滚。
-3. queried/replayed 只读历史结果永不授予普通写权限，clean query/replay 路由 no_action；残余 guard/cleanup/index/handoff responsibility 按前项分流。不得因为历史 released_to_running_handoff 就启动新的 normal handoff。
-4. normal_handoff 只用于本轮 started/resumed 完成的 released_to_running_handoff，exit=0、terminal committed、无 review/recovery、own guard absent 且所有 post-terminal responsibility 已 terminal。receipt 不授予下一轮写权限，仍需正式 claim/assert-owner。
-5. routing=retry_same_request 仅允许 state_busy 的 bounded same-request re-dispatch，不改变 ID/digest，不创建替代 request，不绕过 fresh authority/lookup/Effect/workspace/storage gates；查询 busy（call_disposition=queried）只重查。exact not-found 的 caller 如需首次 dispatch，必须另行在 state lock 内完整查重并通过所有 gates。idempotency_conflict、unknown/incomplete、query existing operation 不进入盲目 retry。
+1. error_code 非空使用唯一表；exit=1/2/3/5/70 必须有对应 error_code。null 只允许 exit=0 或 4；exit=4 必须 review_required 或 requires_recovery，并路由 recover/review/reconcile。error_code=internal_error 不得被 wrapper 当可恢复的已识别 transaction error。表内两个 routing 不是可任选：前者仅无 restricted observation 时使用，后者仅 restricted observation 时使用。
+2. restricted observation 定义为 requires_recovery、review_required、workspace_observation.review_required，或 operation.operation_state / transaction.guard_state 任一为 needs_recovery/needs_workspace_review/needs_review/resolution_candidate/resolution_prepared/resolution_committing。必须保留真实 operation/guard/flags，不得为了 routing 清掉。若 error_code 非空且 exit≠4，保持原错误/exit、routing=fail_closed，next_actions 必须包含 review_existing_transaction_before_retry_or_refresh；此提示要求先处理证据/恢复责任，再正式刷新 authority/identity/guard 或重做 fresh gates，不授予当前写权限。授权缺失、stale guard、identity conflict、busy、preflight 与其他非 4 错误全部遵循此优先级。
+3. restricted observation 一律 write_authority_granted=false；无具体非 4 错误时使用 recover/review/reconcile（exit=0 的成功只读观察也适用），禁止 normal_handoff/retry_same_request。无具体错误的 released_to_reconciling 固定 exit=4/routing=reconcile，并设置 review_required=true；有具体错误按上述条件优先（例如 unexpected/70/fail_closed）。已有历史提交不回滚。
+4. queried/replayed 只读历史结果永不授予普通写权限，clean query/replay 路由 no_action；残余 guard/cleanup/index/handoff responsibility 按前项分流。不得因为历史 released_to_running_handoff 就启动新的 normal handoff。
+5. normal_handoff 只用于本轮 started/resumed 完成的 released_to_running_handoff，exit=0、terminal committed、无 review/recovery、own guard absent 且所有 post-terminal responsibility 已 terminal。receipt 不授予下一轮写权限，仍需正式 claim/assert-owner。
+6. routing=retry_same_request 仅允许无 restricted observation 的 state_busy bounded same-request re-dispatch，不改变 ID/digest，不创建替代 request，不绕过 fresh authority/lookup/Effect/workspace/storage gates；查询 busy（call_disposition=queried）只重查。exact not-found 的 caller 如需首次 dispatch，必须另行在 state lock 内完整查重并通过所有 gates。idempotency_conflict、unknown/incomplete、query existing operation、indeterminate 不进入盲目 retry。
 
 任何非零 exit、queried/replayed、recover/review/reconcile/fail_closed/no_action/retry_same_request routing、transaction freeze 都不得授予普通写权限。write_authority_granted=true 仍要求 credential_authenticated=true、authorization.state=normal 和 fresh capability+lease+generation+无 freeze 的证明；refresh_authority 只是后续动作提示，不是权限。terminal receipt/domain、own-guard/recovery、存在性和 wrapper flags 的跨 record 一致性必须显式验证，不能因 schema 无法表达跨 record equality 而省略。

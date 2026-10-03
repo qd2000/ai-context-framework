@@ -4,6 +4,17 @@
   "title": "ACF Continuation Operation Result v1",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "restricted_observation": {
+      "anyOf": [
+        {"properties": {"review_required": {"const": true}}},
+        {"properties": {"workspace_observation": {"properties": {"review_required": {"const": true}}}}},
+        {"properties": {"transaction": {"properties": {"requires_recovery": {"const": true}}}}},
+        {"properties": {"operation": {"properties": {"operation_state": {"enum": ["needs_recovery", "needs_workspace_review", "needs_review", "resolution_candidate", "resolution_prepared", "resolution_committing"]}}}}},
+        {"properties": {"transaction": {"properties": {"guard_state": {"enum": ["needs_recovery", "needs_workspace_review", "needs_review", "resolution_candidate", "resolution_prepared", "resolution_committing"]}}}}}
+      ]
+    }
+  },
   "required": [
     "schema_version",
     "command",
@@ -40,9 +51,7 @@
     },
     "exit_code": {"enum": [0, 1, 2, 3, 4, 5, 70]},
     "review_required": {"type": "boolean"},
-    "call_disposition": {
-      "enum": ["started", "resumed", "replayed", "queried", "preflight_rejected", "conflict"]
-    },
+    "call_disposition": {"$ref": "common.schema.json#/$defs/call_disposition"},
     "routing": {
       "enum": [
         "normal_handoff",
@@ -55,7 +64,7 @@
         "no_action"
       ]
     },
-    "formal_operation_created": {"type": "boolean"},
+    "formal_operation_created": {"type": ["boolean", "null"]},
     "operation_existence": {"enum": ["present", "absent", "unknown"]},
     "operation": {
       "type": "object",
@@ -383,23 +392,38 @@
     },
     {
       "if": {"properties": {"error_code": {"enum": ["operation_not_found"]}}},
-      "then": {"properties": {"exit_code": {"const": 2}, "routing": {"const": "no_action"}, "call_disposition": {"const": "queried"}, "operation_existence": {"const": "absent"}}}
+      "then": {
+        "properties": {"exit_code": {"const": 2}, "routing": {"enum": ["no_action", "fail_closed"]}, "call_disposition": {"const": "queried"}, "operation_existence": {"const": "absent"}},
+        "allOf": [{"if": {"not": {"$ref": "#/$defs/restricted_observation"}}, "then": {"properties": {"routing": {"const": "no_action"}}}}]
+      }
     },
     {
       "if": {"properties": {"error_code": {"enum": ["identity_conflict"]}}},
-      "then": {"properties": {"exit_code": {"const": 2}, "routing": {"const": "refresh_authority"}}}
+      "then": {
+        "properties": {"exit_code": {"const": 2}, "routing": {"enum": ["refresh_authority", "fail_closed"]}},
+        "allOf": [{"if": {"not": {"$ref": "#/$defs/restricted_observation"}}, "then": {"properties": {"routing": {"const": "refresh_authority"}}}}]
+      }
     },
     {
       "if": {"properties": {"error_code": {"enum": ["preflight_rejected"]}}},
-      "then": {"properties": {"exit_code": {"const": 3}, "routing": {"const": "no_action"}}}
+      "then": {
+        "properties": {"exit_code": {"const": 3}, "routing": {"enum": ["no_action", "fail_closed"]}},
+        "allOf": [{"if": {"not": {"$ref": "#/$defs/restricted_observation"}}, "then": {"properties": {"routing": {"const": "no_action"}}}}]
+      }
     },
     {
       "if": {"properties": {"error_code": {"enum": ["state_busy"]}}},
-      "then": {"properties": {"exit_code": {"const": 3}, "routing": {"const": "retry_same_request"}}}
+      "then": {
+        "properties": {"exit_code": {"const": 3}, "routing": {"enum": ["retry_same_request", "fail_closed"]}},
+        "allOf": [{"if": {"not": {"$ref": "#/$defs/restricted_observation"}}, "then": {"properties": {"routing": {"const": "retry_same_request"}}}}]
+      }
     },
     {
       "if": {"properties": {"error_code": {"enum": ["authorization_required", "transaction_guard_changed"]}}},
-      "then": {"properties": {"exit_code": {"const": 3}, "routing": {"const": "refresh_authority"}}}
+      "then": {
+        "properties": {"exit_code": {"const": 3}, "routing": {"enum": ["refresh_authority", "fail_closed"]}},
+        "allOf": [{"if": {"not": {"$ref": "#/$defs/restricted_observation"}}, "then": {"properties": {"routing": {"const": "refresh_authority"}}}}]
+      }
     },
     {
       "if": {"properties": {"error_code": {"enum": ["authority_evidence_invalid", "capability_store_unprotected", "storage_capacity_unknown"]}}},
@@ -470,14 +494,7 @@
       "then": {"properties": {"operation_existence": {"const": "unknown"}, "call_disposition": {"const": "queried"}}}
     },
     {
-      "if": {
-        "anyOf": [
-          {"properties": {"review_required": {"const": true}}},
-          {"properties": {"workspace_observation": {"properties": {"review_required": {"const": true}}}}},
-          {"properties": {"transaction": {"properties": {"requires_recovery": {"const": true}}}}},
-          {"properties": {"operation": {"properties": {"operation_state": {"enum": ["needs_recovery", "needs_workspace_review", "needs_review", "resolution_candidate", "resolution_prepared", "resolution_committing"]}}}}}
-        ]
-      },
+      "if": {"$ref": "#/$defs/restricted_observation"},
       "then": {"properties": {"routing": {"enum": ["recover", "review", "reconcile", "fail_closed"]}, "authorization": {"properties": {"write_authority_granted": {"const": false}}}}}
     },
     {
@@ -492,7 +509,7 @@
       "then": {"properties": {"authorization": {"properties": {"write_authority_granted": {"const": false}}}}}
     },
     {
-      "if": {"properties": {"call_disposition": {"enum": ["queried", "replayed"]}, "exit_code": {"const": 0}, "review_required": {"const": false}, "transaction": {"properties": {"requires_recovery": {"const": false}}}, "workspace_observation": {"properties": {"review_required": {"const": false}}}, "operation": {"properties": {"operation_state": {"enum": ["none", "candidate_published", "prepared", "committing", "committed", "aborted"]}}}}},
+      "if": {"allOf": [{"not": {"$ref": "#/$defs/restricted_observation"}}], "properties": {"call_disposition": {"enum": ["queried", "replayed"]}, "exit_code": {"const": 0}, "review_required": {"const": false}, "transaction": {"properties": {"requires_recovery": {"const": false}}}, "workspace_observation": {"properties": {"review_required": {"const": false}}}, "operation": {"properties": {"operation_state": {"enum": ["none", "candidate_published", "prepared", "committing", "committed", "aborted"]}}}}},
       "then": {"properties": {"routing": {"const": "no_action"}}}
     },
     {
@@ -502,6 +519,18 @@
     {
       "if": {"properties": {"routing": {"const": "normal_handoff"}}},
       "then": {"properties": {"exit_code": {"const": 0}, "call_disposition": {"enum": ["started", "resumed"]}, "operation_existence": {"const": "present"}, "review_required": {"const": false}, "historical_result": {"properties": {"terminal_outcome": {"const": "committed"}, "domain_outcome": {"const": "released_to_running_handoff"}}}, "transaction": {"properties": {"requires_recovery": {"const": false}, "guard_state": {"const": "none"}}}, "workspace_observation": {"properties": {"review_required": {"const": false}}}}}
+    },
+    {
+      "if": {"allOf": [{"$ref": "#/$defs/restricted_observation"}, {"properties": {"error_code": {"not": {"type": "null"}}, "exit_code": {"not": {"const": 4}}}}]},
+      "then": {"properties": {"routing": {"const": "fail_closed"}, "next_actions": {"contains": {"const": "review_existing_transaction_before_retry_or_refresh"}}}}
+    },
+    {
+      "if": {"properties": {"call_disposition": {"const": "indeterminate"}}},
+      "then": {"properties": {"formal_operation_created": {"type": "null"}, "error_code": {"const": "internal_error"}, "exit_code": {"const": 70}, "routing": {"const": "fail_closed"}, "operation_existence": {"enum": ["unknown", "present"]}, "authorization": {"properties": {"write_authority_granted": {"const": false}}}}}
+    },
+    {
+      "if": {"properties": {"formal_operation_created": {"type": "null"}}},
+      "then": {"properties": {"call_disposition": {"const": "indeterminate"}}}
     }
   ]
 }

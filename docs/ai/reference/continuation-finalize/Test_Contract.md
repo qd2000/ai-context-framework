@@ -104,6 +104,8 @@
 - receipt durable 后 cleanup/index/handoff 恢复：business_write_count=0，且只能改变 cleanup/index/handoff 自身单调状态。
 - operation_lookup_incomplete、candidate_scan_limit_exceeded：不得返回 operation_not_found，exit=4，零业务写。
 - released_to_reconciling：business_committed=true 可以与 exit=4/review routing 并存；wrapper 不得当 normal success handoff。
+- existing needs_recovery/review + authorization_required/transaction_guard_changed/identity_conflict/state_busy/preflight_rejected：保留全部 operation/guard/flags，原错误 exit 不变，routing=fail_closed，next_actions 提示合法 review 后刷新；必须验证实际 schema mapping 与 restricted 条款交集非空。无 restricted observation 的 state_busy 同请求 retry 仍通过。
+- internal_error/70 + 本轮发布效果未知：indeterminate/formal_operation_created=null；只可 unknown 或已证明的 present，不伪造 false，也不清空已证明历史 receipt。拒绝 indeterminate+boolean、null+其他 disposition、非 internal_error/70、blind retry/权限。
 
 ## D. Boundary Tables
 

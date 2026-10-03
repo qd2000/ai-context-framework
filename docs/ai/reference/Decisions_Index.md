@@ -34,7 +34,7 @@
 
 | ID | 标题 | 状态 | 摘要 | 需要确认的问题 |
 |---|---|---|---|---|
-| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | 公共 exit/JSON/wrapper 有界修复后，补足 migration H1–H3 staging、无环 receipt 投影和同锁 M3 CAS/replay 合同；唯一行为见 Protocol §9/§12，修复记录见 continuation-finalize/validation/Migration_Review_Resolution.md。 | 本轮 static migration 修复待独立复核；完整 Gate 裁决与后续 Schema/运行时证明不由有界 regression 替代，禁止据此进入 Phase B/C。 |
+| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | migration H1–H3 修复后，串行补足 public 复审 H1/H2 的 error/recovery 条件优先级与 indeterminate 三态；唯一行为见 Protocol §9/§12，有限响应分别见 continuation-finalize/validation/Migration_Review_Resolution.md 与 Public_Review_Resolution.md。 | 两组 static 修复待独立复核；完整 Gate 裁决与后续 Schema/运行时证明不由有界 regression 替代，禁止据此进入 Phase B/C。 |
 
 ---
 

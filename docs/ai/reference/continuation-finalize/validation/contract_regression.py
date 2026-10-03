@@ -23,14 +23,14 @@ EXPECTED = {
     "check_failed": (1, ("fail_closed",)),
     "input_invalid": (2, ("fail_closed",)),
     "request_invalid": (2, ("fail_closed",)),
-    "operation_not_found": (2, ("no_action",)),
-    "identity_conflict": (2, ("refresh_authority",)),
+    "operation_not_found": (2, ("no_action", "fail_closed")),
+    "identity_conflict": (2, ("refresh_authority", "fail_closed")),
     "idempotency_conflict": (2, ("fail_closed",)),
     "resolution_plan_incomplete": (2, ("fail_closed",)),
-    "preflight_rejected": (3, ("no_action",)),
-    "state_busy": (3, ("retry_same_request",)),
-    "authorization_required": (3, ("refresh_authority",)),
-    "transaction_guard_changed": (3, ("refresh_authority",)),
+    "preflight_rejected": (3, ("no_action", "fail_closed")),
+    "state_busy": (3, ("retry_same_request", "fail_closed")),
+    "authorization_required": (3, ("refresh_authority", "fail_closed")),
+    "transaction_guard_changed": (3, ("refresh_authority", "fail_closed")),
     "authority_evidence_invalid": (3, ("fail_closed",)),
     "capability_store_unprotected": (3, ("fail_closed",)),
     "storage_capacity_unknown": (3, ("fail_closed",)),
@@ -48,6 +48,16 @@ REVIEW_STATES = ["needs_recovery", "needs_workspace_review", "needs_review",
                  "resolution_candidate", "resolution_prepared", "resolution_committing"]
 NO_AUTH_ROUTES = ["retry_same_request", "refresh_authority", "recover", "review",
                   "reconcile", "fail_closed", "no_action"]
+RESTRICTED_ACTION = "review_existing_transaction_before_retry_or_refresh"
+RESTRICTED_REF = {"$ref": "#/$defs/restricted_observation"}
+P = lambda **fields: {"properties": fields}
+RESTRICTED_CONDITION = {"anyOf": [P(review_required={"const": True}),
+    P(workspace_observation=P(review_required={"const": True})),
+    P(transaction=P(requires_recovery={"const": True})),
+    P(operation=P(operation_state={"enum": REVIEW_STATES})),
+    P(transaction=P(guard_state={"enum": REVIEW_STATES}))]}
+PRIORITY_IF = {"allOf": [RESTRICTED_REF, P(error_code={"not": {"type": "null"}}, exit_code={"not": {"const": 4}})]}
+PRIORITY_THEN = P(routing={"const": "fail_closed"}, next_actions={"contains": {"const": RESTRICTED_ACTION}})
 
 
 def read(relative):
@@ -108,6 +118,7 @@ def fixture(code=None):
         "transaction": {"requires_recovery": False, "guard_state": "none"},
         "authorization": {"state": "unavailable", "credential_authenticated": False,
                           "write_authority_granted": False},
+        "next_actions": [],
     }
 
 
@@ -116,15 +127,27 @@ def assert_projection(value):
     code, exit_code, route = value["error_code"], value["exit_code"], value["routing"]
     assert exit_code in (0, 1, 2, 3, 4, 5, 70)
     assert value["ok"] == (exit_code == 0)
+    review = (value["review_required"] or value["workspace_observation"]["review_required"]
+              or value["transaction"]["requires_recovery"] or value["operation"]["operation_state"] in REVIEW_STATES
+              or value["transaction"]["guard_state"] in REVIEW_STATES)
     if code is None:
         assert exit_code in (0, 4)
     else:
         expected_exit, routes = EXPECTED[code]
-        assert exit_code == expected_exit and route in routes
+        assert exit_code == expected_exit
+        if review and exit_code != 4:
+            assert route == "fail_closed" and RESTRICTED_ACTION in value["next_actions"]
+        else:
+            assert route in (routes if exit_code == 4 else routes[:1])
     call, existence = value["call_disposition"], value["operation_existence"]
     op, history = value["operation"], value["historical_result"]
-    assert call in ("started", "resumed", "replayed", "queried", "preflight_rejected", "conflict")
-    assert value["formal_operation_created"] == (call == "started")
+    assert call in ("started", "resumed", "replayed", "queried", "preflight_rejected", "conflict", "indeterminate")
+    if call == "indeterminate":
+        assert value["formal_operation_created"] is None
+        assert code == "internal_error" and exit_code == 70 and route == "fail_closed"
+        assert existence in ("unknown", "present")
+    else:
+        assert value["formal_operation_created"] is (call == "started")
     assert existence in ("present", "absent", "unknown")
     if call in ("started", "resumed", "replayed"):
         assert existence == "present"
@@ -145,8 +168,6 @@ def assert_projection(value):
         assert existence == "present" and history["receipt_digest"]
     else:
         assert history["receipt_digest"] is None and history["domain_outcome"] is None
-    review = (value["review_required"] or value["workspace_observation"]["review_required"]
-              or value["transaction"]["requires_recovery"] or op["operation_state"] in REVIEW_STATES)
     if exit_code == 4:
         assert value["review_required"] or value["transaction"]["requires_recovery"]
         assert route in ("recover", "review", "reconcile")
@@ -180,6 +201,46 @@ def historical(terminal="committed", call="queried"):
         business_committed=terminal == "committed", receipt_digest="b" * 64,
         domain_outcome="released_to_running_handoff" if terminal == "committed" else "owner_authorized_abort")
     return value
+
+
+def complete_evidence(value):
+    """补齐固定完整场景；仍非全 Schema instance validator。"""
+    value = copy.deepcopy(value)
+    value.update(schema_version="acf.continuation.operation-result.v1", command="continuation finalize-handoff",
+                 cleanup={"state": "not_required", "revision": 0, "warning": None},
+                 current_observation={"generation": 7, "lease_state": "active"},
+                 changed_files=[], runtime_changed_files=[], planned_runtime_changes=[], warnings=[])
+    value["operation"].update(client_request_id="req-1", request_digest="c" * 64)
+    value["workspace_observation"].update(stability="stable", prepared_fingerprint="d" * 64, current_fingerprint="d" * 64)
+    guard = value["transaction"]["guard_state"] != "none"
+    value["transaction"].update(guard_operation_id="deterministic-locator" if guard else None,
+                               guard_revision=4 if guard else None, transaction_integrity="all_before" if guard else "not_applicable")
+    return value
+
+
+def mapping_intersection(schema, code, restricted):
+    """仅取已命名 error routing、restriction、priority 条款的交集；不执行任意 Schema。"""
+    mappings = [c["then"] for c in schema["allOf"] if code in c.get("if", {}).get("properties", {}).get("error_code", {}).get("enum", [])
+                and "exit_code" in c.get("then", {}).get("properties", {})]
+    assert len(mappings) == 1
+    mapping = mappings[0]
+    route = mapping["properties"]["routing"]
+    allowed = set(route.get("enum", [route["const"]] if "const" in route else []))
+    if not restricted:
+        for conditional in mapping.get("allOf", []):
+            assert conditional["if"] == {"not": RESTRICTED_REF}
+            allowed &= {conditional["then"]["properties"]["routing"]["const"]}
+    else:
+        old_condition = {"anyOf": RESTRICTED_CONDITION["anyOf"][:-1]}
+        gates = [c["then"] for c in schema["allOf"] if c["if"] in (RESTRICTED_REF, RESTRICTED_CONDITION, old_condition)]
+        assert len(gates) == 1
+        allowed &= set(gates[0]["properties"]["routing"]["enum"])
+        if mapping["properties"]["exit_code"]["const"] != 4:
+            priorities = [c["then"] for c in schema["allOf"] if c["if"] == PRIORITY_IF]
+            if priorities:
+                assert priorities == [PRIORITY_THEN]
+                allowed &= {priorities[0]["properties"]["routing"]["const"]}
+    return allowed
 
 
 class ContractRegression(unittest.TestCase):
@@ -287,14 +348,13 @@ class ContractRegression(unittest.TestCase):
             p(routing={"enum": NO_AUTH_ROUTES}),
             p(transaction=p(guard_state={"not": {"const": "none"}}))]}
         self.assertEqual(output(deny_condition), p(authorization=p(write_authority_granted={"const": False})))
-        review_condition = {"anyOf": [p(review_required={"const": True}),
-            p(workspace_observation=p(review_required={"const": True})),
-            p(transaction=p(requires_recovery={"const": True})),
-            p(operation=p(operation_state={"enum": REVIEW_STATES}))]}
-        self.assertEqual(output(review_condition), p(routing={"enum": ["recover", "review", "reconcile", "fail_closed"]}, authorization=p(write_authority_granted={"const": False})))
+        self.assertIn("$defs", result_schema())
+        self.assertEqual(result_schema()["$defs"]["restricted_observation"], RESTRICTED_CONDITION)
+        self.assertEqual(output(RESTRICTED_REF), p(routing={"enum": ["recover", "review", "reconcile", "fail_closed"]}, authorization=p(write_authority_granted={"const": False})))
         committed = output(p(historical_result=p(terminal_outcome={"const": "committed"})))
         self.assertEqual(committed["properties"]["historical_result"]["properties"]["business_committed"], {"const": True})
         query_condition = p(call_disposition={"enum": ["queried", "replayed"]}, exit_code={"const": 0}, review_required={"const": False}, transaction=p(requires_recovery={"const": False}), workspace_observation=p(review_required={"const": False}), operation=p(operation_state={"enum": ["none", "candidate_published", "prepared", "committing", "committed", "aborted"]}))
+        query_condition["allOf"] = [{"not": RESTRICTED_REF}]
         self.assertEqual(output(query_condition), p(routing={"const": "no_action"}))
         reconcile = output(p(error_code={"type": "null"}, historical_result=p(domain_outcome={"const": "released_to_reconciling"})))
         self.assertEqual(reconcile, p(exit_code={"const": 4}, ok={"const": False}, routing={"const": "reconcile"}, review_required={"const": True}))
@@ -314,6 +374,9 @@ class ContractRegression(unittest.TestCase):
             for route in routes:
                 value = fixture(code)
                 value["routing"] = route
+                if route == "fail_closed" and routes[0] != "fail_closed":
+                    value["review_required"] = True
+                    value["next_actions"] = [RESTRICTED_ACTION]
                 with self.subTest(code=code, route=route):
                     assert_projection(json.loads(json.dumps(value)))  # 非零 JSON 可解析
                     for bad_exit in set((0, 1, 2, 3, 4, 5, 70)) - {exit_code}:
@@ -394,6 +457,7 @@ class ContractRegression(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_projection(invalid)
         value.update(error_code="internal_error", exit_code=70, routing="fail_closed")
+        value["next_actions"] = [RESTRICTED_ACTION]
         assert_projection(value)  # unexpected 可与已证明历史提交并存，不回滚
         invalid = copy.deepcopy(value)
         invalid["exit_code"] = 5
@@ -410,6 +474,94 @@ class ContractRegression(unittest.TestCase):
                 clause["then"]["properties"]["exit_code"] = {"const": 3}
         with self.assertRaises(AssertionError):
             self.assertEqual(schema_error_map(broken), EXPECTED)
+
+    def test_restricted_error_actual_schema_intersections(self):
+        schema = result_schema()
+        self.assertIn({"if": PRIORITY_IF, "then": PRIORITY_THEN}, schema["allOf"])
+        self.assertEqual(schema["$defs"]["restricted_observation"], RESTRICTED_CONDITION)
+        for code, (exit_code, routes) in EXPECTED.items():
+            with self.subTest(code=code, restricted=True):
+                self.assertEqual(mapping_intersection(schema, code, True),
+                                 {"fail_closed"} if exit_code != 4 else set(routes))
+            with self.subTest(code=code, restricted=False):
+                self.assertEqual(mapping_intersection(schema, code, False),
+                                 set(routes) if exit_code == 4 else {routes[0]})
+        # 不清证据，实际旧 schema 的 authorization/recovery 交集为空。
+        broken = copy.deepcopy(schema)
+        clause = next(c for c in broken["allOf"] if "authorization_required" in
+                      c.get("if", {}).get("properties", {}).get("error_code", {}).get("enum", []))
+        clause["then"]["properties"]["routing"] = {"const": "refresh_authority"}
+        self.assertEqual(mapping_intersection(broken, "authorization_required", True), set())
+
+    def test_complete_recovery_error_examples(self):
+        schema = result_schema()
+        for code in ("authorization_required", "transaction_guard_changed", "identity_conflict", "state_busy", "preflight_rejected"):
+            for evidence in ("needs_recovery", "needs_review", "workspace_review", "guard_only"):
+                value = fixture(code)
+                value.update(operation_existence="present", routing="fail_closed", next_actions=[RESTRICTED_ACTION])
+                value["operation"].update(operation_state="prepared", active_plan_kind="original", active_plan_digest="a" * 64)
+                value["transaction"]["guard_state"] = "prepared"
+                if evidence in ("needs_recovery", "needs_review"):
+                    value["operation"]["operation_state"] = evidence
+                    value["transaction"].update(guard_state=evidence, requires_recovery=True)
+                elif evidence == "workspace_review":
+                    value["workspace_observation"]["review_required"] = True
+                else:
+                    value["transaction"]["guard_state"] = "needs_review"
+                value = complete_evidence(value)
+                with self.subTest(code=code, evidence=evidence):
+                    self.assertEqual(set(value), set(schema["required"]))
+                    for part in ("operation", "historical_result", "transaction", "workspace_observation", "cleanup", "current_observation", "authorization"):
+                        self.assertEqual(set(value[part]), set(schema["properties"][part]["required"]))
+                    assert_projection(value)
+                    self.assertIn(value["routing"], mapping_intersection(schema, code, True))
+                    frozen_evidence = copy.deepcopy((value["operation"], value["transaction"], value["workspace_observation"]))
+                    for bad_route in (EXPECTED[code][1][0], "retry_same_request", "normal_handoff"):
+                        invalid = copy.deepcopy(value)
+                        invalid["routing"] = bad_route
+                        with self.assertRaises(AssertionError):
+                            assert_projection(invalid)
+                        self.assertNotIn(bad_route, mapping_intersection(schema, code, True))
+                    invalid = copy.deepcopy(value)
+                    invalid["next_actions"] = []
+                    with self.assertRaises(AssertionError):
+                        assert_projection(invalid)
+                    self.assertEqual((value["operation"], value["transaction"], value["workspace_observation"]), frozen_evidence)
+        busy = fixture("state_busy")
+        assert_projection(busy)
+        self.assertEqual(mapping_intersection(schema, "state_busy", False), {"retry_same_request"})
+
+    def test_indeterminate_unknown_publish_schema_and_examples(self):
+        schema = result_schema()
+        self.assertEqual(schema["properties"]["formal_operation_created"], {"type": ["boolean", "null"]})
+        self.assertEqual(schema["properties"]["call_disposition"], {"$ref": "common.schema.json#/$defs/call_disposition"})
+        common = json.loads(read(BASE + "schemas/common.schema.json"))
+        self.assertEqual(common["$defs"]["call_disposition"]["enum"],
+                         ["started", "resumed", "replayed", "queried", "preflight_rejected", "conflict", "indeterminate"])
+        expected = P(formal_operation_created={"type": "null"}, error_code={"const": "internal_error"},
+            exit_code={"const": 70}, routing={"const": "fail_closed"}, operation_existence={"enum": ["unknown", "present"]},
+            authorization=P(write_authority_granted={"const": False}))
+        self.assertIn({"if": P(call_disposition={"const": "indeterminate"}), "then": expected}, schema["allOf"])
+        self.assertIn({"if": P(formal_operation_created={"type": "null"}), "then": P(call_disposition={"const": "indeterminate"})}, schema["allOf"])
+        for preserve_history in (False, True):
+            value = historical() if preserve_history else fixture("internal_error")
+            value.update(error_code="internal_error", exit_code=70, ok=False, routing="fail_closed",
+                         call_disposition="indeterminate", formal_operation_created=None)
+            value = complete_evidence(value)
+            assert_projection(value)
+            self.assertEqual(set(value), set(schema["required"]))
+            self.assertEqual(value["historical_result"]["business_committed"], preserve_history)
+            for field, bad in (("formal_operation_created", False), ("formal_operation_created", True),
+                               ("call_disposition", "queried"), ("operation_existence", "absent"),
+                               ("error_code", "authorization_required"), ("exit_code", 5), ("routing", "retry_same_request")):
+                invalid = copy.deepcopy(value)
+                invalid[field] = bad
+                with self.subTest(history=preserve_history, field=field), self.assertRaises(AssertionError):
+                    assert_projection(invalid)
+            invalid = copy.deepcopy(value)
+            invalid["authorization"].update(state="normal", credential_authenticated=True, write_authority_granted=True)
+            with self.assertRaises(AssertionError):
+                assert_projection(invalid)
 
 
 if __name__ == "__main__":

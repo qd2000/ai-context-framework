@@ -3,6 +3,9 @@
   "$id": "common.schema.json",
   "title": "ACF Continuation Finalize Shared Types",
   "$defs": {
+    "call_disposition": {
+      "enum": ["started", "resumed", "replayed", "queried", "preflight_rejected", "conflict", "indeterminate"]
+    },
     "digest": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
