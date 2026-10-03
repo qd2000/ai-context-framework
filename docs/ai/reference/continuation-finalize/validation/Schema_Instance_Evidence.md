@@ -1,6 +1,6 @@
 # WS027 可执行 JSON Schema 实例证据
 
-起始 HEAD：`f1326c7190294db3b231452284378c2628e22887`。范围仅补 Gate B0 候选 schemas 的可执行实例证据；schema/Protocol 政策不变，ADR 继续 Proposed，不宣告整个 Gate B0 PASS。
+首轮实例证据起始 HEAD：`f1326c7190294db3b231452284378c2628e22887`。范围仅补 Gate B0 候选 schemas 的可执行实例证据；schema/Protocol 政策不变，ADR 继续 Proposed，不宣告整个 Gate B0 PASS。
 
 ## 运行与判定
 
@@ -69,3 +69,9 @@ Draft 2020-12 探针使用 prefixItems=[const v2]、items=false、minItems=1：`
 fixtures 中的 digest/signature/base64 为固定结构值；schema-valid 不等于 cryptographically verified、canonical bytes/digest 相等、签名有效、可信 authority 或可执行事务。format/contentEncoding 可能是 annotation，本证据不声称已验证 timestamp 语义或 base64 解码。跨 record identity/digest equality、fresh CAS、path resolver、Windows durability/kill/reboot、legacy writer matrix 和生产 wrapper/权限行为仍需独立评审及 Phase B/C 实现证明。
 
 这套 fixtures 不穷举所有条件分支，也不等同 validator 官方 Draft 2020-12 conformance suite。独立 Reviewer 应复核本实例证据，再由有权 Host 汇入完整 Gate B0 裁决；不得仅凭本 harness PASS 推进 Phase B/C 或宣告整体 Gate 通过。
+
+## 037fe21 后的合同 closure 扩展
+
+本轮在 037fe213f219d3f4af1dd00e6e9d54762f1a485e 后同步上述七项 finding 修复：当前 25 concrete schemas、92 instances（common 仍单独为 shared defs），加3 dialect probes；上方73项和27文件是首轮历史结果，不误作当前总数。新 concrete record 为 request-payload、resolution-intent、resolution-package、lookup-authority、workspace-components，均提交完整正例与针对性反例。含 optional present artifact 的 preserve_current/no-op 正例，避免与 after-image blob 条件错误相交。
+
+已有 fixtures 同步了六 business target tuple、mixed resolution/current-before、authority unsigned-intent binding、package after/disposition、pending authority/ledger、released reservation GC 条件、public guard|none 与 terminal cleanup。首次复跑拒绝了两个意外接受的反例，原因是 draft-2020-12 的同层 items 不应用于 prefixItems 已覆盖的元素；现在每个 prefix 显式引用完整 target schema，反例保持不变，实际 Test-Json 正反控均通过。Schema/Catalog/Protocol/fixture 的这轮变化与22个 vectors 单独在 [Gate_Review_Resolution.md](Gate_Review_Resolution.md) 对齐，仍不是 runtime 或整个 Gate PASS。

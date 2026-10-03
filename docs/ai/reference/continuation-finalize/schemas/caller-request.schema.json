@@ -1,66 +1,46 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "caller-request.schema.json",
-  "title": "ACF Finalize Caller Request v1",
+  "title": "ACF caller-request candidate contract",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schema_version",
-    "task_instance_id",
-    "task_id",
-    "client_request_id",
-    "finalize_scope_id",
+    "payload",
     "request_digest",
     "canonical_request_bytes_b64",
-    "checkpoint_payload_digest",
-    "lease_id",
-    "generation",
-    "expected_head",
-    "mode",
-    "target_disposition",
+    "finalize_scope_id",
     "operation_id",
     "request_file_locator",
     "persisted_at"
   ],
   "properties": {
-    "schema_version": {"const": "acf.continuation.finalize-request.v1"},
-    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "task_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "client_request_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "finalize_scope_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "request_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "schema_version": {
+      "const": "acf.continuation.finalize-request.v1"
+    },
+    "payload": {
+      "$ref": "request-payload.schema.json"
+    },
+    "request_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
     "canonical_request_bytes_b64": {
       "type": "string",
       "contentEncoding": "base64",
       "minLength": 4,
       "maxLength": 1048576
     },
-    "checkpoint_payload_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "generation": {"type": "integer", "minimum": 0},
-    "expected_head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
-    "mode": {"enum": ["handoff", "checkpoint"]},
-    "target_disposition": {
-      "enum": ["release_to_running_handoff", "release_to_reconciling", "checkpoint_only"]
+    "finalize_scope_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
     },
-    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "request_file_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
-    "persisted_at": {"$ref": "common.schema.json#/$defs/timestamp"}
-  },
-  "allOf": [
-    {
-      "if": {"properties": {"mode": {"const": "checkpoint"}}},
-      "then": {"properties": {"target_disposition": {"const": "checkpoint_only"}}}
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
     },
-    {
-      "if": {"properties": {"mode": {"const": "handoff"}}},
-      "then": {
-        "properties": {
-          "target_disposition": {
-            "enum": ["release_to_running_handoff", "release_to_reconciling"]
-          }
-        }
-      }
+    "request_file_locator": {
+      "$ref": "common.schema.json#/$defs/safe_locator"
+    },
+    "persisted_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
     }
-  ]
+  }
 }

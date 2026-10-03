@@ -36,7 +36,7 @@
 
 每次 guard mutation MUST 在 task state lock 内比较：
 
-operation_id、transaction_epoch、guard_revision、state、active_plan_kind、active_plan_digest、resolution_id。
+operation_id、transaction_epoch、guard_revision、state、active_plan_kind、active_plan_digest、active_package_digest、resolution_id。
 
 匹配失败返回 transaction_guard_changed 且零写。成功更新 revision MUST 恰好 +1。历史 receipt/replay、stale worker、旧 resolution、延迟 cleanup MUST NOT 清理或修改 successor guard。
 
@@ -65,20 +65,25 @@ Candidate publish 后、guard 前崩溃且 canonical all-before 可终结为 aba
 
 ## 4. Resolution Publication / Activation
 
-1. 只读生成 draft。
-2. state lock 内验证 durable resolution authority、guard、workspace/effect snapshot；authority 必须绑定将要发布的 exact resolution_plan_digest + resolution_manifest_digest。
-3. 构造覆盖 original write-set 每个 logical target 且 logical_target 唯一的 resolution plan/package；cross-record validator 必须证明 target set 与 original 完全相等、ordinal 唯一、每个 target 的 original before/after state+digest+blob locator 与 original plan 相同，并且 disposition 与 resolution mode 相容。任一遗漏、重复或 mismatch 返回 resolution_plan_incomplete，零写、不得激活。
-4. durable publish resolution candidate；此时 original 仍 active。
-5. state lock 内重新验证 package、Effect Gate、workspace fingerprint。
-6. 唯一激活点：消费 authority 的 approved guard_revision，CAS guard 到 active_plan_kind=resolution，绑定 resolution_id、active_plan_digest，并进入 resolution_prepared。CAS 成功后 authority 视为 consumed_for_activation；后续同 resolution recovery 验证 authority_digest + resolution_id + plan/manifest digest + task/operation/epoch，而不再要求 authority 的旧 guard_revision 等于当前 revision。
-7. 激活后只可执行 resolution plan；all-before 不成立则 needs_review，禁止退回 original。
-8. CAS resolution_committing。
-9. 写 resolution after。
-10. 验证 all-after/effect/workspace，发布 terminal receipt，并按 original 流程清 own guard。
+1. 只读生成 resolution-intent.schema.json：覆盖完整六个 business target，复制 original before/after，稳定采样每项 resolution_current_state/digest/blob locator。先 hash exact manifest，再 hash unsigned intent；不含 authority_digest、最终 plan/package digest。
+2. durable authority 绑定 exact resolution_id + resolution_intent_digest + resolution_manifest_digest + original request/plan + approved guard revision + task/operation/lease/generation/transaction/credential epochs + workspace/effect。验证 trust/key/evidence/revocation/validity，Scheduled Writer 不能自己伪造批准。
+3. signature_algorithm=Ed25519 时验证 signature_b64 对 Catalog signature_payload 的 domain+NUL+canonical unsigned authority bytes 的直接签名；排除 signature_b64/authority_digest，包含 method/key/issuer/epochs/validity/全部 intent bindings。先验证授权真实性，再重算 authority_digest（包含 signature）。configured_policy/durable_approval_record 按可信持久证据验证，signature/algorithm=null；不能用 digest 冒充 authenticity。
+4. 构造 resolution-plan：完整复制 approved intent，绑定 resolution_intent_digest、authority_digest 后计算 resolution_plan_digest；构造 resolution-package 绑定 intent/manifest/authority/plan/operation/lease/epoch/workspace/effect/reservation 并计算 package_digest。所有 copied identity、target 集/ordinal/blob/digest 必须相同，缺失、重复或 mismatched current-before/authority 均 resolution_plan_incomplete/authority_evidence_invalid，零激活/业务写。
+5. state lock 内 fresh CAS 比较完整 guard（含 active_package_digest），重新验证 exact authority、reservation accounting、current before-image、workspace/effect。先完成新增 staging reservation accounting，再 durable publish resolution candidate；原计划仍 active。任一外部漂移拒绝，不得静默重算批准载荷。
+6. 唯一激活点：消费 authority.approved guard_revision，CAS own guard 到 resolution_prepared、active_plan_kind=resolution、resolution_id、active_plan_digest=resolution_plan_digest、active_package_digest=resolution package_digest。成功 revision+1，继承 commit_started 单调位。原 active plan 永不重新激活。
+7. 后续 recovery 验证 immutable intent→authority→plan→package 链、consumed resolution_id 与 task/operation/transaction epoch；不要求批准旧 revision 等于当前 revision。每个 target 只接受 resolution-current before-image 或 approved resolution-after；unknown third state 进入 needs_review，不能拿 original-before 自动覆盖 resolution-current/project WIP。
+8. 同锁 CAS resolution_committing（commit_started=true）；逐 ordinal 执行 mixed dispositions，只对有批准差异的 task-local runtime target 写/delete。preserve_current 是 current-before no-op；restore_before 是 exact original-before；apply_resolution_after 是 explicit approved blob/absence。
+9. 验证批准的 all-after、mode postconditions、workspace/effect，按 §6.1 authority publication 协议 create-if-absent terminal receipt，再按 §7 持久 cleanup/handoff intent、clear own guard、推进 post-terminal responsibilities。
 
-Resolution authority 必须验证 issuer/trust-policy、scope、authority epoch、operation/lease/generation/transaction epoch/guard revision、request/plan/fingerprint/effect bindings。撤销或任一 binding 漂移在第一笔 resolution business write 前零写拒绝。
+| resolution mode | allowed per-target disposition | terminal_outcome | domain_outcome |
+|---|---|---|---|
+| preserve_current_workspace_and_release_to_reconciling | preserve_current / restore_before / apply_resolution_after；mixed | committed | released_to_reconciling |
+| restore_original_before | restore_before；all targets | aborted | owner_authorized_abort |
+| apply_explicit_resolution_after | preserve_current / restore_before / apply_resolution_after；mixed | committed | released_to_reconciling |
 
-authority_digest 只证明 canonical record identity，不证明 authenticity。验证还必须读取 authorization_evidence_locator 与 revocation_snapshot_locator，验证它们的 digest、trust_root_id、trust_policy_id、issuer、verification_key_id、policy_digest、valid_from/expires_at、authority_epoch/revocation_epoch；signed_authority_record 还必须验证 signature_b64 对 canonical authority bytes 的签名。当前时间超出 validity、evidence/revocation snapshot 不可读取、key/trust root 未知、evidence digest mismatch、revoked、credential epoch 漂移、plan drift 均返回 authority_evidence_invalid 或 authorization_required，第一笔 resolution business write 前零写拒绝。positive path 也必须由 Test Contract 证明，不能只有 rejection cases。
+默认 mode 中 “preserve current workspace” 指 project WIP 不变，不是强制全部 canonical target no-op。两种 committed/reconciling mode 的最终 task-local after 必须证明 state.status=reconciling、lease.json absent、last_run receipt outcome=released_to_reconciling 且原 task/lease/generation 一致，已有 active round finished/reconciling，workspace 保留原 project provenance 并冻结为待 reconcile，coordination 不再把旧 owner 当 active。可选 artifact absent 时可 preserve；存在时必须有满足这些域后置条件的 approved after-image。若六项全部 preserve 却仍 active lease/state.running，则 resolution_plan_incomplete，禁止发布 committed receipt。project files、effects/credential/owner-context 绝不进入 targets，也不借 resolution 授予普通写权限。
+
+restore_original_before 必须 all-before 与可恢复 Effect 证明，终态仅 aborted；恢复的 lease bytes 不授予权限，后续仍必须 fresh authority/credential/lease/generation/freeze gate；不允许恢复已被 successor 接管的 lease。任何模式的 after-image 或 effect/workspace 不满足其终态映射，进入 review，不能临时换 outcome。
 
 ## 5. Unified Effect Gate
 
@@ -94,15 +99,29 @@ released_to_reconciling 是 committed domain outcome，但 wrapper MUST NOT 将�
 
 ## 6. Request / Operation / Lookup
 
-Caller 在首次 dispatch 前 MUST 原子持久 exact canonical request bytes/digest、client_request_id、task instance、lease、generation、expected HEAD、mode、target_disposition、checkpoint_payload_digest、finalize_scope_id、deterministic operation_id 和 locator。canonical_request_bytes_b64 解码后的 bytes 是 request_digest 的唯一 hash 输入；typed fields 必须与 bytes 解码语义一致。payload 或 disposition 任一变化都改变 request digest；相同 ID+digest 为 resume/replay，ID 相同 digest 不同为 idempotency_conflict。
+Caller 首次 dispatch 前原子持久 caller-request envelope，其 payload 必须满足 request-payload.schema.json。payload 精确字段/domain/exclusion 在 Catalog Closure JSON 清单；canonical_request_bytes_b64 解码必须逐字节等于 payload 的 canonical bytes。envelope 的 scope/operation ID/locator/timestamp 不参与 request_digest；服务端同锁重算 request_digest、scope_id、operation_id 与 typed identity，任一 mismatch=request_invalid/identity_conflict，零 formal operation。相同 client_request_id+digest resume/replay，异 digest=idempotency_conflict；不能只比较 envelope 自报摘要。
 
-finalize_scope_id 与 operation_id 必须严格使用 Schema Catalog 的 typed canonical projections和 golden vectors，禁止字符串拼接。caller durable record MUST 同时保存 task_id、request_file_locator 与 deterministic operation_id。这里的 operation_id 是 locator identity；它可以在 formal operation 尚未创建时预先计算，因此不能单独证明服务端已发布 candidate/package。
+v2 此合同仅 mode=handoff，target_disposition=release_to_running_handoff 或 release_to_reconciling。checkpoint/checkpoint_only 与 checkpoint_payload_digest 从候选 request 合同删除；既有 CLI checkpoint 保持旧语义，不声称具有 v2 transaction 合同。nullable stage/next_action 和 ordered verification 全部属于 payload identity；空/缺失/null 不相互默换。
 
-Formal operation 仅在 blocking preflight 全通过后建立。完整 locator 可直接推导 operation path，不依赖 receipt index。
+finalize_scope_id 与 operation_id 严格沿用 Catalog typed canonical projections/golden vectors，不字符串拼接。预计算 operation_id/locator 不证明已发布 formal operation。Formal operation 仅在 blocking gates 全通过且完整 candidate marker durable 后存在。direct lookup 使用 deterministic exact path，不依赖 index；合法 immutable receipt 的历史业务结果可读，不授予当前写权限。
 
-历史查询顺序：direct receipt → exact candidate/guard → optional index。index 的 complete 不是静态布尔真值：查询必须先获取 authority snapshot revision/epoch，只有 shard 的 coverage_through_authority_revision >= query snapshot revision、authority_epoch 相同、coverage snapshot digest 可验证、且覆盖集合包含 receipts + nonterminal candidate/guard namespace 时，complete 才能证明该 bounded range 内 absence。任一 watermark 落后、epoch 漂移、repair 并发中或 coverage 不完整都按 partial 处理并返回 operation_lookup_incomplete，不得 not-found。
+### 6.1 Durable lookup authority 与 namespace publication
 
-receipt/candidate/guard 的 authoritative publish 必须先推进 authority revision，再使旧 index watermark 自动落后；index repair 在独立 index lock 下基于固定 authority snapshot rebuild，发布前重新确认 authority revision 未变化，否则丢弃 rebuild 结果并重试。status/find/diagnose 零 mutation；repair 只能显式执行。
+lookup-authority.schema.json 位于 R/lookup-authority.json，专用于 receipts/candidates/guard 的历史 completeness，不是 resolution authority。identity={task_instance_id,authority_epoch}；初始 epoch=1、authority_revision=0、record_revision=1、state=clean、pending=null。在 state lock 下 create-if-absent，只在 v2 namespace 被验证为空时初始化（migration 的 protocol completeness 包含它）；若存在 v2 artifact 却丢失 authority，不得重置为零，进入 needs_review，返回 operation_lookup_incomplete。已有 record 必须 identity/schema/digest 验证，不覆写。epoch 不自动轮换；授权离线轮换必须保留 namespace 和非回退 revision，epoch+1、record_revision+1，使旧 index 无效。无法证明旧值则 review，禁止新 epoch 掩盖丢失历史。
+
+每次 candidate/guard/receipt create/update/delete 都在同一 state lock 内串行执行以下序列：
+- fresh 比较 task_instance_id/authority_epoch/authority_revision/record_revision/state/record_digest，必须 clean；重算 digest。
+- stage 完整新 record bytes（delete 不 stage），生成 pending={operation_id,namespace,action,record_locator,expected_record_digest,new_record_digest,staged_record_locator}。create expected=null，update/delete expected 为当前 verified digest；locator 必须是 exact own namespace path。pending 在业务 mutation/marker 前必须 durable。
+- CAS authority 为 publishing：authority_revision 精确+1，record_revision+1，pending intent durable；这先使所有旧 index watermark 落后，再 publish/remove authoritative artifact。
+- fresh 验 expected artifact，create-if-absent/update CAS/delete exact matching own identity；reopen 校验 new record digest/schema。最后 CAS authority clean、pending=null、record_revision+1，authority_revision 保留此次值。不得跳过 pending 或在干净 record 中先发布 artifact。
+- crash/publishing prefix：只允许 same-identity recovery 同锁验证 pending 和实际 artifact。已等于 new digest/absence 时零 artifact 写完成 clean；仍 expected 时只执行批准的同一发布；任何 third digest、missing staged bytes 或 identity conflict → needs_review，不自动 clear/reset。receipt digest 相同只读 replay、异 digest 拒绝；每个 distinct 实际 guard revision/clear 都推进 authority revision。
+- status/find/diagnose 不恢复、不写 authority。遇 publishing/needs_review/missing/invalid authority，absence 一律 operation_lookup_incomplete；已验证 exact 历史 receipt 可保留结果，但不能证明其他 range complete、盲目 retry 或授予权限。
+
+query 在 state lock 内取得 verified clean authority snapshot（task_instance/epoch/authority_revision + snapshot_digest），执行 direct receipt→candidate/guard，再验证可选 index。index complete 只在 epoch/task 相同、coverage_through_authority_revision **等于** fresh snapshot revision、coverage_snapshot_digest 重算且完整覆盖 bounded receipts+candidate+guard 集时证明 absence；watermark 小于或大于 snapshot、未知 record、遗漏 namespace、pending publication 均 operation_lookup_incomplete，不得 not-found。
+
+receipt-index 的 covered_path_start/end 固定为 virtual operation key operations/<lowercase64hex-operation-id> 的闭区间，不是仅 receipts 的物理路径区间；每个 key 同时覆盖该 operation 的 candidate/guard/receipt 三个 namespace。range 内的 known-authoritative record set 必须完整进入 entries，entry_count/digest 从实际验证的 records 得出；同一 operation 可同时有 candidate、guard、receipt，不能相互代替。请求 key 不在区间时不使用该 shard 证明 absence。task identity、namespace/record identity/digest 任一不可证明，则 shard partial；区间边界排序按 ASCII virtual key。
+
+index repair：state lock 下捕获 clean snapshot，释放后 rebuild；独立 index lock 下发布带 snapshot 的 cache 后释放，再取得 state lock fresh compare。改变时该结果视为 partial、丢弃 complete 结论；读者自己总验证 clean snapshot/watermark/digest，不能只信 repair 的 success。禁止同时持 state/index lock。仅显式 repair/recovery 允许 mutation；cache/GC 不生成新的历史 authority identity。
 
 ## 7. Terminal Receipt and Post-Terminal Recovery
 
@@ -130,7 +149,28 @@ GC 在 cleanup 未 terminal、handoff pending、index publish 未完成或其恢
 
 公平性不依赖 OS file-lock 的未证明 FIFO。Guard 一旦存在，普通 mutation 立即被 transaction freeze 拒绝，只有 status/recovery/review lane 可推进；这构成 recovery 不被普通业务写饥饿的协议保证。
 
-storage reservation 的 linearization point 是 state lock 内 durable reservation ledger CAS。reservation 使用 reservation_id/revision/state=held|operation_owned|reclaimable|released。candidate publish 时同锁转 operation_owned。进程死亡后不得依赖 finally：后续 recovery 只有在 state lock 内证明无 matching candidate/guard、旧 lease/generation 已失去写权限且 reservation identity 未被新 operation 接管时，才可 CAS held→reclaimable→released。resolution 新增 blob/metadata/headroom 另计 resolution_extra_bytes；预算不足则在 resolution candidate publish 前零 resolution business write。
+### 8.1 Reservation publication、terminal 与 GC
+
+reservation identity={task_instance_id,reservation_id,client_request_id,lease_id,generation,operation_id}，record revision 单调；ledger entry 同时绑定 exact reservation_digest/revision/identity。有效费用为 reserved_bytes + resolution_extra_bytes，held_total_bytes 必须等于全部 held/operation_owned/reclaimable entries 费用之和，released 不占预算但 tombstone 保留，ID 不复用。publishing/needs_review ledger 时禁止分配或宣称可用 capacity；pending deletion 仍全额计费。
+
+ledger 首次在 state lock 下 create-if-absent，task identity 已验证、reservation/candidate/guard namespace 确认无 orphan，fresh 同 volume free-space measurement 可重验；初始 ledger_revision=0、accounting_state=clean、pending_transition=null、entries=[]、held_total_bytes=0，重算 ledger_digest。存在任何 artifacts 而 ledger 丢失/不可读时，不得初始化空账本或只信 measured_free_bytes，冻结新分配并按下述 recovery 进入 review；status 不隐式重建。
+
+pair publication 在 state lock 内 fresh compare ledger_revision/ledger_digest/accounting_state 与 expected reservation_revision/digest/identity；先 CAS ledger publishing、revision+1、pending_transition 包含 desired typed reservation，entries/total 保持旧已计费值；再 create/CAS reservation revision+1（首次1）并重算 reservation_digest；重读验证后 CAS ledger clean、revision+1、pending=null，安装对应 entry 与重算 total。clean ledger 是容量 linearization point；任何未知 third record/不等费用进入 needs_review，不能靠 finally rollback 或忽略 entry 恢复。ledger publishing 的 recovery 仅 same identity：reservation=expected 则按 desired 写；=desired 则只补 ledger；其他值拒绝，缺失不等于 free space。
+
+| reservation prefix | legal recovery / accounting |
+|---|---|
+| held；无 candidate/guard | 保持计费；仅证明旧 lease/generation 无写权限且无 matching artifacts/未被接管，才 reclaimable |
+| operation_owned；candidate marker 尚未 publish | ownership+budget 必须在 marker 前 durable；无 candidate 且旧 writer 已失权可 reclaimable；writer 仍合法不得回收 |
+| matching candidate/guard；ledger/reservation 有 pending pair | fail closed 普通写；同 identity 补完 owned/pair，不得重算为 held 或零费用 |
+| nonterminal candidate/guard present | operation_owned，禁止 reclaim/GC；resolution extra 在其 candidate 前完成 pair accounting |
+| matching terminal receipt；own guard absent；cleanup/index/handoff 未 terminal 或仍依赖 blob | 保持 operation_owned 与全额费用；只恢复责任，零 business writes |
+| terminal + own guard absent + cleanup/index/handoff terminal + retention elapsed + immutable summaries 足够 | CAS operation_owned→reclaimable，先 durable gc_state=deleting + exact gc_manifest/digest，再删 named heavy blobs，仍全额计费 |
+| reclaimable；partial blob deletion | 按 durable manifest 验证同 identity，继续删除；禁止释放/缩预算或删除 summary/receipt/business target |
+| reclaimable；所有 named blobs verified absent | CAS gc_state=complete；再 pair 发布 released tombstone 并从 ledger 移除 entry，费用才归零 |
+
+GC eligibility 不依赖 live PID/finally；held orphan 也须先 gc_state=deleting 清 staging（空 manifest 仍有批准 digest）、verified complete 再 released。manifest 仅 exact own heavy blob locators，immutable package/plan/authority/receipt/cleanup/lookup summaries、caller identity 不删；若有未知/第三态或 successor binding 保留费用和现场进入 review。terminal release 不得重跑 legacy migration 或 canonical write-set。空 ledger 不证明 orphan reservation/marker 不存在：startup/recovery 必须 bounded 对照 reservations/candidate/guard/retained receipt，任何 orphan/pending/费用差异 fail closed；超过64仍按既有 scan limit。
+
+resolution staging 新增空间先 pair CAS resolution_extra_bytes，再 publish resolution candidate；失败/崩溃也按同 identity 上表 accounting，不能重复扣费或漏算。
 
 recovery progress 不依赖 OS lock FIFO：只要 task 存在 guard 或 unresolved transaction，普通 finalize/configure mutation 在取得 state lock 后必须立即返回 transaction_restricted，不得继续争抢下一轮 state-lock work；recover/review/resolve lane 是唯一允许推进该 transaction 的 writer lane。单次 lock wait 仍以 5000ms bounded deadline 返回 state_busy。
 
@@ -159,7 +199,7 @@ M3：使用下述同一 state lock 内 fresh compare/CAS，验证 protocol/stage
 
 already_enabled 仅在 control enabled + matching task instance + complete protocol + matching receipt + no recovery marker 全部满足时返回。任何半迁移复用同一 identity；未知第三态进入 review。
 
-Legacy matrix MUST 覆盖 claim/recover/checkpoint/release/heartbeat/renew/progress/effect prepare/update/workspace/coordination/pause/resume/directive/owner migration，以及 configure、status 中具有 refresh 副作用的路径、execution run。任一入口不能证明在 v2 上副作用前 fail closed，则 Gate B0/迁移失败。
+Legacy matrix MUST 覆盖 claim/recover/checkpoint/release/heartbeat/renew/progress/effect prepare/update/workspace/coordination/pause/resume/directive/owner migration，以及 configure、status 中具有 refresh 副作用的路径、execution run。任一入口未定义副作用前 fail-closed fence 则 Gate B0 合同失败；实际 binary 未证明该 fence 则 Phase B activation 失败。
 
 ### 9.1 Migration recovery truth table
 
@@ -192,7 +232,7 @@ prepared 或任一 staging 前缀恢复时，只要当前 v1 source_control_dige
 | execution run / spawned subprocess | M2 前必须证明未存活；跨越 activation 且无法隔离则 activation 失败 |
 | owner migration | unknown control schema → fail closed；不得把 v2 改写回 v1 |
 
-Gate B0 compatibility boundary 固定为：发布前仍受支持的全部 v1 writer 版本 + 当前开发 candidate。每个版本都必须逐 entrypoint 运行 actual binary matrix；仅源码阅读不能声明 legacy fence PASS。control schema/version 检查必须发生在同一 state-lock mutation 临界区、任何 refresh/heartbeat/progress/effect/workspace 写之前。
+Gate B0 compatibility boundary 固定为：发布前仍受支持的全部 v1 writer 版本 + 当前开发 candidate。Gate B0 冻结逐 entrypoint matrix、精确 binary identity/hash、零写观察及证据义务；不要求本合同阶段运行尚未实现的 v2 binary。actual binary matrix 必须在 Phase B、任何 v2 activation 前完成；除非 authority plan 显式把实跑证据前置到 B0，否则不得把未执行误判为 B0 合同缺失或宣称 legacy fence 实测 PASS。control schema/version 检查必须发生在同一 state-lock mutation 临界区、任何 refresh/heartbeat/progress/effect/workspace 写之前。
 
 ### 9.3 M3 fresh compare/CAS、receipt replay 与无环发布
 
@@ -224,7 +264,7 @@ intent.receipt_digest=D 的绑定在 control enabled 前 durable；其后 contro
 
 ## 10. Workspace Fingerprint
 
-Prepared fingerprint 包含 HEAD、canonical index stage stream、staged/unstaged、tracked dirty content、untracked path/content、rename/copy pair、symlink target、stat-only paths、submodule identity/status（如适用）、snapshot version。terminal receipt 发布前每次 roll-forward 必须重采样；漂移按当前 state 进入 eligible abort 或 workspace review。
+Prepared fingerprint 的 exact typed input 为 workspace-components.schema.json，包含 HEAD、canonical index stage stream、staged/unstaged、tracked dirty content、untracked path/content、rename/copy pair、symlink target、stat-only paths、submodule identity/status（如适用）、snapshot version。各 component 字段/domain/排序/exclusion 唯一见 Catalog Closure projections。terminal receipt 发布前每次 roll-forward 必须重采样；漂移按当前 state 进入 eligible abort 或 workspace review。
 
 完整 record shape 由 workspace-fingerprint.schema.json 冻结。采样必须在单一稳定窗口生成各 component digest；任一 component 在采样首尾发生变化，整个 sample 标记 changed_during_sample 并重试或进入 review。logical path 统一使用 repository-relative UTF-8 NFC-free 原始 code-point sequence；Windows case-fold alias 作为冲突而不是自动归一化。
 
@@ -300,7 +340,7 @@ Wrapper MUST 先解析合法 JSON（包括非零退出），核对 schema_versio
 2. restricted observation 定义为 requires_recovery、review_required、workspace_observation.review_required，或 operation.operation_state / transaction.guard_state 任一为 needs_recovery/needs_workspace_review/needs_review/resolution_candidate/resolution_prepared/resolution_committing。必须保留真实 operation/guard/flags，不得为了 routing 清掉。若 error_code 非空且 exit≠4，保持原错误/exit、routing=fail_closed，next_actions 必须包含 review_existing_transaction_before_retry_or_refresh；此提示要求先处理证据/恢复责任，再正式刷新 authority/identity/guard 或重做 fresh gates，不授予当前写权限。授权缺失、stale guard、identity conflict、busy、preflight 与其他非 4 错误全部遵循此优先级。
 3. restricted observation 一律 write_authority_granted=false；无具体非 4 错误时使用 recover/review/reconcile（exit=0 的成功只读观察也适用），禁止 normal_handoff/retry_same_request。无具体错误的 released_to_reconciling 固定 exit=4/routing=reconcile，并设置 review_required=true；有具体错误按上述条件优先（例如 unexpected/70/fail_closed）。已有历史提交不回滚。
 4. queried/replayed 只读历史结果永不授予普通写权限，clean query/replay 路由 no_action；残余 guard/cleanup/index/handoff responsibility 按前项分流。不得因为历史 released_to_running_handoff 就启动新的 normal handoff。
-5. normal_handoff 只用于本轮 started/resumed 完成的 released_to_running_handoff，exit=0、terminal committed、无 review/recovery、own guard absent 且所有 post-terminal responsibility 已 terminal。receipt 不授予下一轮写权限，仍需正式 claim/assert-owner。
+5. normal_handoff 只用于本轮 started/resumed 完成的 released_to_running_handoff，exit=0、terminal committed、无 review/recovery、own guard absent 且所有 post-terminal responsibility 已 terminal：cleanup.state=completed/warning/not_required，index_state=completed/warning/not_required，handoff_state=acknowledged/warning/not_required。future retention/GC 可仍 operation_owned，不是未完成的当前 handoff；held reservation 不能宣称 normal_handoff。receipt 不授予下一轮写权限，仍需正式 claim/assert-owner。
 6. routing=retry_same_request 仅允许无 restricted observation 的 state_busy bounded same-request re-dispatch，不改变 ID/digest，不创建替代 request，不绕过 fresh authority/lookup/Effect/workspace/storage gates；查询 busy（call_disposition=queried）只重查。exact not-found 的 caller 如需首次 dispatch，必须另行在 state lock 内完整查重并通过所有 gates。idempotency_conflict、unknown/incomplete、query existing operation、indeterminate 不进入盲目 retry。
 
 任何非零 exit、queried/replayed、recover/review/reconcile/fail_closed/no_action/retry_same_request routing、transaction freeze 都不得授予普通写权限。write_authority_granted=true 仍要求 credential_authenticated=true、authorization.state=normal 和 fresh capability+lease+generation+无 freeze 的证明；refresh_authority 只是后续动作提示，不是权限。terminal receipt/domain、own-guard/recovery、存在性和 wrapper flags 的跨 record 一致性必须显式验证，不能因 schema 无法表达跨 record equality 而省略。

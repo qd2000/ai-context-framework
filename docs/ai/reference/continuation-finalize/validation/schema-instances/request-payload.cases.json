@@ -1,0 +1,48 @@
+{
+  "schema": "request-payload.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
+      "instance": {
+        "schema_version": "acf.continuation.request-payload.v1",
+        "task_instance_id": "task-1",
+        "task_id": "task-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "mode": "handoff",
+        "target_disposition": "release_to_reconciling",
+        "stage": null,
+        "next_action": null,
+        "verification": [
+          "bounded-evidence"
+        ]
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "v2 不合同化 checkpoint/checkpoint_only。",
+      "instance": {
+        "schema_version": "acf.continuation.request-payload.v1",
+        "task_instance_id": "task-1",
+        "task_id": "task-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "mode": "checkpoint",
+        "target_disposition": "checkpoint_only",
+        "stage": null,
+        "next_action": null,
+        "verification": [
+          "bounded-evidence"
+        ]
+      }
+    }
+  ]
+}

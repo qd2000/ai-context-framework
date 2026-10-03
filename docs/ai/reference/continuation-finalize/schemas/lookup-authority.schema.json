@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lookup-authority.schema.json",
+  "title": "ACF lookup-authority candidate contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_instance_id",
+    "authority_epoch",
+    "authority_revision",
+    "record_revision",
+    "state",
+    "pending",
+    "record_digest",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.lookup-authority.v1"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "authority_epoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "authority_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "record_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "state": {
+      "enum": [
+        "clean",
+        "publishing",
+        "needs_review"
+      ]
+    },
+    "pending": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "operation_id",
+            "namespace",
+            "action",
+            "record_locator",
+            "expected_record_digest",
+            "new_record_digest",
+            "staged_record_locator"
+          ],
+          "properties": {
+            "operation_id": {
+              "$ref": "common.schema.json#/$defs/safe_identity"
+            },
+            "namespace": {
+              "enum": [
+                "candidate",
+                "guard",
+                "receipt"
+              ]
+            },
+            "action": {
+              "enum": [
+                "create",
+                "update",
+                "delete"
+              ]
+            },
+            "record_locator": {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            "expected_record_digest": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/digest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "new_record_digest": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/digest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "staged_record_locator": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/safe_locator"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "delete"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "new_record_digest": {
+                    "type": "null"
+                  },
+                  "staged_record_locator": {
+                    "type": "null"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "create",
+                      "update"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "new_record_digest": {
+                    "$ref": "common.schema.json#/$defs/digest"
+                  },
+                  "staged_record_locator": {
+                    "$ref": "common.schema.json#/$defs/safe_locator"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "create"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "expected_record_digest": {
+                    "type": "null"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "update",
+                      "delete"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "expected_record_digest": {
+                    "$ref": "common.schema.json#/$defs/digest"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "record_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "updated_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "clean"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pending": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "publishing"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pending": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ]
+}

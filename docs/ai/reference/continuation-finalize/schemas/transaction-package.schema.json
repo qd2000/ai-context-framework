@@ -34,102 +34,219 @@
     "published_at"
   ],
   "properties": {
-    "schema_version": {"const": "acf.continuation.transaction-package.v1"},
-    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "finalize_scope_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "task_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "client_request_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "request_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "generation": {"type": "integer", "minimum": 0},
-    "expected_head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
-    "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "package_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "credential_verifier_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "effect_contract_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "effect_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "effect_snapshot_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
-    "original_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "original_plan_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
-    "target_manifest_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "schema_version": {
+      "const": "acf.continuation.transaction-package.v1"
+    },
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "finalize_scope_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "client_request_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "request_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "lease_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "expected_head": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
+    "transaction_epoch": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "package_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "credential_verifier_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "effect_contract_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "effect_snapshot_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "effect_snapshot_locator": {
+      "$ref": "common.schema.json#/$defs/safe_locator"
+    },
+    "original_plan_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "original_plan_locator": {
+      "$ref": "common.schema.json#/$defs/safe_locator"
+    },
+    "target_manifest_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
     "targets": {
       "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "logical_target",
-          "classification",
-          "path_safety",
-          "ordinal",
-          "disposition",
-          "before_state",
-          "before_digest",
-          "before_blob_locator",
-          "after_state",
-          "after_digest",
-          "after_blob_locator"
-        ],
-        "properties": {
-          "logical_target": {"$ref": "common.schema.json#/$defs/logical_target"},
-          "classification": {"const": "canonical_state"},
-          "path_safety": {"const": "allowlisted"},
-          "ordinal": {"type": "integer", "minimum": 0},
-          "disposition": {"enum": ["write_after", "delete_after"]},
-          "before_state": {"enum": ["present", "absent"]},
-          "before_digest": {
-            "anyOf": [
-              {"$ref": "common.schema.json#/$defs/digest"},
-              {"type": "null"}
-            ]
-          },
-          "before_blob_locator": {
-            "anyOf": [
-              {"$ref": "common.schema.json#/$defs/safe_locator"},
-              {"type": "null"}
-            ]
-          },
-          "after_state": {"enum": ["present", "absent"]},
-          "after_digest": {
-            "anyOf": [
-              {"$ref": "common.schema.json#/$defs/digest"},
-              {"type": "null"}
-            ]
-          },
-          "after_blob_locator": {
-            "anyOf": [
-              {"$ref": "common.schema.json#/$defs/safe_locator"},
-              {"type": "null"}
-            ]
-          }
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": false,
+      "prefixItems": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 0
+                },
+                "logical_target": {
+                  "const": "state.json"
+                },
+                "disposition": {
+                  "const": "write_after"
+                }
+              }
+            }
+          ]
         },
-        "allOf": [
-          {
-            "if": {"properties": {"before_state": {"const": "present"}}},
-            "then": {"properties": {"before_digest": {"$ref": "common.schema.json#/$defs/digest"}, "before_blob_locator": {"$ref": "common.schema.json#/$defs/safe_locator"}}}
-          },
-          {
-            "if": {"properties": {"before_state": {"const": "absent"}}},
-            "then": {"properties": {"before_digest": {"type": "null"}, "before_blob_locator": {"type": "null"}}}
-          },
-          {
-            "if": {"properties": {"after_state": {"const": "present"}}},
-            "then": {"properties": {"after_digest": {"$ref": "common.schema.json#/$defs/digest"}, "after_blob_locator": {"$ref": "common.schema.json#/$defs/safe_locator"}}}
-          },
-          {
-            "if": {"properties": {"after_state": {"const": "absent"}}},
-            "then": {"properties": {"after_digest": {"type": "null"}, "after_blob_locator": {"type": "null"}}}
-          }
-        ]
-      }
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 1
+                },
+                "logical_target": {
+                  "const": "rounds.json"
+                },
+                "disposition": {
+                  "enum": [
+                    "write_after",
+                    "preserve_current"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 2
+                },
+                "logical_target": {
+                  "const": "workspace.json"
+                },
+                "disposition": {
+                  "enum": [
+                    "write_after",
+                    "preserve_current"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 3
+                },
+                "logical_target": {
+                  "const": "last_run.json"
+                },
+                "disposition": {
+                  "const": "write_after"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 4
+                },
+                "logical_target": {
+                  "const": "coordination.json"
+                },
+                "disposition": {
+                  "enum": [
+                    "write_after",
+                    "preserve_current"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 5
+                },
+                "logical_target": {
+                  "const": "lease.json"
+                },
+                "disposition": {
+                  "const": "delete_after"
+                }
+              }
+            }
+          ]
+        }
+      ]
     },
-    "prepared_workspace_fingerprint": {"$ref": "common.schema.json#/$defs/digest"},
-    "prepared_workspace_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "reservation_id": {"$ref": "common.schema.json#/$defs/identity"},
-    "durability_level": {"$ref": "common.schema.json#/$defs/durability_level"},
-    "storage_reservation_bytes": {"type": "integer", "minimum": 0},
+    "prepared_workspace_fingerprint": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "prepared_workspace_snapshot_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "reservation_id": {
+      "$ref": "common.schema.json#/$defs/identity"
+    },
+    "durability_level": {
+      "$ref": "common.schema.json#/$defs/durability_level"
+    },
+    "storage_reservation_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
     "cleanup_intent_source": {
       "type": "object",
       "additionalProperties": false,
@@ -143,15 +260,328 @@
         "cleanup_intent_digest"
       ],
       "properties": {
-        "owner_context_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
-        "owner_context_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
-        "runner_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
-        "handoff_obligation_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
-        "handoff_payload_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
-        "handoff_payload_locator": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_locator"}, {"type": "null"}]},
-        "cleanup_intent_digest": {"$ref": "common.schema.json#/$defs/digest"}
+        "owner_context_id": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_identity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "owner_context_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runner_id": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_identity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handoff_obligation_id": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_identity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handoff_payload_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handoff_payload_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cleanup_intent_digest": {
+          "$ref": "common.schema.json#/$defs/digest"
+        }
       }
     },
-    "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+    "published_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  },
+  "$defs": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logical_target",
+        "classification",
+        "path_safety",
+        "ordinal",
+        "disposition",
+        "before_state",
+        "before_digest",
+        "before_blob_locator",
+        "after_state",
+        "after_digest",
+        "after_blob_locator"
+      ],
+      "properties": {
+        "logical_target": {
+          "$ref": "common.schema.json#/$defs/logical_target"
+        },
+        "classification": {
+          "const": "canonical_state"
+        },
+        "path_safety": {
+          "const": "allowlisted"
+        },
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disposition": {
+          "enum": [
+            "write_after",
+            "delete_after",
+            "preserve_current"
+          ]
+        },
+        "before_state": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "before_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after_state": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "after_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "before_state": {
+                "const": "present"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "before_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "before_blob_locator": {
+                "$ref": "common.schema.json#/$defs/safe_locator"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "before_state": {
+                "const": "absent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "before_digest": {
+                "type": "null"
+              },
+              "before_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "after_state": {
+                "const": "present"
+              },
+              "disposition": {
+                "not": {
+                  "const": "preserve_current"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "after_blob_locator": {
+                "$ref": "common.schema.json#/$defs/safe_locator"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "after_state": {
+                "const": "absent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_digest": {
+                "type": "null"
+              },
+              "after_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "preserve_current"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "write_after"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_state": {
+                "const": "present"
+              },
+              "after_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "after_blob_locator": {
+                "$ref": "common.schema.json#/$defs/safe_locator"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "delete_after"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_state": {
+                "const": "absent"
+              },
+              "after_digest": {
+                "type": "null"
+              },
+              "after_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "after_state": {
+                "const": "present"
+              },
+              "disposition": {
+                "const": "preserve_current"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              }
+            }
+          }
+        }
+      ]
+    }
   }
 }

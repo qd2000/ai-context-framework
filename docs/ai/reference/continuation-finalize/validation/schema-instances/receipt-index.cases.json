@@ -9,8 +9,8 @@
       "instance": {
         "schema_version": "acf.continuation.receipt-index.v1",
         "shard": "shard-1",
-        "covered_path_start": "receipts/a.json",
-        "covered_path_end": "receipts/z.json",
+        "covered_path_start": "operations/0000000000000000000000000000000000000000000000000000000000000000",
+        "covered_path_end": "operations/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "last_rebuilt_revision": 1,
         "authority_epoch": 1,
         "coverage_through_authority_revision": 1,
@@ -28,7 +28,8 @@
             "record_locator": "receipts/op-1.json"
           }
         ],
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "task_instance_id": "task-1"
       }
     },
     {
@@ -38,8 +39,8 @@
       "instance": {
         "schema_version": "acf.continuation.receipt-index.v1",
         "shard": "shard-1",
-        "covered_path_start": "receipts/a.json",
-        "covered_path_end": "receipts/z.json",
+        "covered_path_start": "operations/0000000000000000000000000000000000000000000000000000000000000000",
+        "covered_path_end": "operations/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "last_rebuilt_revision": 1,
         "authority_epoch": 1,
         "coverage_through_authority_revision": 1,
@@ -57,7 +58,8 @@
             "record_locator": "receipts/op-1.json"
           }
         ],
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "task_instance_id": "task-1"
       }
     }
   ]

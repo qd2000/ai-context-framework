@@ -8,6 +8,11 @@
 
 | 对象 | domain tag |
 |---|---|
+| typed request payload | schemas/request-payload.schema.json | 仅 handoff；digest 不包含 durable envelope |
+| unsigned resolution intent | schemas/resolution-intent.schema.json | 原始/当前 before-image 与 mixed target dispositions；不含 authority |
+| resolution activation package | schemas/resolution-package.schema.json | 绑定 intent/authority/plan/manifest/reservation，供 guard CAS 激活 |
+| lookup authority | schemas/lookup-authority.schema.json | durable namespace publication epoch/revision/pending；不是 resolution 权限 |
+| workspace components | schemas/workspace-components.schema.json | 各 component 的 typed canonical entries；不是 runtime sampler |
 | caller request | acf.finalize.request.v1 |
 | finalize scope | acf.finalize.scope.v1 |
 | operation | acf.finalize.operation.v1 |
@@ -68,17 +73,17 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 |---|---|
 | finalize_scope_id | SHA-256(acf.finalize.scope.v1 NUL canonical({task_instance_id,lease_id,generation}))，输出小写 64-hex |
 | operation_id | SHA-256(acf.finalize.operation.v1 NUL canonical({task_instance_id,lease_id,generation,client_request_id}))，输出小写 64-hex |
-| request_digest | SHA-256(acf.finalize.request.v1 NUL decoded canonical_request_bytes_b64)；decoded bytes 必须逐字节等于 typed caller payload 的 canonical encoding，typed fields 与 bytes 解码语义不一致即 request_invalid |
+| request_digest | 下述 Closure 精确 request-payload 投影；envelope.payload 与 decoded canonical_request_bytes_b64 必须逐字节一致 |
 | original_plan_digest | original-plan 中除 plan_digest、published_at 外全部字段 |
-| resolution_plan_digest | resolution-plan 中除 resolution_plan_digest、published_at 外全部字段 |
+| resolution_plan_digest | 下述 Closure 无环链：unsigned intent → signed authority → plan；authority 不含 resolution_plan_digest |
 | target_manifest_digest | ordered target array；每项包含 ordinal/logical_target/classification/disposition/before/after/blob locator+digest |
 | workspace_fingerprint | workspace-fingerprint 中除 fingerprint_digest、sampled_at 外全部字段 |
 | package_digest | transaction-package 中除 package_digest、published_at 外全部字段；package path 不属于 identity |
 | guard_digest | transaction-guard 中除 guard_digest、updated_at 外全部字段；每个 revision 有独立 digest |
 | receipt_digest | terminal-receipt 中除 receipt_digest、published_at 外全部字段 |
 | receipt_index_digest | receipt-index 中除 index_digest、updated_at 外全部字段，含 authority watermark 与 typed entry set |
-| canonical_result_digest | operation/task/request/lease/generation/epoch/terminal/domain/effective-plan/resolution/authority/cleanup-intent 的终态语义投影 |
-| authority_digest | resolution-authority 中除 authority_digest 外全部字段 |
+| canonical_result_digest | 下述 Closure 精确 terminal-receipt 字段清单；不含自身/receipt digest/发布时间 |
+| authority_digest | 下述 Closure authority record 投影；signature_payload 另排除 signature_b64 与 authority_digest |
 | authority_evidence_digest | authority-evidence 中除 evidence_digest 外全部字段 |
 | effect_contract_digest | effect-contract 中除 contract_digest 外全部字段 |
 | effect_snapshot_digest | effect-snapshot 中除 snapshot_digest、sampled_at 外全部字段 |
@@ -156,7 +161,7 @@ staged_control_digest 只绑定版本、protocol 和 migration/task identity；a
 9. transaction package 的 targets 必须覆盖完整 original business write-set；任何 unknown/unsupported classification、unsafe path 或 target omission 都在 guard publish 前 fail closed。
 10. resolution authority 只有在 trust_root + verification_method + evidence_digest + credential binding 全部验证后才具有权限语义；authority_digest 只证明 canonical record identity，不证明 issuer authenticity。
 11. commit_started 一旦 durable 发布不可回退；任何由 committing 派生的 recovery state 均继承该事实，普通 abort 永久不再 eligible。
-12. resolution authority 必须绑定 exact resolution_plan_digest 与 resolution_manifest_digest；activation 消费 approved guard revision，后续同 resolution recovery 绑定 authority_digest + resolution_id + plan digest，而不是要求旧 revision 等于当前 revision。
+12. resolution authority 绑定 exact unsigned resolution_intent_digest 与 resolution_manifest_digest；最终 plan/package 再绑定 authority_digest。activation 消费 approved guard revision，recovery 绑定完整无环链与 active_package_digest，而不是要求旧 revision 等于当前 revision。
 13. complete receipt index 只有 authority watermark 覆盖查询 snapshot 时才能证明 bounded range 内 absence；watermark 落后等价于 partial。
 14. cleanup/handoff intent 必须在 own guard clear 前 durable；terminal 后只允许单调推进该 intent。
 15. transaction guard 只能使用 common.guard_state；terminal receipt durable 后 own guard 可以短暂保留用于同 operation 的 intent/clear recovery，但 guard 本身永不写 committed/aborted，最终必须 absent。commit_started 一旦由 false 变 true，任何后续 guard revision 不得回 false。
@@ -178,23 +183,26 @@ staged_control_digest 只绑定版本、protocol 和 migration/task identity；a
 
 ### Frozen logical-target allowlist
 
-只有下列 task-local logical roots 可以成为 canonical transaction target：
+business allowlist 是以下精确六元组；logical target 的 ordinal 也是固定顺序。R 为经 registry/root/task_id 身份验证后的 core._paths(root, task_id)["directory"]，不能由 caller 任意选择。
 
-- control.json
-- workspace.json
-- continuation/*.json 中已经由 v2 Schema Catalog 明确登记的 canonical state
-- transactions/<ascii-safe-operation-id>/...
-- receipts/<ascii-safe-operation-id>.json
-- cleanup/<ascii-safe-operation-id>.json
-- migration/<ascii-safe-migration-id>/...
+| ordinal | logical_target | Phase A key | physical target |
+|---:|---|---|---|
+| 0 | state.json | state | R/state.json |
+| 1 | rounds.json | rounds | R/rounds.json |
+| 2 | workspace.json | workspace | R/workspace.json |
+| 3 | last_run.json | receipt | R/last_run.json |
+| 4 | coordination.json | coordination | R/coordination.json |
+| 5 | lease.json | lease | R/lease.json |
 
-index/**、owner-context、capability store、external effect、project/source 文件不是 business canonical target，只能由各自独立责任协议维护。
+Phase A ReleasePlanBuilder 的 state/receipt 总是 write，lease 总是 delete；rounds/workspace/coordination 仅有非 None after-image 时 write。v2 完整 manifest 必须列出全部六个 target：可选无 after-image 项明确 preserve_current（验证 no-op，before/after state+digest 相同、after_blob_locator=null），不隐式遗漏。ordinal/target 集、classified original plan 与 package 一一相等；对每次实际 write_set omission 都返回 resolution_plan_incomplete/package_invalid 并零写。original-plan 与 package 的 write_after→present+digest+blob，delete_after→absent+null+null；preserve_current 不执行写。
+
+control.json、state.lock、transactions/**、receipts/**、cleanup/**、migration/**、lookup-authority.json、index/**、reservations/** 是 protocol metadata 或锁，由各自发布协议维护，绝不能成为 business target。lease.json 是业务 release deletion，与 capability store/owner-context 清理不同。effects/pause/directives、owner-context、capability store、external effect、project/source 文件同样禁止；扩大 business 六元组必须显式 versioned contract。
 
 path verifier 必须在打开文件前拒绝：absolute/UNC/device/drive-relative、空 segment、dot/dot-dot、ADS、Windows reserved device name、尾随点/空格 alias、case-fold duplicate，以及 symlink/junction/reparse 后越出 task-local runtime root。resolved final path 必须仍在 runtime root；要求 atomic replace 时还必须 same-volume。operation/request locator 使用固定 ASCII-safe identity segment，物理路径不参与 canonical identity。
 
 schema 的 safe_locator 只是第一层语法过滤，不替代 runtime path verifier。caller request、before/after blob、resolution blob、handoff payload、authority evidence、effect snapshot 等所有 locator 都必须走同一 resolver；任何失败都在第一笔 business write 前 fail closed。
 
-caller-request 的 canonical_request_bytes_b64 保存 exact canonical request bytes；request_file_locator 只定位该 durable caller record。checkpoint_payload_digest 与 target_disposition 都属于 request identity，任一语义变化都必须换新的 client_request_id 或得到 idempotency_conflict。
+caller-request 是 durable envelope，payload 是 request-payload.schema.json 的完整 typed object；canonical_request_bytes_b64 解码后只包含 payload 的 canonical bytes。envelope 的 locator、persisted_at、scope/operation ID 与 request_digest 不参与 payload digest。v2 仅合同化 handoff，拒绝 checkpoint/checkpoint_only；旧 CLI checkpoint 不由本合同重新解释。
 
 ### Capability-store protection
 
@@ -209,3 +217,582 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
 - schemas 使用 JSON Schema 2020-12；相对 ref 必须可在离线 checkout 内解析。
 - Proposed 的 operation-result.v1 尚未发布；本修复补足候选字段和枚举，不重新解释旧 CLI JSON。退出码 1/2/3/70 保持兼容，4/5 仅用于 Protocol §12 明确识别的新 v2 recovery/durability；unexpected=internal_error/70。
 - validation/contract_regression.py 与 migration_contract_regression.py 只做 stdlib-only 结构与明确语义检查；所列完整实例另由已安装 PowerShell 7 Test-Json 执行 Draft 2020-12 验证，覆盖全部 concrete schemas 和 common 共享 defs。证据及边界见 [validation/Schema_Instance_Evidence.md](validation/Schema_Instance_Evidence.md)，不等于穷举实例/跨 record 或整个 Gate B0 通过。
+
+## Closure 精确投影与无环绑定
+
+本节替代上表中 request/result/resolution/authority/manifest/component 的摘要，下面 JSON 是这些字段投影的唯一精确清单。每个 digest 为 SHA-256(domain ASCII || NUL || canonical(projected object))；signature_payload 的同一 bytes 是 Ed25519 直接签名输入，其 SHA-256 只作 golden 诊断值，不以摘要代替原始签名载荷。fields 顺序不影响 canonical key 顺序；excluded 与 fields 必须穷尽对应 schema.properties。
+
+<!-- CLOSURE:PROJECTIONS:START -->
+```json
+{
+  "request_digest": {
+    "domain": "acf.finalize.request.v1",
+    "source": "request-payload.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "task_id",
+      "client_request_id",
+      "lease_id",
+      "generation",
+      "expected_head",
+      "mode",
+      "target_disposition",
+      "stage",
+      "next_action",
+      "verification"
+    ],
+    "excluded": [],
+    "envelope_excluded": [
+      "schema_version",
+      "request_digest",
+      "canonical_request_bytes_b64",
+      "finalize_scope_id",
+      "operation_id",
+      "request_file_locator",
+      "persisted_at"
+    ]
+  },
+  "resolution_manifest_digest": {
+    "domain": "acf.finalize.resolution-manifest.v1",
+    "source": "resolution-intent.schema.json",
+    "fields": [
+      "schema_version",
+      "operation_id",
+      "resolution_id",
+      "targets"
+    ],
+    "excluded": [
+      "original_plan_digest",
+      "mode",
+      "resolution_manifest_digest",
+      "resolution_intent_digest",
+      "published_at"
+    ]
+  },
+  "resolution_intent_digest": {
+    "domain": "acf.finalize.resolution-intent.v1",
+    "source": "resolution-intent.schema.json",
+    "fields": [
+      "schema_version",
+      "operation_id",
+      "resolution_id",
+      "original_plan_digest",
+      "mode",
+      "targets",
+      "resolution_manifest_digest"
+    ],
+    "excluded": [
+      "resolution_intent_digest",
+      "published_at"
+    ]
+  },
+  "signature_payload": {
+    "domain": "acf.finalize.resolution-signature.v1",
+    "source": "resolution-authority.schema.json",
+    "fields": [
+      "schema_version",
+      "authority_id",
+      "issuer",
+      "trust_root_id",
+      "trust_policy_id",
+      "verification_method",
+      "authorization_evidence_digest",
+      "authorization_evidence_locator",
+      "verification_key_id",
+      "revocation_snapshot_digest",
+      "revocation_snapshot_locator",
+      "authority_epoch",
+      "task_instance_id",
+      "operation_id",
+      "lease_id",
+      "generation",
+      "credential_verifier_digest",
+      "credential_epoch",
+      "transaction_epoch",
+      "guard_revision",
+      "original_request_digest",
+      "original_plan_digest",
+      "active_plan_digest",
+      "resolution_manifest_digest",
+      "workspace_fingerprint",
+      "effect_snapshot_digest",
+      "permitted_resolution_mode",
+      "issued_at",
+      "expires_at",
+      "revocation_epoch",
+      "resolution_id",
+      "resolution_intent_digest",
+      "signature_algorithm"
+    ],
+    "excluded": [
+      "signature_b64",
+      "authority_digest"
+    ]
+  },
+  "authority_digest": {
+    "domain": "acf.finalize.resolution-authority.v1",
+    "source": "resolution-authority.schema.json",
+    "fields": [
+      "schema_version",
+      "authority_id",
+      "issuer",
+      "trust_root_id",
+      "trust_policy_id",
+      "verification_method",
+      "authorization_evidence_digest",
+      "authorization_evidence_locator",
+      "verification_key_id",
+      "signature_b64",
+      "revocation_snapshot_digest",
+      "revocation_snapshot_locator",
+      "authority_epoch",
+      "task_instance_id",
+      "operation_id",
+      "lease_id",
+      "generation",
+      "credential_verifier_digest",
+      "credential_epoch",
+      "transaction_epoch",
+      "guard_revision",
+      "original_request_digest",
+      "original_plan_digest",
+      "active_plan_digest",
+      "resolution_manifest_digest",
+      "workspace_fingerprint",
+      "effect_snapshot_digest",
+      "permitted_resolution_mode",
+      "issued_at",
+      "expires_at",
+      "revocation_epoch",
+      "resolution_id",
+      "resolution_intent_digest",
+      "signature_algorithm"
+    ],
+    "excluded": [
+      "authority_digest"
+    ]
+  },
+  "resolution_plan_digest": {
+    "domain": "acf.finalize.resolution-plan.v1",
+    "source": "resolution-plan.schema.json",
+    "fields": [
+      "schema_version",
+      "operation_id",
+      "resolution_id",
+      "original_plan_digest",
+      "mode",
+      "targets",
+      "resolution_manifest_digest",
+      "resolution_intent_digest",
+      "authority_digest"
+    ],
+    "excluded": [
+      "published_at",
+      "resolution_plan_digest"
+    ]
+  },
+  "resolution_package_digest": {
+    "domain": "acf.finalize.resolution-package.v1",
+    "source": "resolution-package.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "operation_id",
+      "lease_id",
+      "generation",
+      "transaction_epoch",
+      "resolution_id",
+      "resolution_intent_digest",
+      "resolution_manifest_digest",
+      "authority_digest",
+      "resolution_plan_digest",
+      "prepared_workspace_fingerprint",
+      "effect_snapshot_digest",
+      "reservation_id"
+    ],
+    "excluded": [
+      "package_digest",
+      "published_at"
+    ]
+  },
+  "canonical_result_digest": {
+    "domain": "acf.finalize.result.v1",
+    "source": "terminal-receipt.schema.json",
+    "fields": [
+      "schema_version",
+      "operation_id",
+      "finalize_scope_id",
+      "task_instance_id",
+      "client_request_id",
+      "request_digest",
+      "lease_id",
+      "generation",
+      "transaction_epoch",
+      "terminal_outcome",
+      "business_committed",
+      "domain_outcome",
+      "original_plan_digest",
+      "effective_plan_kind",
+      "effective_plan_digest",
+      "resolution_id",
+      "resolution_authority_digest",
+      "cleanup_intent_digest"
+    ],
+    "excluded": [
+      "canonical_result_digest",
+      "receipt_digest",
+      "published_at"
+    ]
+  },
+  "target_manifest_digest": {
+    "domain": "acf.finalize.target-manifest.v1",
+    "source": "transaction-package.schema.json",
+    "fields": [
+      "schema_version",
+      "operation_id",
+      "targets"
+    ],
+    "excluded": [
+      "finalize_scope_id",
+      "task_instance_id",
+      "task_id",
+      "client_request_id",
+      "request_digest",
+      "lease_id",
+      "generation",
+      "expected_head",
+      "transaction_epoch",
+      "package_digest",
+      "credential_verifier_digest",
+      "effect_contract_digest",
+      "effect_snapshot_digest",
+      "effect_snapshot_locator",
+      "original_plan_digest",
+      "original_plan_locator",
+      "target_manifest_digest",
+      "prepared_workspace_fingerprint",
+      "prepared_workspace_snapshot_digest",
+      "reservation_id",
+      "durability_level",
+      "storage_reservation_bytes",
+      "cleanup_intent_source",
+      "published_at"
+    ]
+  },
+  "lookup_record_digest": {
+    "domain": "acf.finalize.lookup-authority.v1",
+    "source": "lookup-authority.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "authority_epoch",
+      "authority_revision",
+      "record_revision",
+      "state",
+      "pending"
+    ],
+    "excluded": [
+      "record_digest",
+      "updated_at"
+    ]
+  },
+  "authority_snapshot_digest": {
+    "domain": "acf.finalize.authority-snapshot.v1",
+    "source": "lookup-authority.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "authority_epoch",
+      "authority_revision"
+    ],
+    "excluded": [
+      "record_revision",
+      "state",
+      "pending",
+      "record_digest",
+      "updated_at"
+    ]
+  },
+  "coverage_snapshot_digest": {
+    "domain": "acf.finalize.coverage-snapshot.v1",
+    "source": "receipt-index.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "shard",
+      "covered_path_start",
+      "covered_path_end",
+      "authority_epoch",
+      "coverage_through_authority_revision",
+      "entries"
+    ],
+    "excluded": [
+      "last_rebuilt_revision",
+      "coverage_snapshot_digest",
+      "completeness",
+      "index_digest",
+      "updated_at"
+    ]
+  },
+  "reservation_digest": {
+    "domain": "acf.finalize.reservation.v1",
+    "source": "reservation.schema.json",
+    "fields": [
+      "schema_version",
+      "reservation_id",
+      "task_instance_id",
+      "client_request_id",
+      "operation_id",
+      "lease_id",
+      "generation",
+      "revision",
+      "state",
+      "reserved_bytes",
+      "resolution_extra_bytes",
+      "created_at",
+      "gc_state",
+      "gc_manifest",
+      "gc_manifest_digest"
+    ],
+    "excluded": [
+      "updated_at",
+      "reservation_digest"
+    ]
+  },
+  "gc_manifest_digest": {
+    "domain": "acf.finalize.gc-manifest.v1",
+    "source": "reservation.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "operation_id",
+      "reservation_id",
+      "gc_manifest"
+    ],
+    "excluded": [
+      "client_request_id",
+      "lease_id",
+      "generation",
+      "revision",
+      "state",
+      "reserved_bytes",
+      "resolution_extra_bytes",
+      "created_at",
+      "updated_at",
+      "reservation_digest",
+      "gc_state",
+      "gc_manifest_digest"
+    ]
+  },
+  "ledger_digest": {
+    "domain": "acf.finalize.reservation-ledger.v1",
+    "source": "reservation-ledger.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "ledger_revision",
+      "measured_free_bytes",
+      "measurement_digest",
+      "held_total_bytes",
+      "entries",
+      "accounting_state",
+      "pending_transition"
+    ],
+    "excluded": [
+      "ledger_digest",
+      "updated_at"
+    ]
+  },
+  "index_stage_digest": {
+    "domain": "acf.finalize.workspace.index-stage.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "entries"
+    ],
+    "entries_from": "index_stage",
+    "entry_fields": [
+      "path",
+      "mode",
+      "oid",
+      "stage"
+    ],
+    "excluded": [
+      "head",
+      "tracked_dirty",
+      "untracked",
+      "rename_copy",
+      "symlink",
+      "stat_only",
+      "submodule",
+      "sampled_at"
+    ]
+  },
+  "tracked_dirty_digest": {
+    "domain": "acf.finalize.workspace.tracked-dirty.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "entries"
+    ],
+    "entries_from": "tracked_dirty",
+    "entry_fields": [
+      "path",
+      "staged_state",
+      "staged_digest",
+      "unstaged_state",
+      "unstaged_digest"
+    ],
+    "excluded": [
+      "head",
+      "index_stage",
+      "untracked",
+      "rename_copy",
+      "symlink",
+      "stat_only",
+      "submodule",
+      "sampled_at"
+    ]
+  },
+  "untracked_digest": {
+    "domain": "acf.finalize.workspace.untracked.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "entries"
+    ],
+    "entries_from": "untracked",
+    "entry_fields": [
+      "path",
+      "kind",
+      "content_digest",
+      "symlink_target"
+    ],
+    "excluded": [
+      "head",
+      "index_stage",
+      "tracked_dirty",
+      "rename_copy",
+      "symlink",
+      "stat_only",
+      "submodule",
+      "sampled_at"
+    ]
+  },
+  "rename_copy_digest": {
+    "domain": "acf.finalize.workspace.rename-copy.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "entries"
+    ],
+    "entries_from": "rename_copy",
+    "entry_fields": [
+      "kind",
+      "source",
+      "destination"
+    ],
+    "excluded": [
+      "head",
+      "index_stage",
+      "tracked_dirty",
+      "untracked",
+      "symlink",
+      "stat_only",
+      "submodule",
+      "sampled_at"
+    ]
+  },
+  "symlink_digest": {
+    "domain": "acf.finalize.workspace.symlink.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "entries"
+    ],
+    "entries_from": "symlink",
+    "entry_fields": [
+      "path",
+      "target"
+    ],
+    "excluded": [
+      "head",
+      "index_stage",
+      "tracked_dirty",
+      "untracked",
+      "rename_copy",
+      "stat_only",
+      "submodule",
+      "sampled_at"
+    ]
+  },
+  "stat_only_digest": {
+    "domain": "acf.finalize.workspace.stat-only.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "entries"
+    ],
+    "entries_from": "stat_only",
+    "entry_fields": [
+      "path"
+    ],
+    "excluded": [
+      "head",
+      "index_stage",
+      "tracked_dirty",
+      "untracked",
+      "rename_copy",
+      "symlink",
+      "submodule",
+      "sampled_at"
+    ]
+  },
+  "submodule_digest": {
+    "domain": "acf.finalize.workspace.submodule.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "entries"
+    ],
+    "entries_from": "submodule",
+    "entry_fields": [
+      "path",
+      "head",
+      "index_head",
+      "dirty"
+    ],
+    "excluded": [
+      "head",
+      "index_stage",
+      "tracked_dirty",
+      "untracked",
+      "rename_copy",
+      "symlink",
+      "stat_only",
+      "sampled_at"
+    ]
+  }
+}
+```
+<!-- CLOSURE:PROJECTIONS:END -->
+
+resolution_manifest_digest 来自 unsigned intent 的完整 targets（含 resolution_current before-image），先按 ordinal 排序；resolution_intent_digest 再绑定它，且不含 authority。authority 绑定 intent+manifest，signature_payload 排除 signature_b64/authority_digest；authority_digest 包含已验证 signature，再生成 plan（完整复制 unsigned intent 内容，schema_version 改为 resolution-plan.v1）和 activation package。顺序 targets → manifest → intent → unsigned signed-payload → signature → authority → plan → package → guard；任何反向字段/不同复制值均拒绝，不能再让 authority 引用最终 plan digest。
+
+resolution-current before-image 是 resolution draft 时当前 task-local canonical bytes，独立于 original before/after；recovery 只能接受 current-before 或批准的 resolution-after。preserve_current 以 current-before 为 after/no-op；restore_before 的 after 精确等于 original-before；apply_resolution_after 使用批准的显式 blob。resolution id 与 approved guard revision 进入 authority binding；active_package_digest 进入 guard CAS，package 同时绑定 exact reservation 与 effect/workspace。
+
+request_digest 的 payload 字段必须全部存在，包括 nullable stage/next_action 与有序 verification；拒绝未知字段、float 与未合同化 checkpoint。request envelope 的 base64 decoded bytes 必须恰好为该 payload 的 canonical encoding；domain 不放入 base64，仅在 hashing 时前缀 domain+NUL。finalize scope/operation identity 沿用既有 typed vectors。canonical_result_digest 是 receipt 终态语义；当前 observation/查询 exit/cleanup进度/后继 owner 不改变历史 digest。
+
+workspace-components 的 entries_from 只换名为 entries；entry_fields 是每个 entry 精确字段，不得漏 staged/unstaged。各 array 按 path 的 Unicode scalar 顺序排序；index_stage 再按 stage；rename_copy 按 source,destination,kind 排序。重复路径（index 允许同 path 不同 stage）/Windows case-fold alias/未知模式/不稳定样本 fail closed。file content digest 为 SHA-256(acf.finalize.workspace-content.v1 ASCII || NUL || exact file bytes)，symlink target 不跟随链接；其 target string 原样 canonical，不 normalize。HEAD 与 snapshot_version 纳入最终 workspace-fingerprint 投影；其余仅已列七个 component digest，排除 fingerprint_digest/sampled_at。changed_during_sample 不生成可用 fingerprint。
+
+coverage_snapshot_digest entries 按 record_locator,entry_type,operation_id 排序，必须是同一 clean authority snapshot 所有 receipts/candidates/guard 记录及 digest 的 complete bounded range；不得只覆盖 receipts。ledger_digest 中 pending_transition.desired_reservation 按 typed record 全部字段编码；reservation_digest 不含任何 ledger digest，故无反向环。gc_manifest 按 safe_locator 排序且无重复；它只准引用 heavy blobs，不能删除 immutable summary/receipt/caller identity 或业务 target。
+
+固定 canonical bytes（含 domain+NUL 的十六进制）与 SHA-256 链见 validation/closure_golden_vectors.json；stdlib regression 只重算固定 typed fixture，不是 JSON Schema 引擎或 Phase B 实现。

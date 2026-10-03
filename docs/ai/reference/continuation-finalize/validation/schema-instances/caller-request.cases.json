@@ -5,22 +5,29 @@
     {
       "name": "valid",
       "expected_valid": true,
-      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
       "instance": {
         "schema_version": "acf.continuation.finalize-request.v1",
-        "task_instance_id": "task-1",
-        "task_id": "task-1",
-        "client_request_id": "req-1",
-        "finalize_scope_id": "scope-1",
-        "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "canonical_request_bytes_b64": "e30=",
-        "checkpoint_payload_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "lease_id": "lease-1",
-        "generation": 7,
-        "expected_head": "1111111111111111111111111111111111111111",
-        "mode": "checkpoint",
-        "target_disposition": "checkpoint_only",
-        "operation_id": "op-1",
+        "payload": {
+          "schema_version": "acf.continuation.request-payload.v1",
+          "task_instance_id": "task-1",
+          "task_id": "task-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "expected_head": "1111111111111111111111111111111111111111",
+          "mode": "handoff",
+          "target_disposition": "release_to_reconciling",
+          "stage": null,
+          "next_action": null,
+          "verification": [
+            "bounded-evidence"
+          ]
+        },
+        "request_digest": "1a7196aa0deb996e5e08e69ffdbbc0559e7d8c05857c58a0de021cffe7674481",
+        "canonical_request_bytes_b64": "eyJjbGllbnRfcmVxdWVzdF9pZCI6InJlcS0xIiwiZXhwZWN0ZWRfaGVhZCI6IjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJnZW5lcmF0aW9uIjo3LCJsZWFzZV9pZCI6ImxlYXNlLTEiLCJtb2RlIjoiaGFuZG9mZiIsIm5leHRfYWN0aW9uIjpudWxsLCJzY2hlbWFfdmVyc2lvbiI6ImFjZi5jb250aW51YXRpb24ucmVxdWVzdC1wYXlsb2FkLnYxIiwic3RhZ2UiOm51bGwsInRhcmdldF9kaXNwb3NpdGlvbiI6InJlbGVhc2VfdG9fcmVjb25jaWxpbmciLCJ0YXNrX2lkIjoidGFzay0xIiwidGFza19pbnN0YW5jZV9pZCI6InRhc2stMSIsInZlcmlmaWNhdGlvbiI6WyJib3VuZGVkLWV2aWRlbmNlIl19",
+        "finalize_scope_id": "f3a13164f96d8bccd5eef636827a5bfa376b3f827363ffbcf5ed9c7dd8ce1181",
+        "operation_id": "41c7275e1c173d6bf11d36821a94912e740ba855395ab1acb0ab6dec2b851e5a",
         "request_file_locator": "continuation/requests/req-1.json",
         "persisted_at": "2026-10-03T09:00:00Z"
       }
@@ -28,21 +35,12 @@
     {
       "name": "targeted-invalid",
       "expected_valid": false,
-      "rationale": "checkpoint 模式拒绝 handoff disposition。",
+      "rationale": "durable envelope 必须有 typed payload；digest 自报不是 payload。",
       "instance": {
         "schema_version": "acf.continuation.finalize-request.v1",
-        "task_instance_id": "task-1",
-        "task_id": "task-1",
-        "client_request_id": "req-1",
-        "finalize_scope_id": "scope-1",
         "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "canonical_request_bytes_b64": "e30=",
-        "checkpoint_payload_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "lease_id": "lease-1",
-        "generation": 7,
-        "expected_head": "1111111111111111111111111111111111111111",
-        "mode": "checkpoint",
-        "target_disposition": "release_to_running_handoff",
+        "finalize_scope_id": "scope-1",
         "operation_id": "op-1",
         "request_file_locator": "continuation/requests/req-1.json",
         "persisted_at": "2026-10-03T09:00:00Z"

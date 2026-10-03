@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "request-payload.schema.json",
+  "title": "ACF request-payload candidate contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_instance_id",
+    "task_id",
+    "client_request_id",
+    "lease_id",
+    "generation",
+    "expected_head",
+    "mode",
+    "target_disposition",
+    "stage",
+    "next_action",
+    "verification"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.request-payload.v1"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "client_request_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "lease_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "expected_head": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
+    "mode": {
+      "const": "handoff"
+    },
+    "target_disposition": {
+      "enum": [
+        "release_to_running_handoff",
+        "release_to_reconciling"
+      ]
+    },
+    "stage": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 512
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next_action": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 512
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "verification": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "maxItems": 128
+    }
+  }
+}

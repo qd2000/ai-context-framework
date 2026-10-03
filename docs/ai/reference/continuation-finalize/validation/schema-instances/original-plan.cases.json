@@ -5,7 +5,7 @@
     {
       "name": "valid",
       "expected_valid": true,
-      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
       "instance": {
         "schema_version": "acf.continuation.original-plan.v1",
         "operation_id": "op-1",
@@ -13,7 +13,43 @@
         "targets": [
           {
             "ordinal": 0,
-            "logical_target": "control.json",
+            "logical_target": "state.json",
+            "classification": "canonical_state",
+            "disposition": "write_after",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "before_blob_locator": "transactions/op-1/blobs/before-0",
+            "after_state": "present",
+            "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "after_blob_locator": "transactions/op-1/blobs/after-0"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "classification": "canonical_state",
+            "disposition": "preserve_current",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "absent",
+            "after_digest": null,
+            "after_blob_locator": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "classification": "canonical_state",
+            "disposition": "preserve_current",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "absent",
+            "after_digest": null,
+            "after_blob_locator": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
             "classification": "canonical_state",
             "disposition": "write_after",
             "before_state": "absent",
@@ -21,7 +57,31 @@
             "before_blob_locator": null,
             "after_state": "present",
             "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "after_blob_locator": "transactions/op-1/after/control.json"
+            "after_blob_locator": "transactions/op-1/blobs/after-3"
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "classification": "canonical_state",
+            "disposition": "preserve_current",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "absent",
+            "after_digest": null,
+            "after_blob_locator": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "classification": "canonical_state",
+            "disposition": "delete_after",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "before_blob_locator": "transactions/op-1/blobs/before-5",
+            "after_state": "absent",
+            "after_digest": null,
+            "after_blob_locator": null
           }
         ],
         "published_at": "2026-10-03T09:00:00Z"
@@ -30,7 +90,7 @@
     {
       "name": "targeted-invalid",
       "expected_valid": false,
-      "rationale": "write_after 必须有 after blob locator。",
+      "rationale": "lease target omission：完整 manifest 必须六项。",
       "instance": {
         "schema_version": "acf.continuation.original-plan.v1",
         "operation_id": "op-1",
@@ -38,7 +98,43 @@
         "targets": [
           {
             "ordinal": 0,
-            "logical_target": "control.json",
+            "logical_target": "state.json",
+            "classification": "canonical_state",
+            "disposition": "write_after",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "before_blob_locator": "transactions/op-1/blobs/before-0",
+            "after_state": "present",
+            "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "after_blob_locator": "transactions/op-1/blobs/after-0"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "classification": "canonical_state",
+            "disposition": "preserve_current",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "absent",
+            "after_digest": null,
+            "after_blob_locator": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "classification": "canonical_state",
+            "disposition": "preserve_current",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "absent",
+            "after_digest": null,
+            "after_blob_locator": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
             "classification": "canonical_state",
             "disposition": "write_after",
             "before_state": "absent",
@@ -46,6 +142,18 @@
             "before_blob_locator": null,
             "after_state": "present",
             "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "after_blob_locator": "transactions/op-1/blobs/after-3"
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "classification": "canonical_state",
+            "disposition": "preserve_current",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "absent",
+            "after_digest": null,
             "after_blob_locator": null
           }
         ],

@@ -16,7 +16,7 @@ $LASTEXITCODE
 - 所有本目录 schema 的 JSON 解析、离线相对 `$ref`/JSON pointer、required/enums 去重与字段结构检查；对公共 schema 的存在性、调用新建计数、查询、非零状态、权限隔离和 reconciling 关键条件作固定结构断言。
 - 公共结果的固定**语义投影**正反例：既有 committed/aborted query/replay、本轮 false + 历史 present、exact absence/unknown、idempotency conflict、非零可解析 JSON、exit=0 review/recovery 无写权限、正常 handoff、reconciling 和 unexpected/70。投影不是完整 result 实例；它测试规范 oracle，不证明生产 wrapper 或事务行为。
 - 内存中重新引入 2/3 错误映射的 mutation 必须被断言拒绝。
-- public 复审 H1/H2：保留完整 recovery/error evidence，断言实际 schema routing 条款交集与非 4 错误 fail_closed 优先级；正常 busy 仍可 retry。受限 indeterminate/null + internal_error/70 表达本轮发布效果未知，保留已证明历史结果。复审记录见 [Public_Review_Resolution.md](Public_Review_Resolution.md)。当前正控 15 tests，包含 exit4 recover/review 规范限定的后续回归。
+- public 复审 H1/H2：保留完整 recovery/error evidence，断言实际 schema routing 条款交集与非 4 错误 fail_closed 优先级；正常 busy 仍可 retry。受限 indeterminate/null + internal_error/70 表达本轮发布效果未知，保留已证明历史结果。复审记录见 [Public_Review_Resolution.md](Public_Review_Resolution.md)。当前正控 16 tests，包含 exit4 recover/review 规范限定的后续回归。
 
 新 H1/H2 的 focused baseline 负控使用 migration 已提交、public 尚未修复的 HEAD（避免把新增 migration schema 的不存在混入该负控）：
 
@@ -47,10 +47,19 @@ $LASTEXITCODE
 $LASTEXITCODE
 ```
 
-[schema-instances/](schema-instances/) 内每个 `*.cases.json` 都包含可审阅的完整 instance、明确 expected_valid 和针对具体约束的 rationale；harness 不生成 fixture。20 个 concrete record schema 均须有正例和针对性反例，新增/缺失 schema 或 fixture 会失败。common 只作为共享 `$defs` 验证，由单独 adapter 引用真实定义，绝不作为 concrete record 计数。另有 prefixItems/items=false 的三项 dialect 探针。解析、编译、引用失败不算反例通过。覆盖矩阵、执行结果与限制见 [Schema_Instance_Evidence.md](Schema_Instance_Evidence.md)。
+[schema-instances/](schema-instances/) 内每个 `*.cases.json` 都包含可审阅的完整 instance、明确 expected_valid 和针对具体约束的 rationale；harness 不生成 fixture。当前 25 个 concrete record schema 均须有正例和针对性反例，新增/缺失 schema 或 fixture 会失败。common 只作为共享 `$defs` 验证，由单独 adapter 引用真实定义，绝不作为 concrete record 计数。另有 prefixItems/items=false 的三项 dialect 探针。解析、编译、引用失败不算反例通过。覆盖矩阵、执行结果与限制见 [Schema_Instance_Evidence.md](Schema_Instance_Evidence.md)。
 
 ## 已知剩余 Gate B0 验收边界与 handoff
 
 两个 Python regression 仍不是通用 JSON Schema 引擎，不声称提供完整 Draft 2020-12 实例验证器。新增 PowerShell harness 已提供所列具体实例的原生 Draft 2020-12 验证证据；这不代表穷举所有实例/分支或 validator 官方 conformance suite。跨 record、17 个 topic、45 个 plan counterexamples 和 Δ1–Δ13 的独立 Gate review 仍需后续有权验收者完成，本轮没有重新宽泛审查或裁定其他 topic。
 
 Windows P/R durability kill/reboot harness、actual legacy writer binary matrix、生产 wrapper 非零 JSON 消费、真正的 query/dispatch/transaction 及权限门禁行为仍是 Phase B/C 对已冻结合同的实现与证明责任。合同 regression 不能代替这些实现证据。下一步交给独立 Reviewer 验收本有界修复并汇入完整 Gate B0 评审；独立 Gate 通过及后续授权前不得开始 Phase B/C。
+
+## Whole-Gate 七项合同 closure
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py
+uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py --baseline-ref 037fe213f219d3f4af1dd00e6e9d54762f1a485e
+```
+
+正控预期 9 tests / exit=0；历史只读负控预期 9 个具体缺陷失败 / exit=1，不 checkout、不删除 WIP。22 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 25 concrete schemas + common defs / 92 instances + 3 probes；不替代跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。

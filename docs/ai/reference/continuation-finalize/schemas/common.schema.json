@@ -4,7 +4,15 @@
   "title": "ACF Continuation Finalize Shared Types",
   "$defs": {
     "call_disposition": {
-      "enum": ["started", "resumed", "replayed", "queried", "preflight_rejected", "conflict", "indeterminate"]
+      "enum": [
+        "started",
+        "resumed",
+        "replayed",
+        "queried",
+        "preflight_rejected",
+        "conflict",
+        "indeterminate"
+      ]
     },
     "digest": {
       "type": "string",
@@ -24,8 +32,14 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,1023}$"
     },
     "logical_target": {
-      "type": "string",
-      "pattern": "^(control\\.json|workspace\\.json|continuation/[A-Za-z0-9][A-Za-z0-9._/-]{0,1000}|transactions/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}/[A-Za-z0-9][A-Za-z0-9._/-]{0,700}|receipts/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\\.json|cleanup/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\\.json|migration/[A-Za-z0-9][A-Za-z0-9._:-]{0,255}/[A-Za-z0-9][A-Za-z0-9._/-]{0,700})$"
+      "enum": [
+        "state.json",
+        "rounds.json",
+        "workspace.json",
+        "last_run.json",
+        "coordination.json",
+        "lease.json"
+      ]
     },
     "timestamp": {
       "type": "string",
@@ -59,10 +73,16 @@
       ]
     },
     "active_plan_kind": {
-      "enum": ["original", "resolution"]
+      "enum": [
+        "original",
+        "resolution"
+      ]
     },
     "terminal_outcome": {
-      "enum": ["committed", "aborted"]
+      "enum": [
+        "committed",
+        "aborted"
+      ]
     },
     "domain_outcome": {
       "enum": [
@@ -87,10 +107,21 @@
       ]
     },
     "cleanup_state": {
-      "enum": ["not_started", "pending", "completed", "warning", "not_required"]
+      "enum": [
+        "not_started",
+        "pending",
+        "completed",
+        "warning",
+        "not_required"
+      ]
     },
     "durability_level": {
-      "enum": ["E", "P", "R", "L"]
+      "enum": [
+        "E",
+        "P",
+        "R",
+        "L"
+      ]
     },
     "error_code": {
       "enum": [

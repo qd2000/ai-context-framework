@@ -1,0 +1,364 @@
+"""Whole-Gate findings 1-7 的固定合同回归；stdlib，无 runtime/Schema engine。
+
+--baseline-ref 用 git show 读取历史合同；vectors 始终是当前固定证据。
+Canonical helper 仅服务这里的 typed fixtures，不是 Phase B 实现。
+"""
+import argparse
+import base64
+import copy
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import unittest
+
+ROOT = Path(__file__).resolve().parents[5]
+BASE = "docs/ai/reference/continuation-finalize/"
+BASELINE = None
+ROLES = ["state.json", "rounds.json", "workspace.json", "last_run.json", "coordination.json", "lease.json"]
+MODES = {
+    "preserve_current_workspace_and_release_to_reconciling": ("committed", "released_to_reconciling"),
+    "restore_original_before": ("aborted", "owner_authorized_abort"),
+    "apply_explicit_resolution_after": ("committed", "released_to_reconciling"),
+}
+
+
+def read(path, current=False):
+    if BASELINE and not current:
+        r = subprocess.run(["git.exe", "show", f"{BASELINE}:{path}"], cwd=ROOT, capture_output=True)
+        assert r.returncode == 0, f"missing contract: {path}"
+        return r.stdout.decode("utf-8")
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def schema(name):
+    return json.loads(read(BASE + "schemas/" + name + ".schema.json"))
+
+
+def fixture(name):
+    return json.loads(read(BASE + "validation/schema-instances/" + name + ".cases.json", True))["cases"][0]["instance"]
+
+
+def specs():
+    text = read(BASE + "Schema_Catalog.md")
+    assert "<!-- CLOSURE:PROJECTIONS:START -->" in text, "exact projections missing"
+    return json.loads(text.split("<!-- CLOSURE:PROJECTIONS:START -->", 1)[1].split("```json", 1)[1].split("```", 1)[0])
+
+
+def canonical(value):
+    # Literal six JSON types; no float/coercion/normalization/surrogate support.
+    if value is None:
+        return "null"
+    if type(value) is bool:
+        return "true" if value else "false"
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, str):
+        out = []
+        for c in value:
+            assert not 0xD800 <= ord(c) <= 0xDFFF
+            out.append('\\"' if c == '"' else '\\\\' if c == '\\' else f"\\u{ord(c):04x}" if ord(c) < 32 else c)
+        return '"' + ''.join(out) + '"'
+    if isinstance(value, list):
+        return '[' + ','.join(canonical(v) for v in value) + ']'
+    assert isinstance(value, dict) and all(isinstance(k, str) for k in value)
+    return '{' + ','.join(canonical(k) + ':' + canonical(value[k]) for k in sorted(value)) + '}'
+
+
+def projection(spec, record):
+    if "entries_from" in spec:
+        return {"schema_version": record["schema_version"], "snapshot_version": record["snapshot_version"], "entries": record[spec["entries_from"]]}
+    return {field: record[field] for field in spec["fields"]}
+
+
+def wire(spec, record):
+    return spec["domain"].encode("ascii") + b"\0" + canonical(projection(spec, record)).encode("utf-8")
+
+
+def digest(spec, record):
+    return hashlib.sha256(wire(spec, record)).hexdigest()
+
+
+def six_targets(targets):
+    assert len(targets) == 6
+    assert [(t["ordinal"], t["logical_target"]) for t in targets] == list(enumerate(ROLES))
+
+
+def canonical_target(target):
+    if target["disposition"] == "preserve_current":
+        assert (target["before_state"], target["before_digest"]) == (target["after_state"], target["after_digest"])
+        assert target["after_blob_locator"] is None
+    elif target["disposition"] == "write_after":
+        assert target["after_state"] == "present" and target["after_digest"] and target["after_blob_locator"]
+    else:
+        assert target["disposition"] == "delete_after"
+        assert (target["after_state"], target["after_digest"], target["after_blob_locator"]) == ("absent", None, None)
+
+
+def resolution_after(target):
+    if target["disposition"] == "preserve_current":
+        assert target["resolution_state"] == "preserve"
+        return target["resolution_current_state"], target["resolution_current_digest"]
+    if target["disposition"] == "restore_before":
+        assert (target["resolution_state"], target["resolution_digest"]) == (target["original_before_state"], target["original_before_digest"])
+    else:
+        assert target["disposition"] == "apply_resolution_after"
+    return target["resolution_state"], target["resolution_digest"]
+
+
+def resolution_release(targets, facts):
+    six_targets(targets)
+    assert resolution_after(targets[5])[0] == "absent"
+    assert facts["state_status"] == "reconciling"
+    assert facts["last_run_outcome"] == "released_to_reconciling"
+    assert facts["project_fingerprint_before"] == facts["project_fingerprint_after"]
+    assert facts["round_finished"] and facts["coordination_owner_released"]
+
+
+def request_envelope(value, request_spec):
+    payload = value["payload"]
+    assert payload["mode"] == "handoff"
+    assert payload["target_disposition"] in ("release_to_running_handoff", "release_to_reconciling")
+    assert set(payload) == set(request_spec["fields"])
+    assert base64.b64decode(value["canonical_request_bytes_b64"], validate=True) == canonical(payload).encode("utf-8")
+    assert value["request_digest"] == digest(request_spec, payload)
+    scope = {k: payload[k] for k in ("task_instance_id", "lease_id", "generation")}
+    operation = dict(scope, client_request_id=payload["client_request_id"])
+    assert value["finalize_scope_id"] == hashlib.sha256(b"acf.finalize.scope.v1\0" + canonical(scope).encode()).hexdigest()
+    assert value["operation_id"] == hashlib.sha256(b"acf.finalize.operation.v1\0" + canonical(operation).encode()).hexdigest()
+
+
+def acyclic_resolution_specs(ss):
+    nodes = {"resolution_manifest_digest", "resolution_intent_digest", "signature_payload",
+             "authority_digest", "resolution_plan_digest", "resolution_package_digest"}
+    edges = {n: set(ss[n]["fields"]) & nodes for n in nodes}
+    edges["authority_digest"].add("signature_payload")
+    active, done = set(), set()
+    def visit(n):
+        assert n not in active, "resolution digest cycle"
+        if n in done:
+            return
+        active.add(n)
+        for child in edges[n]:
+            visit(child)
+        active.remove(n)
+        done.add(n)
+    for n in nodes:
+        visit(n)
+
+
+class ClosureRegression(unittest.TestCase):
+    maxDiff = 500
+    def test_1_unsigned_authority_chain_and_signature_projection(self):
+        auth = schema("resolution-authority")
+        self.assertNotIn("resolution_plan_digest", auth["properties"], "H1: reverse plan binding creates cycle")
+        self.assertIn("resolution_intent_digest", auth["required"])
+        ss = specs()
+        self.assertNotIn("authority_digest", ss["resolution_intent_digest"]["fields"])
+        self.assertNotIn("signature_b64", ss["signature_payload"]["fields"])
+        self.assertNotIn("authority_digest", ss["signature_payload"]["fields"])
+        self.assertIn("signature_b64", ss["authority_digest"]["fields"])
+        self.assertIn("authority_digest", ss["resolution_plan_digest"]["fields"])
+        self.assertIn("resolution_plan_digest", ss["resolution_package_digest"]["fields"])
+        self.assertIn("active_package_digest", schema("transaction-guard")["required"])
+        intent = fixture("resolution-intent")
+        authority = fixture("resolution-authority")
+        modified = dict(authority, signature_b64="changed", authority_digest="changed")
+        self.assertEqual(wire(ss["signature_payload"], authority), wire(ss["signature_payload"], modified))
+        modified["resolution_intent_digest"] = "b" * 64
+        self.assertNotEqual(wire(ss["signature_payload"], authority), wire(ss["signature_payload"], modified))
+        for field in ("authority_digest", "resolution_plan_digest"):
+            self.assertNotIn(field, intent)
+
+    def test_2_mixed_resolution_current_images_and_terminal_mapping(self):
+        plan_schema = schema("resolution-plan")
+        target = plan_schema.get("$defs", {}).get("target", plan_schema["properties"]["targets"].get("items", {}))
+        self.assertIn("resolution_current_digest", target.get("required", []), "H2: recovery current-before undefined")
+        default = [c for c in plan_schema["allOf"] if c["if"]["properties"]["mode"].get("const") == next(iter(MODES))]
+        self.assertEqual(default, [], "default must allow mixed dispositions")
+        plan = fixture("resolution-plan")
+        six_targets(plan["targets"])
+        self.assertGreater(len({t["disposition"] for t in plan["targets"]}), 1)
+        after = [resolution_after(t) for t in plan["targets"]]
+        self.assertEqual(after[5][0], "absent")
+        facts = {"state_status": "reconciling", "last_run_outcome": "released_to_reconciling",
+                 "project_fingerprint_before": "wip-digest", "project_fingerprint_after": "wip-digest",
+                 "round_finished": True, "coordination_owner_released": True}
+        resolution_release(plan["targets"], facts)
+        all_preserve = [dict(t, disposition="preserve_current", resolution_state="preserve") for t in plan["targets"]]
+        with self.assertRaises(AssertionError):
+            resolution_release(all_preserve, facts)
+        with self.assertRaises(AssertionError):
+            resolution_release(plan["targets"], dict(facts, project_fingerprint_after="overwritten-wip"))
+        preserve = copy.deepcopy(plan["targets"][1])
+        self.assertEqual(resolution_after(preserve), (preserve["resolution_current_state"], preserve["resolution_current_digest"]))
+        bad = dict(preserve, disposition="restore_before", resolution_state="present", resolution_digest="x")
+        with self.assertRaises(AssertionError):
+            resolution_after(bad)
+        target = plan["targets"][0]
+        allowed = {(target["resolution_current_state"], target["resolution_current_digest"]), resolution_after(target)}
+        self.assertIn((target["resolution_current_state"], target["resolution_current_digest"]), allowed)
+        self.assertNotIn(("present", "c" * 64), allowed, "third state must go to review")
+        text = read(BASE + "Protocol_State_Machine.md")
+        for mode, (terminal, domain) in MODES.items():
+            line = next(l for l in text.splitlines() if l.startswith('| ' + mode + ' |'))
+            self.assertIn('| ' + terminal + ' | ' + domain + ' |', line)
+        for requirement in ("state.status=reconciling", "lease.json absent", "resolution-current before-image", "project WIP 不变"):
+            self.assertIn(requirement, text)
+
+    def test_3_exact_business_targets_and_actual_phase_a_mapping(self):
+        self.assertEqual(schema("common")["$defs"]["logical_target"].get("enum", []), ROLES, "H3: actual release targets missing")
+        source = read("ai_context_framework/commands/continuation.py")
+        builder = read("ai_context_framework/continuation_release_atomic.py")
+        for key, name in zip(("state", "rounds", "workspace", "receipt", "coordination", "lease"), ROLES):
+            self.assertIn(f'"{key}": directory / "{name}"', source)
+            self.assertIn(f'"{key}"', builder)
+            self.assertIn(f'| {name} | {key} | R/{name} |', read(BASE + "Schema_Catalog.md"))
+        targets = fixture("original-plan")["targets"]
+        six_targets(targets)
+        for invalid in (targets[:-1], [dict(t, logical_target="control.json") if i == 0 else t for i, t in enumerate(targets)], targets + [targets[0]]):
+            with self.assertRaises(AssertionError):
+                six_targets(invalid)
+        self.assertIn("preserve_current", schema("original-plan")["$defs"]["target"]["properties"]["disposition"]["enum"])
+        noop = dict(targets[1], before_state="present", after_state="present",
+                    before_digest="a" * 64, after_digest="a" * 64,
+                    before_blob_locator="transactions/op-1/blobs/before-1")
+        for t in targets + [noop]:
+            canonical_target(t)
+        with self.assertRaises(AssertionError):
+            canonical_target(dict(noop, after_digest="b" * 64))
+
+    def test_4_payload_projections_and_workspace_vectors(self):
+        self.assertIn("payload", schema("caller-request")["required"], "H4: typed payload/envelope still conflated")
+        payload = schema("request-payload")
+        self.assertEqual(payload["properties"]["mode"], {"const": "handoff"})
+        self.assertNotIn("checkpoint_payload_digest", payload["properties"])
+        ss = specs()
+        self.assertEqual(set(ss["request_digest"]["fields"]), set(payload["required"]))
+        req = fixture("request-payload")
+        envelope = fixture("caller-request")
+        request_envelope(envelope, ss["request_digest"])
+        request_envelope(dict(envelope, persisted_at="different", request_file_locator="continuation/other.json"), ss["request_digest"])
+        with self.assertRaises(AssertionError):
+            request_envelope(dict(envelope, canonical_request_bytes_b64="e30="), ss["request_digest"])
+        bad = dict(req, verification=req["verification"] + ["different"])
+        self.assertNotEqual(digest(ss["request_digest"], req), digest(ss["request_digest"], bad))
+        for component in ("index_stage", "tracked_dirty", "untracked", "rename_copy", "symlink", "stat_only", "submodule"):
+            s = ss[component + "_digest"]
+            self.assertEqual(s["entries_from"], component)
+            self.assertEqual(set(s["entry_fields"]), set(schema("workspace-components")["properties"][component]["items"]["required"]))
+            good = fixture("workspace-components")
+            self.assertEqual(digest(s, good), digest(s, dict(good, sampled_at="changed")))
+            changed = copy.deepcopy(good)
+            key = next(iter(changed[component][0]))
+            changed[component][0][key] = "different"
+            self.assertNotEqual(digest(s, good), digest(s, changed))
+
+    def test_5_durable_lookup_authority_and_absence_fail_closed(self):
+        text = read(BASE + "Protocol_State_Machine.md")
+        self.assertTrue("lookup-authority.schema.json" in text, "H5: snapshot authority undefined")
+        record = schema("lookup-authority")
+        self.assertTrue({"authority_revision", "record_revision", "pending", "record_digest"} <= set(record["required"]))
+        self.assertEqual(record["properties"]["state"]["enum"], ["clean", "publishing", "needs_review"])
+        for phrase in ("authority_revision 精确+1", "record_revision+1", "不得重置为零", "state/index lock", "status/find/diagnose 不恢复"):
+            self.assertIn(phrase, text)
+        def complete(authority, index, records, key):
+            assert authority["state"] == "clean" and authority["pending"] is None
+            assert index["task_instance_id"] == authority["task_instance_id"]
+            assert index["authority_epoch"] == authority["authority_epoch"]
+            assert index["coverage_through_authority_revision"] == authority["authority_revision"]
+            assert index["completeness"] == "complete"
+            assert index["covered_path_start"] <= key <= index["covered_path_end"]
+            assert index["entries"] == records
+            assert index["coverage_snapshot_digest"] == digest(specs()["coverage_snapshot_digest"], index)
+        a = fixture("lookup-authority")
+        i = dict(fixture("receipt-index"), coverage_through_authority_revision=0, entries=[])
+        i["coverage_snapshot_digest"] = digest(specs()["coverage_snapshot_digest"], i)
+        query_key = "operations/" + "4" * 64
+        complete(a, i, [], query_key)
+        for aa, ii in ((dict(a, state="publishing"), i), (a, dict(i, coverage_through_authority_revision=1)), (a, dict(i, authority_epoch=2)), (a, dict(i, completeness="partial"))):
+            with self.assertRaises(AssertionError):
+                complete(aa, ii, [], query_key)
+        records = [dict(fixture("receipt-index")["entries"][0], entry_type=kind,
+                        record_locator="transactions/" + "4" * 64 + "/" + kind + ".json")
+                   for kind in ("candidate_package", "transaction_guard")]
+        index = dict(i, entries=records)
+        index["coverage_snapshot_digest"] = digest(specs()["coverage_snapshot_digest"], index)
+        complete(a, index, records, query_key)
+        omitted = dict(index, entries=records[1:])
+        omitted["coverage_snapshot_digest"] = digest(specs()["coverage_snapshot_digest"], omitted)
+        with self.assertRaises(AssertionError):
+            complete(a, omitted, records, query_key)
+
+    def test_6_reservation_terminal_gc_crash_prefix_and_accounting(self):
+        text = read(BASE + "Protocol_State_Machine.md")
+        self.assertTrue("operation_owned→reclaimable" in text, "H6: terminal owned release missing")
+        self.assertIn("desired_reservation", schema("reservation-ledger")["properties"]["pending_transition"]["anyOf"][0]["required"])
+        for phrase in ("marker 前 durable", "partial blob deletion", "费用才归零", "禁止分配", "仍全额计费", "ledger publishing 的 recovery", "零 business writes"):
+            self.assertIn(phrase, text)
+        def can_gc(evidence):
+            assert all(evidence[k] for k in ("receipt", "own_guard_absent", "cleanup_terminal", "index_terminal", "handoff_terminal", "retention_elapsed", "summaries_sufficient"))
+        evidence = dict.fromkeys(("receipt", "own_guard_absent", "cleanup_terminal", "index_terminal", "handoff_terminal", "retention_elapsed", "summaries_sufficient"), True)
+        can_gc(evidence)
+        for key in evidence:
+            with self.assertRaises(AssertionError):
+                can_gc(dict(evidence, **{key: False}))
+        entries = [{"state": state, "reserved_bytes": 100, "resolution_extra_bytes": 20} for state in ("held", "operation_owned", "reclaimable")]
+        self.assertEqual(sum(e["reserved_bytes"] + e["resolution_extra_bytes"] for e in entries), 360)
+        self.assertNotEqual(sum(e["reserved_bytes"] for e in entries if e["state"] != "reclaimable"), 360)
+
+    def test_7_public_guard_and_normal_cleanup_structural_contract(self):
+        s = schema("operation-result")
+        self.assertEqual(s["properties"]["transaction"]["properties"]["guard_state"]["anyOf"][0], {"$ref": "common.schema.json#/$defs/guard_state"}, "H7: terminal guard accepted")
+        normal = next(c["then"]["properties"] for c in s["allOf"] if c["if"].get("properties", {}).get("routing", {}).get("const") == "normal_handoff")
+        self.assertNotIn("pending", normal["cleanup"]["properties"]["state"]["enum"])
+        self.assertNotIn("pending", normal["cleanup"]["properties"]["handoff_state"]["enum"])
+        self.assertNotIn("held", normal["cleanup"]["properties"]["reservation_state"]["enum"])
+
+    def test_8_package_disposition_pairing_and_tuple_evaluation(self):
+        s = schema("transaction-package")
+        target = s.get("$defs", {}).get("target", s["properties"]["targets"].get("items", {}))
+        delete = [c for c in target.get("allOf", []) if c["if"]["properties"].get("disposition", {}).get("const") == "delete_after"]
+        self.assertEqual(len(delete), 1, "audit: disposition/after pairing missing")
+        self.assertEqual(delete[0]["then"]["properties"]["after_state"], {"const": "absent"})
+        arr = s["properties"]["targets"]
+        self.assertIs(arr["items"], False)
+        for prefix in arr["prefixItems"]:
+            self.assertIn({"$ref": "#/$defs/target"}, prefix["allOf"])
+        present = next(c for c in target["allOf"] if c["if"]["properties"].get("after_state", {}).get("const") == "present")
+        self.assertEqual(present["if"]["properties"]["disposition"], {"not": {"const": "preserve_current"}})
+
+    def test_9_golden_bytes_hashes_partition_and_cycle_rejection(self):
+        ss = specs()
+        vectors = json.loads(read(BASE + "validation/closure_golden_vectors.json", True))
+        self.assertEqual(set(vectors), set(ss))
+        for name, s in ss.items():
+            v = vectors[name]
+            self.assertEqual(wire(s, v["record"]).hex(), v["wire_hex"], name)
+            self.assertEqual(digest(s, v["record"]), v["sha256"], name)
+            if "entries_from" not in s:
+                self.assertEqual(set(s["fields"]) | set(s["excluded"]), set(schema(s["source"].removesuffix(".schema.json"))["properties"]))
+                self.assertFalse(set(s["fields"]) & set(s["excluded"]))
+            tampered = dict(v, sha256="0" * 64)
+            self.assertNotEqual(digest(s, tampered["record"]), tampered["sha256"])
+        self.assertEqual(vectors["authority_digest"]["record"]["resolution_intent_digest"], vectors["resolution_intent_digest"]["sha256"])
+        self.assertEqual(vectors["resolution_plan_digest"]["record"]["authority_digest"], vectors["authority_digest"]["sha256"])
+        self.assertEqual(vectors["resolution_package_digest"]["record"]["resolution_plan_digest"], vectors["resolution_plan_digest"]["sha256"])
+        # Adding a forbidden reverse edge is rejected by the independent H1 rule.
+        broken = copy.deepcopy(ss)
+        broken["resolution_intent_digest"]["fields"].append("authority_digest")
+        acyclic_resolution_specs(ss)
+        with self.assertRaises(AssertionError):
+            acyclic_resolution_specs(broken)
+        self.assertEqual(canonical({"text": "é\n"}).encode(), b'{"text":"\xc3\xa9\\u000a"}')
+        with self.assertRaises(AssertionError):
+            canonical({"float": 1.0})
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline-ref")
+    BASELINE = parser.parse_args().baseline_ref
+    print("Fixed contract closure evidence; NOT runtime/Schema validator/signature verification", flush=True)
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(ClosureRegression))
+    raise SystemExit(0 if result.wasSuccessful() else 1)

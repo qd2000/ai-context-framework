@@ -5,7 +5,7 @@
     {
       "name": "valid",
       "expected_valid": true,
-      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
       "instance": {
         "schema_version": "acf.continuation.reservation-ledger.v1",
         "task_instance_id": "task-1",
@@ -19,17 +19,24 @@
             "reservation_revision": 1,
             "state": "held",
             "reserved_bytes": 1024,
-            "resolution_extra_bytes": 0
+            "resolution_extra_bytes": 0,
+            "reservation_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "operation_id": null,
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7
           }
         ],
         "ledger_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "accounting_state": "clean",
+        "pending_transition": null
       }
     },
     {
       "name": "targeted-invalid",
       "expected_valid": false,
-      "rationale": "ledger entry 不得有负 reserved_bytes。",
+      "rationale": "publishing ledger 必须持久 pending desired reservation，不能无 intent。",
       "instance": {
         "schema_version": "acf.continuation.reservation-ledger.v1",
         "task_instance_id": "task-1",
@@ -42,12 +49,19 @@
             "reservation_id": "reservation-1",
             "reservation_revision": 1,
             "state": "held",
-            "reserved_bytes": -1,
-            "resolution_extra_bytes": 0
+            "reserved_bytes": 1024,
+            "resolution_extra_bytes": 0,
+            "reservation_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "operation_id": null,
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7
           }
         ],
         "ledger_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "accounting_state": "publishing",
+        "pending_transition": null
       }
     }
   ]

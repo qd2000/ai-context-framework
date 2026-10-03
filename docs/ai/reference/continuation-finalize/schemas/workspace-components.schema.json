@@ -1,0 +1,381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workspace-components.schema.json",
+  "title": "ACF workspace-components candidate contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "snapshot_version",
+    "head",
+    "index_stage",
+    "tracked_dirty",
+    "untracked",
+    "rename_copy",
+    "symlink",
+    "stat_only",
+    "submodule",
+    "sampled_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.workspace-components.v1"
+    },
+    "snapshot_version": {
+      "const": 1
+    },
+    "head": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
+    "index_stage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "mode",
+          "oid",
+          "stage"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "mode": {
+            "type": "string",
+            "pattern": "^[0-7]{6}$"
+          },
+          "oid": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40,64}$"
+          },
+          "stage": {
+            "enum": [
+              0,
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      }
+    },
+    "tracked_dirty": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "staged_state",
+          "staged_digest",
+          "unstaged_state",
+          "unstaged_digest"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "staged_state": {
+            "enum": [
+              "present",
+              "absent"
+            ]
+          },
+          "staged_digest": {
+            "anyOf": [
+              {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unstaged_state": {
+            "enum": [
+              "present",
+              "absent"
+            ]
+          },
+          "unstaged_digest": {
+            "anyOf": [
+              {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "staged_state": {
+                  "const": "present"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "staged_digest": {
+                  "$ref": "common.schema.json#/$defs/digest"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "staged_state": {
+                  "const": "absent"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "staged_digest": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "unstaged_state": {
+                  "const": "present"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "unstaged_digest": {
+                  "$ref": "common.schema.json#/$defs/digest"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "unstaged_state": {
+                  "const": "absent"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "unstaged_digest": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "untracked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "kind",
+          "content_digest",
+          "symlink_target"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "kind": {
+            "enum": [
+              "file",
+              "symlink"
+            ]
+          },
+          "content_digest": {
+            "anyOf": [
+              {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symlink_target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "file"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "content_digest": {
+                  "$ref": "common.schema.json#/$defs/digest"
+                },
+                "symlink_target": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "symlink"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "content_digest": {
+                  "type": "null"
+                },
+                "symlink_target": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "rename_copy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "source",
+          "destination"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "rename",
+              "copy"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "destination": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "symlink": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "target"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "stat_only": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "submodule": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "head",
+          "index_head",
+          "dirty"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40,64}$"
+          },
+          "index_head": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40,64}$"
+          },
+          "dirty": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "sampled_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  }
+}

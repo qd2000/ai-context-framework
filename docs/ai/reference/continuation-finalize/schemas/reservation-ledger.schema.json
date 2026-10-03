@@ -13,31 +13,178 @@
     "held_total_bytes",
     "entries",
     "ledger_digest",
-    "updated_at"
+    "updated_at",
+    "accounting_state",
+    "pending_transition"
   ],
   "properties": {
-    "schema_version": {"const": "acf.continuation.reservation-ledger.v1"},
-    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "ledger_revision": {"type": "integer", "minimum": 0},
-    "measured_free_bytes": {"type": "integer", "minimum": 0},
-    "measurement_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "held_total_bytes": {"type": "integer", "minimum": 0},
+    "schema_version": {
+      "const": "acf.continuation.reservation-ledger.v1"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "ledger_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "measured_free_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "measurement_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "held_total_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
     "entries": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["reservation_id", "reservation_revision", "state", "reserved_bytes", "resolution_extra_bytes"],
+        "required": [
+          "reservation_id",
+          "reservation_revision",
+          "state",
+          "reserved_bytes",
+          "resolution_extra_bytes",
+          "reservation_digest",
+          "operation_id",
+          "client_request_id",
+          "lease_id",
+          "generation"
+        ],
         "properties": {
-          "reservation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-          "reservation_revision": {"type": "integer", "minimum": 1},
-          "state": {"enum": ["held", "operation_owned", "reclaimable"]},
-          "reserved_bytes": {"type": "integer", "minimum": 0},
-          "resolution_extra_bytes": {"type": "integer", "minimum": 0}
+          "reservation_id": {
+            "$ref": "common.schema.json#/$defs/safe_identity"
+          },
+          "reservation_revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "enum": [
+              "held",
+              "operation_owned",
+              "reclaimable"
+            ]
+          },
+          "reserved_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resolution_extra_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reservation_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "$ref": "common.schema.json#/$defs/safe_identity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client_request_id": {
+            "$ref": "common.schema.json#/$defs/safe_identity"
+          },
+          "lease_id": {
+            "$ref": "common.schema.json#/$defs/safe_identity"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     },
-    "ledger_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "updated_at": {"$ref": "common.schema.json#/$defs/timestamp"}
-  }
+    "ledger_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "updated_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "accounting_state": {
+      "enum": [
+        "clean",
+        "publishing",
+        "needs_review"
+      ]
+    },
+    "pending_transition": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reservation_id",
+            "expected_reservation_digest",
+            "desired_reservation"
+          ],
+          "properties": {
+            "reservation_id": {
+              "$ref": "common.schema.json#/$defs/safe_identity"
+            },
+            "expected_reservation_digest": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/digest"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "desired_reservation": {
+              "$ref": "reservation.schema.json"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "accounting_state": {
+            "const": "clean"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pending_transition": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "accounting_state": {
+            "const": "publishing"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pending_transition": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ]
 }

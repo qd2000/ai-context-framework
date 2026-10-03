@@ -1,0 +1,62 @@
+{
+  "schema": "lookup-authority.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 0,
+        "record_revision": 1,
+        "state": "clean",
+        "pending": null,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "publishing authority 必须有 pending publication。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 0,
+        "record_revision": 1,
+        "state": "publishing",
+        "pending": null,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "valid-publishing-prefix",
+      "expected_valid": true,
+      "rationale": "在 marker 前 durable 发布 authority revision/pending。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 1,
+        "record_revision": 2,
+        "state": "publishing",
+        "pending": {
+          "operation_id": "op-1",
+          "namespace": "candidate",
+          "action": "create",
+          "record_locator": "transactions/op-1/package.json",
+          "expected_record_digest": null,
+          "new_record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged_record_locator": "transactions/op-1/staging/package.json"
+        },
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

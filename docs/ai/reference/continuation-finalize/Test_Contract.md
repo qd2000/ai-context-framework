@@ -117,7 +117,7 @@
 ### Retention
 
 - heavy terminal blob age <604800s：不得 GC。
-- age >=604800s 且 receipt durable + own guard clear + cleanup terminal：允许 GC heavy blobs；摘要/receipt/digest 保留。
+- age >=604800s 且 receipt durable + own guard clear + cleanup/index/handoff terminal + immutable summaries 足够：按 Protocol §8.1 operation_owned→reclaimable→GC complete→released；partial deletion 全额计费，摘要/receipt/digest 保留。
 - caller request age <2592000s：caller locator/digest 必须仍可 replay。
 
 ### Lock
@@ -166,3 +166,17 @@ Fresh-context read-only Reviewer 只有在以下全部满足时可给出 PASS：
 3. Δ1–Δ13 和 plan 1–45 均有 deterministic case。
 4. Resolution activation、Effect Gate、post-terminal responsibility、migration legacy fence 与 resource 数值均无开放语义。
 5. 文档明确 Gate B0 仅冻结合同，不代表 Phase B/C 已实现或已授权发布。
+## Whole-Gate finding closure evidence
+
+固定起点 037fe21 对 fresh whole-Gate reviewer 在 f1326c7 报告的七项合同 finding 与 package audit 单项修复；不重新评审其他 topic。具体 finding→合同→正反例见 [validation/Gate_Review_Resolution.md](validation/Gate_Review_Resolution.md)。执行 closure_contract_regression.py（9 固定项及 baseline 负控）、现有 migration/public 回归与真实 Test-Json 实例 harness；后者覆盖新 request-payload、unsigned resolution-intent、activation package、lookup authority 与 workspace components。
+
+- resolution cycle/signature：authority 只能绑定 unsigned intent；重加反向依赖必须被 DAG 断言拒绝；signature payload bytes 与 domain-separated hash 有固定向量，伪造签名不冒充 authenticity PASS。
+- mixed safe release：六 targets mixed 正例可 delete lease/write reconciling state；all preserve + active lease、project WIP fingerprint 改变、current-before third state、mode/terminal mismatch 均拒绝。
+- business/protocol 分离：lease/coordination omission、control/receipts metadata 或 project 文件混入、重复/case alias 均零业务写；test 必须静态对照实际 Phase A path map/ReleasePlanBuilder。
+- request identity：typed payload 与 envelope 分离；payload change 改 request digest，locator/time change 不改；checkpoint/checkpoint_only 与 float/missing typed 字段拒绝。workspace 七 component 独立域/精确 entry 字段，sample 时间排除；每个 component 有 golden 与改值反例。
+- lookup authority：init 非空 namespace、丢 authority 重置、publishing prefix、future/stale/不同 epoch watermark 都不得证明 absence；index lock 与 state lock 不嵌套。
+- reservation：owned before candidate marker，terminal 且各责任已 terminal/retention 足够才 reclaimable；pair pending/partial GC 不释放预算、额外 resolution bytes 不漏算；released 只有 verified GC complete。
+- public：guard observation 拒绝 candidate_published/committed/aborted；normal handoff 必须 cleanup/index/handoff terminal，held reservation 不通过；既有 exit/error/recovery 优先级、indeterminate 三态原样保留。
+- package pairing：delete_after+present 或 write_after+absent 拒绝；每个 prefix 必须执行完整 target schema，不能依赖同层 items 去验证 prefixItems 的元素。
+
+Legacy matrix：B0 固定支持版本/entrypoint/binary hash/零写证明等义务，actual binary execution 属 Phase B、任何 activation 之前；authority plan 若显式前置实跑门禁则从其规定。本次 static 正控不代表 actual fence/P/Windows/legacy 已实现。

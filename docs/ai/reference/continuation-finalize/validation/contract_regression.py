@@ -118,6 +118,7 @@ def fixture(code=None):
         "transaction": {"requires_recovery": False, "guard_state": "none"},
         "authorization": {"state": "unavailable", "credential_authenticated": False,
                           "write_authority_granted": False},
+        "cleanup": {"state": "not_required", "revision": 0, "warning": None, "index_state": "not_required", "handoff_state": "not_required", "reservation_state": "not_required"},
         "next_actions": [],
     }
 
@@ -190,6 +191,11 @@ def assert_projection(value):
         assert history["terminal_outcome"] == "committed"
         assert history["domain_outcome"] == "released_to_running_handoff"
         assert value["transaction"]["guard_state"] == "none"
+        cleanup = value["cleanup"]
+        assert cleanup["state"] in ("completed", "warning", "not_required")
+        assert cleanup["index_state"] in ("completed", "warning", "not_required")
+        assert cleanup["handoff_state"] in ("acknowledged", "warning", "not_required")
+        assert cleanup["reservation_state"] != "held"
 
 
 def historical(terminal="committed", call="queried"):
@@ -207,7 +213,7 @@ def complete_evidence(value):
     """补齐固定完整场景；仍非全 Schema instance validator。"""
     value = copy.deepcopy(value)
     value.update(schema_version="acf.continuation.operation-result.v1", command="continuation finalize-handoff",
-                 cleanup={"state": "not_required", "revision": 0, "warning": None},
+                 cleanup={"state": "not_required", "revision": 0, "warning": None, "index_state": "not_required", "handoff_state": "not_required", "reservation_state": "not_required"},
                  current_observation={"generation": 7, "lease_state": "active"},
                  changed_files=[], runtime_changed_files=[], planned_runtime_changes=[], warnings=[])
     value["operation"].update(client_request_id="req-1", request_digest="c" * 64)
@@ -492,6 +498,27 @@ class ContractRegression(unittest.TestCase):
                       c.get("if", {}).get("properties", {}).get("error_code", {}).get("enum", []))
         clause["then"]["properties"]["routing"] = {"const": "refresh_authority"}
         self.assertEqual(mapping_intersection(broken, "authorization_required", True), set())
+
+    def test_guard_observation_and_normal_handoff_cleanup(self):
+        schema = result_schema()
+        self.assertEqual(schema["properties"]["transaction"]["properties"]["guard_state"],
+                         {"anyOf": [{"$ref": "common.schema.json#/$defs/guard_state"}, {"const": "none"}]})
+        normal = next(c["then"]["properties"] for c in schema["allOf"]
+                      if c["if"] == P(routing={"const": "normal_handoff"}))
+        self.assertEqual(normal["cleanup"], P(
+            state={"enum": ["completed", "warning", "not_required"]},
+            index_state={"enum": ["completed", "warning", "not_required"]},
+            handoff_state={"enum": ["acknowledged", "warning", "not_required"]},
+            reservation_state={"enum": ["operation_owned", "reclaimable", "released", "not_required"]}))
+        value = historical(call="resumed")
+        value["routing"] = "normal_handoff"
+        assert_projection(value)
+        for field, bad in (("state", "pending"), ("index_state", "pending"),
+                           ("handoff_state", "pending"), ("reservation_state", "held")):
+            invalid = copy.deepcopy(value)
+            invalid["cleanup"][field] = bad
+            with self.assertRaises(AssertionError):
+                assert_projection(invalid)
 
     def test_exit_four_recovery_choice_protocol_qualification(self):
         value = fixture("transaction_restricted")
