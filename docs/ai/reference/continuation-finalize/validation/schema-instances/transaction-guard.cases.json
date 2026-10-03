@@ -23,7 +23,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -47,7 +49,9 @@
         "commit_started": false,
         "commit_started_at": null,
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -71,7 +75,9 @@
         "commit_started": false,
         "commit_started_at": null,
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -95,7 +101,9 @@
         "commit_started": false,
         "commit_started_at": null,
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -119,7 +127,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -143,7 +153,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -167,7 +179,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -191,7 +205,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -215,7 +231,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -239,7 +257,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -263,7 +283,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -287,7 +309,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -311,7 +335,9 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
       }
     },
     {
@@ -335,7 +361,165 @@
         "commit_started": true,
         "commit_started_at": "2026-10-03T09:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
-        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
+      }
+    },
+    {
+      "name": "p1-original-precommit-needs_recovery",
+      "expected_valid": true,
+      "rationale": "P1 deterministic shape evidence; cross-record semantics in p1 regression.",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 4,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "needs_recovery",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": false,
+        "commit_started_at": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "p1-original-precommit-needs_workspace_review",
+      "expected_valid": true,
+      "rationale": "P1 deterministic shape evidence; cross-record semantics in p1 regression.",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 4,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "needs_workspace_review",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": false,
+        "commit_started_at": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "p1-original-precommit-needs_review",
+      "expected_valid": true,
+      "rationale": "P1 deterministic shape evidence; cross-record semantics in p1 regression.",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 4,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "needs_review",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": false,
+        "commit_started_at": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "p1-original-cannot-consume-reauthorization",
+      "expected_valid": false,
+      "rationale": "P1 deterministic shape evidence; cross-record semantics in p1 regression.",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 1,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "committing",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": true,
+        "commit_started_at": "2026-10-03T09:00:00Z",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "previous_guard_digest": null
+      }
+    },
+    {
+      "name": "p1-missing-history-link",
+      "expected_valid": false,
+      "rationale": "Advanced revision must bind predecessor hash.",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 2,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "committing",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": true,
+        "commit_started_at": "2026-10-03T09:00:00Z",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": null
+      }
+    },
+    {
+      "name": "p1-initial-history-link-must-be-null",
+      "expected_valid": false,
+      "rationale": "Initial published guard has no predecessor.",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 1,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "committing",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": true,
+        "commit_started_at": "2026-10-03T09:00:00Z",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "consumed_reauthorization_digest": null,
+        "previous_guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     }
   ]

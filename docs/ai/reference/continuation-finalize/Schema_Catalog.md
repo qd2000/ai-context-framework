@@ -41,6 +41,8 @@
 | resolution | acf.finalize.resolution.v1 |
 | resolution plan | acf.finalize.resolution-plan.v1 |
 | resolution authority | acf.finalize.resolution-authority.v1 |
+| resolution reauthorization | acf.finalize.resolution-reauthorization.v1 |
+| reauthorization signature payload | acf.finalize.resolution-reauthorization-signature.v1 |
 | authority evidence | acf.finalize.authority-evidence.v1 |
 | migration mutable record | acf.finalize.migration.v1 |
 | migration staged control projection | acf.finalize.migration-staged-control.v1 |
@@ -75,6 +77,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | migration staged receipt | schemas/migration-staged-receipt.schema.json | M1 immutable staging artifact；不证明 migration enabled |
 | migration final receipt | schemas/migration-receipt.schema.json | M3 create-if-absent immutable receipt；绑定 staged payload，独立 domain |
 | resolution plan | schemas/resolution-plan.schema.json | exact approved resolution target dispositions / blobs |
+| resolution reauthorization | schemas/resolution-reauthorization.schema.json | immutable exact-plan authorization; Protocol §4.1 的 durable publish/guard CAS/audit，不是替代 activation package |
 | resolution authority | schemas/resolution-authority.schema.json | externally verifiable authorization binding；digest 本身不等于 authenticity |
 | authority evidence | schemas/authority-evidence.schema.json | trust-root/key/policy/revocation snapshot；只保存非秘密 verification material |
 | effect contract | schemas/effect-contract.schema.json | effect kind 可接受 proposed state 的唯一 typed contract |
@@ -317,8 +320,18 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
   "candidate_marker_digest": {
     "domain": "acf.finalize.candidate-marker.v1",
     "source": "candidate-marker.schema.json",
-    "fields": ["schema_version", "task_instance_id", "operation_id", "transaction_epoch", "package_digest", "guard_publication_digest"],
-    "excluded": ["marker_digest", "published_at"]
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "operation_id",
+      "transaction_epoch",
+      "package_digest",
+      "guard_publication_digest"
+    ],
+    "excluded": [
+      "marker_digest",
+      "published_at"
+    ]
   },
   "resolution_manifest_digest": {
     "domain": "acf.finalize.resolution-manifest.v1",
@@ -504,7 +517,10 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "effective_plan_digest",
       "resolution_id",
       "resolution_authority_digest",
-      "cleanup_intent_digest"
+      "cleanup_intent_digest",
+      "resolution_package_digest",
+      "effective_resolution_authority_digest",
+      "resolution_reauthorization_digests"
     ],
     "excluded": [
       "canonical_result_digest",
@@ -852,8 +868,21 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
   "guard_publication_digest": {
     "domain": "acf.finalize.guard-publication.v1",
     "source": "guard-publication.schema.json",
-    "fields": ["schema_version", "task_instance_id", "operation_id", "transaction_epoch", "package_digest", "state", "revision", "published_guard_revision", "published_guard_digest"],
-    "excluded": ["record_digest", "updated_at"]
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "operation_id",
+      "transaction_epoch",
+      "package_digest",
+      "state",
+      "revision",
+      "published_guard_revision",
+      "published_guard_digest"
+    ],
+    "excluded": [
+      "record_digest",
+      "updated_at"
+    ]
   },
   "cleanup_intent_digest": {
     "domain": "acf.finalize.cleanup-intent.v1",
@@ -883,6 +912,110 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "warning",
       "updated_at"
     ]
+  },
+  "reauthorization_signature_payload": {
+    "domain": "acf.finalize.resolution-reauthorization-signature.v1",
+    "source": "resolution-reauthorization.schema.json",
+    "fields": [
+      "schema_version",
+      "reauthorization_id",
+      "task_instance_id",
+      "operation_id",
+      "transaction_epoch",
+      "resolution_id",
+      "original_authority_digest",
+      "fresh_authority_digest",
+      "resolution_intent_digest",
+      "resolution_manifest_digest",
+      "resolution_plan_digest",
+      "resolution_package_digest",
+      "active_plan_digest",
+      "active_package_digest",
+      "expected_guard_revision",
+      "workspace_fingerprint",
+      "effect_snapshot_digest",
+      "reason",
+      "issued_at",
+      "expires_at",
+      "issuer",
+      "trust_root_id",
+      "trust_policy_id",
+      "verification_method",
+      "authorization_evidence_digest",
+      "authorization_evidence_locator",
+      "verification_key_id",
+      "signature_algorithm",
+      "revocation_snapshot_digest",
+      "revocation_snapshot_locator",
+      "authority_epoch",
+      "revocation_epoch",
+      "lease_id",
+      "generation",
+      "credential_verifier_digest",
+      "credential_epoch",
+      "fresh_authority_locator",
+      "previous_reauthorization_digest",
+      "expected_guard_state",
+      "expected_commit_started",
+      "expected_guard_digest"
+    ],
+    "excluded": [
+      "signature_b64",
+      "reauthorization_digest",
+      "published_at"
+    ]
+  },
+  "reauthorization_digest": {
+    "domain": "acf.finalize.resolution-reauthorization.v1",
+    "source": "resolution-reauthorization.schema.json",
+    "fields": [
+      "schema_version",
+      "reauthorization_id",
+      "task_instance_id",
+      "operation_id",
+      "transaction_epoch",
+      "resolution_id",
+      "original_authority_digest",
+      "fresh_authority_digest",
+      "resolution_intent_digest",
+      "resolution_manifest_digest",
+      "resolution_plan_digest",
+      "resolution_package_digest",
+      "active_plan_digest",
+      "active_package_digest",
+      "expected_guard_revision",
+      "workspace_fingerprint",
+      "effect_snapshot_digest",
+      "reason",
+      "issued_at",
+      "expires_at",
+      "issuer",
+      "trust_root_id",
+      "trust_policy_id",
+      "verification_method",
+      "authorization_evidence_digest",
+      "authorization_evidence_locator",
+      "verification_key_id",
+      "signature_algorithm",
+      "signature_b64",
+      "revocation_snapshot_digest",
+      "revocation_snapshot_locator",
+      "authority_epoch",
+      "revocation_epoch",
+      "lease_id",
+      "generation",
+      "credential_verifier_digest",
+      "credential_epoch",
+      "fresh_authority_locator",
+      "previous_reauthorization_digest",
+      "expected_guard_state",
+      "expected_commit_started",
+      "expected_guard_digest"
+    ],
+    "excluded": [
+      "reauthorization_digest",
+      "published_at"
+    ]
   }
 }
 ```
@@ -907,3 +1040,9 @@ cleanup_intent_digest = SHA-256(`acf.finalize.cleanup-intent.v1` ASCII || NUL ||
 `schema_version` 明确不参与 intent 投影：package 的 acf.continuation.transaction-package.v1 与 observation 的 acf.continuation.cleanup.v1 只负责各 record shape，必须分别验证，不能当作相同 payload schema。intent 编码版本仅由固定 domain cleanup-intent.v1 标识。package/receipt/self digest、所有其他顶层 package 字段及 cleanup 的 schema_version、terminal_receipt_digest、handoff_ack_digest、cleanup_revision、state、index_state、handoff_state、warning、updated_at 均排除；receipt 绑定 intent，而 intent 不反向绑定 receipt。
 
 固定 seed→receipt→cleanup canonical bytes/SHA-256 与闭环一致性证据见 [cleanup_seed_golden.json](validation/cleanup_seed_golden.json)，由 closure regression 独立重算；任一 identity/owner/handoff 字段改变必须改变 intent，observation progress/ack/receipt/schema version 改变不改变 intent，但后者仍受各自 schema 与跨 record identity 验证。
+
+### P1 跨 record 约束
+
+Original recovery→prepared→owner abort 的 fresh proof/CAS 与初始 published guard lineage 唯一见 Protocol §1.2；published_guard_digest 不与当前前进后的 guard_digest 作相等要求。guard-history snapshots 使用既有 transaction-guard schema，无新增 authority plan。
+
+Reauthorization 的 canonical fields/excluded 见 Closure JSON：签名包含 fresh authority、exact plan/package、CAS tuple、previous pointer、credential、reason 与全部 trust/evidence；digest 包含已验证 signature。published_at 不参与 digest，但 immutable replay 不得改写它。active_plan_digest=resolution_plan_digest、active_package_digest=resolution_package_digest 必须与原 activated artifacts 跨记录相等（JSON Schema 不表达值相等）。previous pointer 只能接已消费链；guard consumed_reauthorization_digest=null 表示未 reauthorize，original 始终 null。receipt 的三个 audit 字段进入 canonical_result_digest，resolution_authority_digest 仍是原 activation authority。域与 schema_version 固定 v1；Gate B0 尚未发布，不能把本轮 shape 扩展作为已有生产数据自动迁移。

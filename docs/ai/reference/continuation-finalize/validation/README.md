@@ -1,5 +1,15 @@
 # WS027 公共合同有界回归
 
+当前 c3d6e7 whole-Gate 的两项 P1 修复见 [P1_Fix_Evidence.md](P1_Fix_Evidence.md)，行为权威为 Protocol §1.2 / §4.1。新增 exact-plan reauthorization signature/digest 投影、initial-publication guard history hash 链、guard 消费 pointer 与 terminal audit；没有 Phase B/C executor。下方各历史轮次的计数/范围只适用于其标注基线；本轮为 268 schema instances / 5 copy assertions / 3 dialect probes，migration 11、closure 18（内含 P1 的6项）、public contract 19 tests。
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --baseline-ref c3d6e7f5d64bd418b1ea137429ad518895b0a20d
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --baseline-ref c3d6e7f5d64bd418b1ea137429ad518895b0a20d --negative-controls
+```
+
+逐条检查 `$LASTEXITCODE`：依次预期 0、1（P1-A/P1-B 两项 existing-semantics failures）、0（逐项确认旧缺陷）。baseline 只读 git show，不 checkout/reset；missing-file、坏引用或解析错误不算负控成功。ADR 仍 Proposed，必须 fresh independent whole-Gate review，不能从本轮 gates 自行宣布 Gate B0 通过。
+
 范围仅为 Test Contract topic 7 / Δ6 的公共 JSON、exit、wrapper 合同修复。权威映射为 [Protocol §12](../Protocol_State_Machine.md#12-public-result--exit-contract)；政策见 [ADR-0008 §10](../../../decisions/ADR-0008.md)。ADR 保持 Proposed，本包不宣告 Gate B0 通过，不授权 Phase B/C。
 
 在 WS027 checkout 根目录，用原生 PowerShell 执行：

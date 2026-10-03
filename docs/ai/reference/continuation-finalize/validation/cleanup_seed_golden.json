@@ -134,10 +134,13 @@
     "effective_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "resolution_id": null,
     "resolution_authority_digest": null,
-    "canonical_result_digest": "22fcfd0aeb5134d6dd78ae9da9014d075be83d06b2333b740cbf5e01329e567b",
+    "canonical_result_digest": "f9da9892b7d99fac77372e878e2f8cb154a8c4523c04cd7c9386f6748516a33d",
     "cleanup_intent_digest": "4edde65bf9cf8b28aee598a68d0a0a4db828585006a66c8cbdff72b205a55352",
-    "receipt_digest": "aa82f7a2727416e1b6b79ec105f2e4fd1408e4c001837fab719e65668ae14a1d",
-    "published_at": "2026-10-03T09:00:00Z"
+    "receipt_digest": "4ece671fe534f9533de589abfd43ff034f767ed964cb58e7a0b6a409e2aec8f7",
+    "published_at": "2026-10-03T09:00:00Z",
+    "resolution_package_digest": null,
+    "effective_resolution_authority_digest": null,
+    "resolution_reauthorization_digests": []
   },
   "cleanup": {
     "schema_version": "acf.continuation.cleanup.v1",
@@ -146,7 +149,7 @@
     "lease_id": "lease-1",
     "generation": 7,
     "transaction_epoch": "tx-1",
-    "terminal_receipt_digest": "aa82f7a2727416e1b6b79ec105f2e4fd1408e4c001837fab719e65668ae14a1d",
+    "terminal_receipt_digest": "4ece671fe534f9533de589abfd43ff034f767ed964cb58e7a0b6a409e2aec8f7",
     "cleanup_intent_digest": "4edde65bf9cf8b28aee598a68d0a0a4db828585006a66c8cbdff72b205a55352",
     "owner_context_id": "owner-1",
     "runner_id": "runner-1",

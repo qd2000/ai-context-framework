@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "guard-publication.schema.json",
   "title": "ACF immutable-lineage guard publication record v1",
+  "description": "published_guard_revision/digest bind the initial durable guard-history/1.json, never the advanced current guard. Protocol section 1.2 verifies marker, package, initial snapshot and consumed revision hash chain.",
   "type": "object",
   "additionalProperties": false,
   "required": [

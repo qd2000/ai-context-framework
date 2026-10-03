@@ -1,5 +1,13 @@
 # WS027 可执行 JSON Schema 实例证据
 
+## 2026-10-04 两项 P1 的最新增量
+
+本轮起点 `c3d6e7f5d64bd418b1ea137429ad518895b0a20d`，范围及可复跑证据见 [P1_Fix_Evidence.md](P1_Fix_Evidence.md)。本节之后的轮次保留为历史记录。
+
+PowerShell 7.6.4 / Test-Json 7.0.0.0：33 concrete schemas + shared common defs，268 instances、5 copy assertions、3 dialect probes，exit=0。复用既有 schema，未增加 runtime dependency。新增/修订 reauthorization 12 cases（expiry/revocation/credential 正例、签名与证据 shape/CAS digest/state/epoch 反例）、terminal receipt 16 cases（消费链审计、重复 digest、original 禁止审计链）、transaction guard 20 cases（三 recovery/review 的 precommit original 形状、original 禁止消费授权、initial/advanced predecessor hash 反例）。其余历史具体约束继续验证。
+
+跨记录 equality、stale CAS、wrong owner、altered initial publication lineage、plan/package replacement、bad authenticity verifier verdict、response loss/replay 和 audit chain 由 p1 regression 的6项 deterministic tests 承担，closure 的 test_18 同时执行；这些判断不能由 JSON Schema 的 shape 通过替代。signed fixtures 的88字符签名只验证格式，真实 Ed25519、证据读取、same-lock CAS、Windows durability 与 fault injection 仍属 Phase B/C。
+
 首轮实例证据起始 HEAD：`f1326c7190294db3b231452284378c2628e22887`。范围仅补 Gate B0 候选 schemas 的可执行实例证据；schema/Protocol 政策不变，ADR 继续 Proposed，不宣告整个 Gate B0 PASS。
 
 ## 运行与判定

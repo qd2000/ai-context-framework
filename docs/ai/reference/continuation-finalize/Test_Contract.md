@@ -2,6 +2,29 @@
 
 本文件定义 Gate B0 的可执行验收族。它冻结后续实现必须满足的测试语义，不代表 Phase B/C 已实现。
 
+## P1. c3d6e7 whole-Gate 两项精确修复
+
+行为权威为 Protocol §1.2 / §4.1；shape 由实际 PowerShell Test-Json 验证，跨记录 oracle 为 [p1_contract_regression.py](validation/p1_contract_regression.py)，也由 closure regression 的 test_18 调用。固定 canonical bytes/hash 包括 reauthorization unsigned signature payload、包含 signature 的 digest、receipt audit 投影；密码学 verifier 的真/假是显式测试输入，不冒充实际 Ed25519 验证。
+
+| deterministic trigger | frozen expected result |
+|---|---|
+| original + commit_started=false + 有效原 owner + all-before，分别从 needs_recovery / needs_workspace_review / needs_review，当前 revision=2、初始 publication revision=1/digest 不同 | fresh proof/fresh CAS 到 prepared（revision+1）后再次 fresh owner abort；无 business writes，不要求接受新 workspace WIP |
+| stale guard revision / successor identity | transaction_guard_changed；零 guard/业务写、不得清 successor |
+| wrong owner / expired capability / credential drift | authorization_required；保留现场 |
+| commit_started=true（包括历史已消费 true、当前伪回退 false）/ active resolution | 拒绝 ordinary abort/prepared recovery；不得回退 monotonic flag 或 original |
+| changed publication operation/epoch/package、initial guard digest/revision、marker initial proof 或断裂/缺失 history | invalid lineage；不得把当前 advanced guard digest 当初始 proof 或覆盖 immutable history |
+| authority_expired / authority_revoked / credential_epoch_changed，fresh exact-plan 外部批准完整且当前仍有效 | 同锁 fresh CAS 只更新 consumed pointer/revision，保持原 operation/resolution/intent/manifest/plan/package 和 commit_started；随后同 resolution 恢复 |
+| stale CAS / 竞争的两个 reauthorization 同 predecessor+revision | 一者消费，另一者零消费；不得在赢家后自动重绑定批准 |
+| 替换 plan/package（即使 active alias 一并改）/ intent/manifest/resolution / original re-open | 拒绝；原 immutable chain 必须仍匹配 |
+| bad authority、未知 issuer、bad signature、bad evidence、旧 credential/revocation epoch、fresh authority expired/revoked、workspace/effect drift 或 third target state | authority_evidence_invalid 或 needs_review；零消费/业务写 |
+| fresh authority durable 前/后、reauthorization durable 前/后、guard-history snapshot 前/后、live guard CAS 前/后、review exit CAS 后、terminal receipt durable 后强杀或 response loss | 恢复相同发布前缀；未消费无权限；已消费历史只读 replay，不重复 CAS/operation count/business writes；terminal 只读 receipt replay |
+| 同 ID 相同 canonical bytes vs 同 ID altered bytes/time | 只读 replay vs idempotency_conflict，零覆盖 |
+| consumed chain receipt audit、重复/遗漏/未消费 digest、latest authority 或 package audit 改动 | exact audit 必须入 canonical_result/receipt digest；重复 schema 拒绝，遗漏/未消费跨记录拒绝；terminal 后权限变化不修改历史 |
+
+Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/reopen/CAS fault injection；Gate B0 当前只提供结构、固定字节与行为 oracle。尤其要验证预写 next snapshot 未消费不变为 authority、恢复后 abort 重新检验 owner、最新授权再次失效可追加相同 plan 的新链、receipt 发布失败时不得清 guard。以上不授权 Phase B/C 开始。
+
+历史 negative control 固定读取 c3d6e7f5d64bd418b1ea137429ad518895b0a20d 的既有 Protocol、guard-publication、transaction-guard、resolution-reauthorization 与 Catalog：普通 `--baseline-ref` 仅两项 semantic assertions 应 exit=1，分别检测三状态无 prepared 出口/初始 publication proof 错绑，以及旧已存在 reauthorization schema 无消费语义。`--negative-controls` 应 exit=0 并逐项报告旧缺陷仍存在；任何 git show/missing-file 错误必须失败，不算检测成功。
+
 ## A. 17 项 Gate B0 覆盖
 
 | family | Gate topic | 核心断言 |

@@ -21,7 +21,9 @@
     "commit_started",
     "commit_started_at",
     "updated_at",
-    "active_package_digest"
+    "active_package_digest",
+    "consumed_reauthorization_digest",
+    "previous_guard_digest"
   ],
   "properties": {
     "schema_version": {
@@ -90,6 +92,26 @@
     },
     "active_package_digest": {
       "$ref": "common.schema.json#/$defs/digest"
+    },
+    "consumed_reauthorization_digest": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/digest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "previous_guard_digest": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/digest"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "allOf": [
@@ -239,6 +261,45 @@
           },
           "resolution_id": {
             "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "active_plan_kind": {
+            "const": "original"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "consumed_reauthorization_digest": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "guard_revision": {
+            "const": 1
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "previous_guard_digest": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "previous_guard_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
           }
         }
       }

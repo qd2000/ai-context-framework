@@ -25,73 +25,304 @@
     "canonical_result_digest",
     "cleanup_intent_digest",
     "receipt_digest",
-    "published_at"
+    "published_at",
+    "resolution_package_digest",
+    "effective_resolution_authority_digest",
+    "resolution_reauthorization_digests"
   ],
   "properties": {
-    "schema_version": {"const": "acf.continuation.terminal-receipt.v1"},
-    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "finalize_scope_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "client_request_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "request_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "lease_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "generation": {"type": "integer", "minimum": 0},
-    "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
-    "terminal_outcome": {"$ref": "common.schema.json#/$defs/terminal_outcome"},
-    "business_committed": {"type": "boolean"},
-    "domain_outcome": {"$ref": "common.schema.json#/$defs/terminal_domain_outcome"},
-    "original_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "effective_plan_kind": {"$ref": "common.schema.json#/$defs/active_plan_kind"},
-    "effective_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "schema_version": {
+      "const": "acf.continuation.terminal-receipt.v1"
+    },
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "finalize_scope_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "client_request_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "request_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "lease_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "transaction_epoch": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "terminal_outcome": {
+      "$ref": "common.schema.json#/$defs/terminal_outcome"
+    },
+    "business_committed": {
+      "type": "boolean"
+    },
+    "domain_outcome": {
+      "$ref": "common.schema.json#/$defs/terminal_domain_outcome"
+    },
+    "original_plan_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "effective_plan_kind": {
+      "$ref": "common.schema.json#/$defs/active_plan_kind"
+    },
+    "effective_plan_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
     "resolution_id": {
       "anyOf": [
-        {"$ref": "common.schema.json#/$defs/identity"},
-        {"type": "null"}
+        {
+          "$ref": "common.schema.json#/$defs/identity"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "resolution_authority_digest": {
       "anyOf": [
-        {"$ref": "common.schema.json#/$defs/digest"},
-        {"type": "null"}
+        {
+          "$ref": "common.schema.json#/$defs/digest"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
-    "canonical_result_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "cleanup_intent_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "receipt_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+    "canonical_result_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "cleanup_intent_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "receipt_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "published_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "resolution_package_digest": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/digest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "effective_resolution_authority_digest": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/digest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "resolution_reauthorization_digests": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/digest"
+      },
+      "uniqueItems": true
+    }
   },
   "allOf": [
     {
-      "if": {"properties": {"terminal_outcome": {"const": "committed"}}},
-      "then": {"properties": {"business_committed": {"const": true}}}
+      "if": {
+        "properties": {
+          "terminal_outcome": {
+            "const": "committed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "business_committed": {
+            "const": true
+          }
+        }
+      }
     },
     {
-      "if": {"properties": {"terminal_outcome": {"const": "aborted"}}},
-      "then": {"properties": {"business_committed": {"const": false}}}
+      "if": {
+        "properties": {
+          "terminal_outcome": {
+            "const": "aborted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "business_committed": {
+            "const": false
+          }
+        }
+      }
     },
     {
-      "if": {"properties": {"effective_plan_kind": {"const": "original"}}},
-      "then": {"properties": {"resolution_id": {"type": "null"}, "resolution_authority_digest": {"type": "null"}}}
+      "if": {
+        "properties": {
+          "effective_plan_kind": {
+            "const": "original"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "resolution_id": {
+            "type": "null"
+          },
+          "resolution_authority_digest": {
+            "type": "null"
+          },
+          "resolution_package_digest": {
+            "type": "null"
+          },
+          "effective_resolution_authority_digest": {
+            "type": "null"
+          },
+          "resolution_reauthorization_digests": {
+            "maxItems": 0
+          }
+        }
+      }
     },
     {
-      "if": {"properties": {"effective_plan_kind": {"const": "resolution"}}},
-      "then": {"properties": {"resolution_id": {"$ref": "common.schema.json#/$defs/identity"}, "resolution_authority_digest": {"$ref": "common.schema.json#/$defs/digest"}}}
+      "if": {
+        "properties": {
+          "effective_plan_kind": {
+            "const": "resolution"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "resolution_id": {
+            "$ref": "common.schema.json#/$defs/identity"
+          },
+          "resolution_authority_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
+          },
+          "resolution_package_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
+          },
+          "effective_resolution_authority_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
+          }
+        }
+      }
     },
     {
-      "if": {"properties": {"terminal_outcome": {"const": "committed"}}},
-      "then": {"not": {"properties": {"domain_outcome": {"enum": ["owner_authorized_abort", "abandoned_before_guard"]}}, "required": ["domain_outcome"]}}
+      "if": {
+        "properties": {
+          "terminal_outcome": {
+            "const": "committed"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "properties": {
+            "domain_outcome": {
+              "enum": [
+                "owner_authorized_abort",
+                "abandoned_before_guard"
+              ]
+            }
+          },
+          "required": [
+            "domain_outcome"
+          ]
+        }
+      }
     },
     {
-      "if": {"properties": {"terminal_outcome": {"const": "aborted"}}},
-      "then": {"not": {"properties": {"domain_outcome": {"enum": ["released_to_running_handoff", "released_to_reconciling"]}}, "required": ["domain_outcome"]}}
+      "if": {
+        "properties": {
+          "terminal_outcome": {
+            "const": "aborted"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "properties": {
+            "domain_outcome": {
+              "enum": [
+                "released_to_running_handoff",
+                "released_to_reconciling"
+              ]
+            }
+          },
+          "required": [
+            "domain_outcome"
+          ]
+        }
+      }
     },
     {
-      "if": {"properties": {"domain_outcome": {"enum": ["owner_authorized_abort", "abandoned_before_guard"]}}},
-      "then": {"properties": {"terminal_outcome": {"const": "aborted"}, "effective_plan_kind": {"const": "original"}, "resolution_id": {"type": "null"}, "resolution_authority_digest": {"type": "null"}}}
+      "if": {
+        "properties": {
+          "domain_outcome": {
+            "enum": [
+              "owner_authorized_abort",
+              "abandoned_before_guard"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "terminal_outcome": {
+            "const": "aborted"
+          },
+          "effective_plan_kind": {
+            "const": "original"
+          },
+          "resolution_id": {
+            "type": "null"
+          },
+          "resolution_authority_digest": {
+            "type": "null"
+          }
+        }
+      }
     },
     {
-      "if": {"properties": {"domain_outcome": {"const": "resolution_restored_original_before"}}},
-      "then": {"properties": {"terminal_outcome": {"const": "aborted"}, "effective_plan_kind": {"const": "resolution"}, "resolution_id": {"$ref": "common.schema.json#/$defs/identity"}, "resolution_authority_digest": {"$ref": "common.schema.json#/$defs/digest"}}}
+      "if": {
+        "properties": {
+          "domain_outcome": {
+            "const": "resolution_restored_original_before"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "terminal_outcome": {
+            "const": "aborted"
+          },
+          "effective_plan_kind": {
+            "const": "resolution"
+          },
+          "resolution_id": {
+            "$ref": "common.schema.json#/$defs/identity"
+          },
+          "resolution_authority_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
+          }
+        }
+      }
     }
   ]
 }

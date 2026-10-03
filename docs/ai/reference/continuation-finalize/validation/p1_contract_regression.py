@@ -1,0 +1,313 @@
+"""P1 fixed contract examples, stdlib only; no executor, signature verifier or schema engine.
+
+--baseline-ref reads committed existing Protocol/schema/catalog via git show.
+--negative-controls identifies old semantic defects; missing files are errors.
+Cryptographic verifier verdicts are explicit fixture inputs, not proof of real signatures.
+"""
+import argparse
+import copy
+import json
+import unittest
+import closure_contract_regression as c
+
+RECOVERY = ('needs_recovery', 'needs_workspace_review', 'needs_review')
+GUARD_ID = ('operation_id','transaction_epoch','finalize_scope_id','client_request_id','lease_id','generation',
+            'active_plan_kind','active_plan_digest','active_package_digest','resolution_id')
+CAS = GUARD_ID + ('guard_revision','state','commit_started','commit_started_at','consumed_reauthorization_digest','previous_guard_digest','guard_digest')
+
+
+def guard_hash(g):
+    return c.digest(dict(domain='acf.finalize.guard.v1', fields=[k for k in g if k not in ('guard_digest','updated_at')]), g)
+
+
+def original_example(state):
+    initial = dict(c.fixture('transaction-guard'), state='prepared', active_plan_kind='original', resolution_id=None,
+                   guard_revision=1, commit_started=False, commit_started_at=None, consumed_reauthorization_digest=None,previous_guard_digest=None)
+    initial['guard_digest'] = guard_hash(initial)
+    current = dict(initial, state=state, guard_revision=2,previous_guard_digest=initial['guard_digest'])
+    current['guard_digest'] = guard_hash(current)
+    publication = dict(c.fixture('guard-publication'), state='published',revision=2,
+                       operation_id=initial['operation_id'],transaction_epoch=initial['transaction_epoch'],
+                       package_digest=initial['active_package_digest'],published_guard_revision=1,
+                       published_guard_digest=initial['guard_digest'])
+    ps = c.specs()['guard_publication_digest']
+    publication['record_digest'] = c.digest(ps,publication)
+    not_attempted = dict(publication,state='not_attempted',revision=0,published_guard_revision=None,published_guard_digest=None)
+    owner = dict(lease_id=current['lease_id'], generation=current['generation'], credential_epoch=7,
+                 credential_verifier_digest='a'*64, capability_valid=True)
+    return dict(current=current,expected=copy.deepcopy(current),history=[initial,current],publication=publication,
+                marker_initial_digest=c.digest(ps,not_attempted),owner=owner,expected_owner=copy.deepcopy(owner),
+                all_before=True,receipt_present=False)
+
+
+def original_exit(x):
+    g,p,h = x['current'],x['publication'],x['history']
+    if x['receipt_present']: return 'terminal_replay'
+    if any(g[k] != x['expected'][k] for k in CAS): return 'transaction_guard_changed'
+    if g['state'] not in RECOVERY or g['active_plan_kind'] != 'original' or g['resolution_id'] is not None:
+        return 'refuse_zero_writes'
+    if g['commit_started'] or g['commit_started_at'] is not None or not x['all_before']:
+        return 'refuse_zero_writes'
+    if x['owner'] != x['expected_owner'] or not x['owner']['capability_valid']: return 'authorization_required'
+    if any(x['owner'][k] != g[k] for k in ('lease_id','generation')): return 'authorization_required'
+    ps = c.specs()['guard_publication_digest']
+    initial = dict(p,state='not_attempted',revision=0,published_guard_revision=None,published_guard_digest=None)
+    if (p['state'],p['revision'],p['published_guard_revision']) != ('published',2,1): return 'invalid_lineage'
+    if c.digest(ps,p) != p['record_digest'] or c.digest(ps,initial) != x['marker_initial_digest']: return 'invalid_lineage'
+    if (p['operation_id'],p['transaction_epoch'],p['package_digest']) != (g['operation_id'],g['transaction_epoch'],g['active_package_digest']): return 'invalid_lineage'
+    if not h or h[0]['state'] != 'prepared' or p['published_guard_digest'] != h[0]['guard_digest']: return 'invalid_lineage'
+    for rev,s in enumerate(h,1):
+        if s['guard_revision'] != rev or s['guard_digest'] != guard_hash(s): return 'invalid_lineage'
+        if s['previous_guard_digest'] != (None if rev==1 else h[rev-2]['guard_digest']): return 'invalid_lineage'
+        if any(s[k] != g[k] for k in GUARD_ID) or s['commit_started'] or s['commit_started_at'] is not None: return 'invalid_lineage'
+        if rev > 1 and s['state'] not in RECOVERY + ('prepared',): return 'invalid_lineage'
+    if h[-1] != g: return 'invalid_lineage'
+    return 'prepared_then_fresh_owner_abort'
+
+
+def resolution_example(reason):
+    r = copy.deepcopy(c.fixture('resolution-reauthorization'))
+    r['reason'] = reason
+    g = dict(c.fixture('transaction-guard'),operation_id=r['operation_id'],transaction_epoch=r['transaction_epoch'],
+             lease_id=r['lease_id'],generation=r['generation'],active_plan_kind='resolution',resolution_id=r['resolution_id'],
+             active_plan_digest=r['resolution_plan_digest'],active_package_digest=r['resolution_package_digest'],
+             guard_revision=r['expected_guard_revision'],state=r['expected_guard_state'],commit_started=r['expected_commit_started'],
+             commit_started_at='2026-10-04T00:00:00Z' if r['expected_commit_started'] else None,
+             consumed_reauthorization_digest=r['previous_reauthorization_digest'])
+    g['guard_digest'] = guard_hash(g)
+    r['expected_guard_digest'] = g['guard_digest']
+    r['reauthorization_digest'] = c.digest(c.specs()['reauthorization_digest'],r)
+    a = c.fixture('resolution-authority').copy()
+    for k in ('task_instance_id','operation_id','transaction_epoch','resolution_id','resolution_intent_digest',
+              'resolution_manifest_digest','lease_id','generation','credential_epoch','credential_verifier_digest',
+              'active_plan_digest','workspace_fingerprint','effect_snapshot_digest','issuer','trust_root_id','trust_policy_id',
+              'authority_epoch','revocation_epoch'):
+        a[k] = r[k]
+    a['guard_revision'] = r['expected_guard_revision']
+    a['authority_digest'] = r['fresh_authority_digest']
+    return dict(record=r,guard=g,expected_guard=copy.deepcopy(g),fresh_authority=a,
+                artifacts={k:r[k] for k in ('operation_id','transaction_epoch','resolution_id','original_authority_digest',
+                           'resolution_intent_digest','resolution_manifest_digest','resolution_plan_digest','resolution_package_digest')},
+                current_credential=(r['credential_epoch'],r['credential_verifier_digest']),
+                failure_reason=reason, signature_verified=True, evidence_verified=True, fresh_authority_verified=True,
+                historical_chain_verified=True, authority_current=True, workspace_effect_current=True, targets_known=True,
+                terminal=False, consumed_chain=[])
+
+
+def resolution_decision(x):
+    r,g = x['record'],x['guard']
+    if x['terminal']: return 'terminal_replay'
+    if c.digest(c.specs()['reauthorization_digest'],r) != r['reauthorization_digest']: return 'invalid_record_digest'
+    if not x['historical_chain_verified']: return 'invalid_lineage'
+    if r['reauthorization_digest'] in x['consumed_chain']: return 'already_consumed_read_only'
+    if any(g[k] != x['expected_guard'][k] for k in CAS): return 'transaction_guard_changed'
+    if (g['active_plan_kind'] != 'resolution' or g['state'] != r['expected_guard_state']
+            or g['guard_revision'] != r['expected_guard_revision'] or g['guard_digest'] != r['expected_guard_digest'] or g['commit_started'] != r['expected_commit_started']
+            or g['consumed_reauthorization_digest'] != r['previous_reauthorization_digest']): return 'transaction_guard_changed'
+    if any(r[k] != v for k,v in x['artifacts'].items()): return 'plan_or_package_replacement'
+    if (r['active_plan_digest'] != r['resolution_plan_digest'] or r['active_package_digest'] != r['resolution_package_digest']
+            or g['active_plan_digest'] != r['active_plan_digest'] or g['active_package_digest'] != r['active_package_digest']
+            or g['resolution_id'] != r['resolution_id'] or g['operation_id'] != r['operation_id']): return 'plan_or_package_replacement'
+    a = x['fresh_authority']
+    if a['authority_digest'] != r['fresh_authority_digest'] or a['guard_revision'] != r['expected_guard_revision']: return 'authority_evidence_invalid'
+    for k in ('task_instance_id','operation_id','transaction_epoch','resolution_id','resolution_intent_digest','resolution_manifest_digest',
+              'lease_id','generation','credential_epoch','credential_verifier_digest','active_plan_digest','workspace_fingerprint','effect_snapshot_digest',
+              'issuer','trust_root_id','trust_policy_id','authority_epoch','revocation_epoch'):
+        if a[k] != r[k]: return 'authority_evidence_invalid'
+    if (not all(x[k] for k in ('signature_verified','evidence_verified','fresh_authority_verified','authority_current'))
+            or x['current_credential'] != (r['credential_epoch'],r['credential_verifier_digest'])
+            or x['failure_reason'] != r['reason']): return 'authority_evidence_invalid'
+    if not x['workspace_effect_current'] or not x['targets_known']: return 'needs_review_zero_writes'
+    return 'consume_same_plan_zero_business_writes'
+
+
+def republish(existing,incoming):
+    return 'create_if_absent' if existing is None else 'read_only_replay' if c.canonical(existing)==c.canonical(incoming) else 'idempotency_conflict'
+
+
+def audit_valid(receipt, records, package_digest, original_authority_digest):
+    previous=None
+    for r in records:
+        if r['previous_reauthorization_digest'] != previous: return False
+        if c.digest(c.specs()['reauthorization_digest'],r) != r['reauthorization_digest']: return False
+        if r['resolution_package_digest'] != package_digest or r['original_authority_digest'] != original_authority_digest: return False
+        previous=r['reauthorization_digest']
+    expected=[r['reauthorization_digest'] for r in records]
+    return (len(expected)==len(set(expected)) and receipt['resolution_reauthorization_digests']==expected
+            and receipt['resolution_package_digest']==package_digest
+            and receipt['resolution_authority_digest']==original_authority_digest
+            and receipt['effective_resolution_authority_digest']==(records[-1]['fresh_authority_digest'] if records else original_authority_digest))
+
+
+class P1Regression(unittest.TestCase):
+    def test_a_existing_protocol_semantics(self):
+        text=c.read(c.BASE+'Protocol_State_Machine.md')
+        for state in RECOVERY:
+            row=next(l for l in text.splitlines() if l.startswith('| '+state+' |'))
+            self.assertIn('prepared',[v.strip() for v in row.split('|')[2].split('、')],
+                          'P1-A: original precommit review/recovery has no owner-abort recovery edge')
+        self.assertNotIn('其中 guard revision/digest 与当前 prepared guard 精确相同',text,
+                         'P1-A: advanced guard revisions invalidate initial publication proof')
+        self.assertIn('published_guard_revision/digest 绑定首次 durable guard',text)
+
+    def test_b_existing_protocol_semantics(self):
+        # Old record already exists: inspect semantics, never infer detection from missing new file.
+        r=c.schema('resolution-reauthorization')
+        self.assertIn('fresh_authority_digest',r['required'])
+        protocol=c.read(c.BASE+'Protocol_State_Machine.md')
+        self.assertTrue('R3（唯一消费点）' in protocol,'P1-B: existing reauthorization schema has no consumption protocol')
+        ss=c.specs()
+        self.assertIn('reauthorization_digest',ss,'P1-B: existing schema lacks canonical projection')
+        for name in ('resolution_plan_digest','resolution_package_digest','previous_reauthorization_digest','expected_guard_revision'):
+            self.assertIn(name,ss['reauthorization_signature_payload']['fields'])
+        for clause in ('R4 crash/replay','R5 terminal/audit','未消费记录无执行权限','active_plan_digest、active_package_digest 全部不变'):
+            self.assertIn(clause,protocol)
+
+    def test_a_positive_and_negative_recovery_abort(self):
+        for state in RECOVERY:
+            x=original_example(state)
+            self.assertNotEqual(x['current']['guard_digest'],x['publication']['published_guard_digest'])
+            self.assertEqual(original_exit(x),'prepared_then_fresh_owner_abort')
+            prepared=dict(x['current'],state='prepared',guard_revision=3,previous_guard_digest=x['current']['guard_digest'])
+            prepared['guard_digest']=guard_hash(prepared)
+            self.assertNotEqual(prepared['guard_digest'],x['publication']['published_guard_digest'])
+            abort_args=dict(guard_state=prepared['state'],plan_kind=prepared['active_plan_kind'],
+                            commit_started=prepared['commit_started'],commit_started_at=prepared['commit_started_at'],
+                            capability_valid=x['owner']['capability_valid'],all_before=x['all_before'],
+                            publication_lineage_valid=original_exit(x)=='prepared_then_fresh_owner_abort')
+            self.assertTrue(c.owner_abort_eligible(**abort_args))
+            self.assertFalse(c.owner_abort_eligible(**dict(abort_args,capability_valid=False)),
+                             'Owner lost after recovery must fail the fresh abort proof')
+            for field,value,want in (('all_before',False,'refuse_zero_writes'),):
+                bad=copy.deepcopy(x);bad[field]=value;self.assertEqual(original_exit(bad),want)
+            bad=copy.deepcopy(x);bad['expected']['guard_revision']-=1
+            self.assertEqual(original_exit(bad),'transaction_guard_changed')
+            bad=copy.deepcopy(x);bad['owner']['lease_id']='wrong-owner'
+            self.assertEqual(original_exit(bad),'authorization_required')
+            bad=copy.deepcopy(x);bad['owner']['capability_valid']=False
+            self.assertEqual(original_exit(bad),'authorization_required')
+            for field,value in (('commit_started',True),('active_plan_kind','resolution')):
+                bad=copy.deepcopy(x);bad['current'][field]=bad['expected'][field]=value
+                self.assertEqual(original_exit(bad),'refuse_zero_writes')
+            for field,value in (('package_digest','0'*64),('operation_id','other-operation'),('published_guard_digest','0'*64),('published_guard_revision',2)):
+                bad=copy.deepcopy(x);bad['publication'][field]=value
+                bad['publication']['record_digest']=c.digest(c.specs()['guard_publication_digest'],bad['publication'])
+                self.assertEqual(original_exit(bad),'invalid_lineage')
+            bad=copy.deepcopy(x);bad['history'][0]['commit_started']=True
+            bad['history'][0]['guard_digest']=guard_hash(bad['history'][0])
+            bad['publication']['published_guard_digest']=bad['history'][0]['guard_digest']
+            bad['publication']['record_digest']=c.digest(c.specs()['guard_publication_digest'],bad['publication'])
+            self.assertEqual(original_exit(bad),'invalid_lineage')
+
+    def test_b_expiry_revocation_credential_positive_negative(self):
+        for reason in ('authority_expired','authority_revoked','credential_epoch_changed'):
+            x=resolution_example(reason)
+            self.assertEqual(resolution_decision(x),'consume_same_plan_zero_business_writes')
+            for field in ('signature_verified','evidence_verified','fresh_authority_verified','authority_current','historical_chain_verified','workspace_effect_current','targets_known'):
+                bad=copy.deepcopy(x);bad[field]=False
+                self.assertNotEqual(resolution_decision(bad),'consume_same_plan_zero_business_writes',field)
+            bad=copy.deepcopy(x);bad['current_credential']=(99,'0'*64)
+            self.assertEqual(resolution_decision(bad),'authority_evidence_invalid')
+            for field in ('authority_digest','resolution_intent_digest','operation_id'):
+                bad=copy.deepcopy(x);bad['fresh_authority'][field]='0'*64
+                self.assertEqual(resolution_decision(bad),'authority_evidence_invalid')
+            bad=copy.deepcopy(x);bad['expected_guard']['guard_revision']-=1
+            self.assertEqual(resolution_decision(bad),'transaction_guard_changed')
+            bad=copy.deepcopy(x);bad['record']['expected_guard_digest']='0'*64
+            bad['record']['reauthorization_digest']=c.digest(c.specs()['reauthorization_digest'],bad['record'])
+            self.assertEqual(resolution_decision(bad),'transaction_guard_changed')
+            for field in ('resolution_plan_digest','resolution_package_digest','resolution_manifest_digest','resolution_intent_digest','resolution_id'):
+                bad=copy.deepcopy(x);bad['record'][field]='0'*64
+                bad['record']['reauthorization_digest']=c.digest(c.specs()['reauthorization_digest'],bad['record'])
+                self.assertEqual(resolution_decision(bad),'plan_or_package_replacement')
+            for kind in ('plan','package'):
+                bad=copy.deepcopy(x)
+                bad['record']['resolution_'+kind+'_digest']=bad['record']['active_'+kind+'_digest']='0'*64
+                bad['record']['reauthorization_digest']=c.digest(c.specs()['reauthorization_digest'],bad['record'])
+                self.assertEqual(resolution_decision(bad),'plan_or_package_replacement')
+            bad=copy.deepcopy(x);bad['guard']['operation_id']='successor'
+            self.assertEqual(resolution_decision(bad),'transaction_guard_changed')
+
+    def test_b_response_loss_replay_conflict_crash_prefix(self):
+        x=resolution_example('authority_expired');r=x['record']
+        self.assertEqual(republish(None,r),'create_if_absent')
+        self.assertEqual(republish(r,copy.deepcopy(r)),'read_only_replay')
+        bad=dict(r,published_at='2026-10-04T00:00:02Z')
+        self.assertEqual(republish(r,bad),'idempotency_conflict')
+        # Publication without consumption conveys no execution permission; consumption is a separate decision.
+        self.assertIsNone(x['guard']['consumed_reauthorization_digest'])
+        self.assertEqual(resolution_decision(x),'consume_same_plan_zero_business_writes')
+        x['consumed_chain']=[r['reauthorization_digest']]
+        x['guard']['guard_revision']+=5
+        self.assertEqual(resolution_decision(x),'already_consumed_read_only')
+        competing=copy.deepcopy(x);competing['record']['reauthorization_id']='other-reauth'
+        competing['record']['reauthorization_digest']=c.digest(c.specs()['reauthorization_digest'],competing['record'])
+        self.assertEqual(resolution_decision(competing),'transaction_guard_changed')
+        x['terminal']=True
+        self.assertEqual(resolution_decision(x),'terminal_replay')
+        for started in (False,True):
+            y=resolution_example('authority_revoked');y['record']['expected_commit_started']=started
+            y['guard']['commit_started']=y['expected_guard']['commit_started']=started
+            y['guard']['commit_started_at']=y['expected_guard']['commit_started_at']='2026-10-04T00:00:00Z' if started else None
+            y['guard']['guard_digest']=guard_hash(y['guard'])
+            y['expected_guard']['guard_digest']=y['guard']['guard_digest']
+            y['record']['expected_guard_digest']=y['guard']['guard_digest']
+            y['record']['reauthorization_digest']=c.digest(c.specs()['reauthorization_digest'],y['record'])
+            self.assertEqual(resolution_decision(y),'consume_same_plan_zero_business_writes')
+            self.assertEqual('resolution_committing' if started else 'resolution_prepared',
+                             'resolution_committing' if y['guard']['commit_started'] else 'resolution_prepared')
+
+    def test_b_signature_projection_and_terminal_audit_binding(self):
+        ss=c.specs();r=resolution_example('authority_expired')['record']
+        sig=ss['reauthorization_signature_payload']
+        for k in sig['fields']:
+            changed=copy.deepcopy(r)
+            v=changed[k]
+            changed[k] = not v if type(v) is bool else v+1 if type(v) is int else 'altered' if v is None or isinstance(v,str) else v
+            self.assertNotEqual(c.wire(sig,r),c.wire(sig,changed),k)
+        self.assertEqual(c.wire(sig,r),c.wire(sig,dict(r,signature_b64='different',reauthorization_digest='different',published_at='different')))
+        receipt=c.fixture('terminal-receipt')
+        for k,v in [('resolution_package_digest','f'*64),('effective_resolution_authority_digest','b'*64),('resolution_reauthorization_digests',[r['reauthorization_digest']])]:
+            self.assertNotEqual(c.digest(ss['canonical_result_digest'],receipt),c.digest(ss['canonical_result_digest'],dict(receipt,**{k:v})))
+        receipt.update(resolution_authority_digest=r['original_authority_digest'],resolution_package_digest=r['resolution_package_digest'],
+                       effective_resolution_authority_digest=r['fresh_authority_digest'],resolution_reauthorization_digests=[r['reauthorization_digest']])
+        self.assertTrue(audit_valid(receipt,[r],r['resolution_package_digest'],r['original_authority_digest']))
+        for chain in ([],[r,r]):
+            self.assertFalse(audit_valid(receipt,chain,r['resolution_package_digest'],r['original_authority_digest']))
+        for k,v in [('resolution_package_digest','0'*64),('effective_resolution_authority_digest','0'*64),('resolution_reauthorization_digests',[])]:
+            self.assertFalse(audit_valid(dict(receipt,**{k:v}),[r],r['resolution_package_digest'],r['original_authority_digest']))
+        second=dict(r,reauthorization_id='reauth-2',previous_reauthorization_digest=r['reauthorization_digest'],
+                    expected_guard_revision=r['expected_guard_revision']+3,fresh_authority_digest='9'*64)
+        second['reauthorization_digest']=c.digest(ss['reauthorization_digest'],second)
+        receipt.update(resolution_reauthorization_digests=[r['reauthorization_digest'],second['reauthorization_digest']],
+                       effective_resolution_authority_digest=second['fresh_authority_digest'])
+        self.assertTrue(audit_valid(receipt,[r,second],r['resolution_package_digest'],r['original_authority_digest']))
+        self.assertFalse(audit_valid(receipt,[second,r],r['resolution_package_digest'],r['original_authority_digest']))
+
+
+def negative_control():
+    protocol=c.read(c.BASE+'Protocol_State_Machine.md')
+    missing=[s for s in RECOVERY if 'prepared' not in [v.strip() for v in next(l for l in protocol.splitlines()
+             if l.startswith('| '+s+' |')).split('|')[2].split('、')]]
+    assert missing==list(RECOVERY), 'baseline does not reproduce all three P1-A dead ends'
+    assert '其中 guard revision/digest 与当前 prepared guard 精确相同' in protocol
+    assert c.schema('guard-publication')['properties']['published_guard_revision']['anyOf'][0]=={'const':1}
+    assert 'fresh_authority_digest' in c.schema('resolution-reauthorization')['required']
+    assert 'reauthorization_digest' not in c.specs()
+    assert 'R3（唯一消费点）' not in protocol
+    assert 'consumed_reauthorization_digest' not in c.schema('transaction-guard')['properties']
+    print('DETECTED P1-A: all 3 original recovery/review states lack prepared exit; revision-1 publication proof incorrectly equals advanced current guard')
+    print('DETECTED P1-B: existing reauthorization schema has no canonical projection, durable consumption or guard audit binding')
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--baseline-ref');p.add_argument('--negative-controls',action='store_true')
+    args=p.parse_args();c.BASELINE=args.baseline_ref
+    if args.negative_controls:
+        if not args.baseline_ref: p.error('--negative-controls requires --baseline-ref')
+        negative_control()
+    else:
+        suite=(unittest.TestSuite(P1Regression(n) for n in ('test_a_existing_protocol_semantics','test_b_existing_protocol_semantics'))
+               if args.baseline_ref else unittest.defaultTestLoader.loadTestsFromTestCase(P1Regression))
+        result=unittest.TextTestRunner(verbosity=2).run(suite)
+        raise SystemExit(0 if result.wasSuccessful() else 1)

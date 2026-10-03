@@ -17,12 +17,12 @@
 | candidate_published | prepared、aborted*、needs_review |
 | prepared | committing、aborted*、needs_recovery、needs_workspace_review、resolution_candidate、needs_review |
 | committing | committed、needs_recovery、needs_workspace_review、resolution_candidate、needs_review |
-| needs_recovery | committing、needs_workspace_review、resolution_candidate、needs_review |
-| needs_workspace_review | resolution_candidate、needs_review |
+| needs_recovery | prepared、committing、needs_workspace_review、resolution_candidate、needs_review |
+| needs_workspace_review | prepared、resolution_candidate、needs_review |
 | resolution_candidate | resolution_prepared、needs_review |
 | resolution_prepared | resolution_committing、needs_review |
 | resolution_committing | committed、aborted**、needs_review |
-| needs_review | resolution_candidate、resolution_prepared、resolution_committing |
+| needs_review | prepared、resolution_candidate、resolution_prepared、resolution_committing |
 | committed | 无；terminal |
 | aborted | 无；terminal |
 
@@ -30,7 +30,7 @@
 
 ** resolution_committing→aborted 只表示已验证的 restore_original_before resolution 终态，必须 all-before、effective_plan_kind=resolution、resolution authority/plan digest 精确匹配；它不是普通 owner abort。
 
-`needs_review` 的恢复边受 active plan 严格约束。active_plan_kind=original 时，`needs_review→resolution_candidate` 仍是创建新 resolution 候选的唯一入口；active_plan_kind=resolution 时禁止进入 `resolution_candidate`，只能恢复**同一个已激活 resolution**：`commit_started=false` 时可 `needs_review→resolution_prepared`，`commit_started=true` 时可 `needs_review→resolution_committing`。这两个 activated-resolution review exit 不是重新激活，也不得更换 resolution identity、plan 或 package。
+`needs_review` 的恢复边受 active plan 严格约束。active_plan_kind=original 时，按 §1.2 可恢复到 prepared，或创建 resolution_candidate；active_plan_kind=resolution 时禁止进入 `resolution_candidate`，只能恢复**同一个已激活 resolution**：`commit_started=false` 时可 `needs_review→resolution_prepared`，`commit_started=true` 时可 `needs_review→resolution_committing`。这两个 activated-resolution review exit 不是重新激活，也不得更换 resolution identity、plan 或 package。
 
 离开已激活 resolution 的 `needs_review` 前，MUST 在同一 task state lock 内重新读取并 CAS 比较相同的 operation_id、transaction_epoch、guard_revision、resolution_id、active_plan_digest、active_package_digest，并重新验证 immutable resolution-intent→authority→plan→package 链、authority 当前仍有效、workspace/effect 当前 observation 可接受，以及每个 canonical target 仍严格属于该 resolution 冻结的 `resolution-current before-image` 或 `approved resolution-after`。任一 identity/revision 漂移、authority/workspace/effect 失效或 unknown third target state 都必须保持 `needs_review`、零 business write；不得回退 original、生成替代 resolution，或以 ordinary abort 绕过 `commit_started=true`。
 
@@ -40,15 +40,25 @@ candidate package create-if-absent 前，先 create-if-absent 写入该 operatio
 
 candidate_published 无 guard、无 receipt、canonical all-before 仅在 exact publication record 完整有效且 state=`not_attempted`/revision=0 时可自动写入 aborted receipt，domain_outcome=`abandoned_before_guard`；此为唯一 positive never-published proof。`not_attempted` 配现存 guard、`publish_intent` 配无 guard、`published` 配无 guard、record 缺失/损坏/身份不符，或任一 target 不是 all-before，均为 needs_review、零业务写，不得猜测或自动 abandon。`publish_intent` 配 exact prepared guard 时只可按 prepared recovery 处理；published record 的初始 guard digest/revision 必须与首次 durable guard 完全匹配。
 
-Owner-authenticated abort 仅作用于 exact prepared/original guard；锁内 fresh CAS identity/revision，`commit_started=false` 且 `commit_started_at=null`，all-before，原 capability/lease/generation 仍有效，publication record=`published` 且其中 guard revision/digest 与当前 prepared guard 精确相同。严格按以下次序发布：create-if-absent durable receipt（`terminal_outcome=aborted`, `domain_outcome=owner_authorized_abort`）→ durable cleanup observation 与 index/handoff/reservation 的 `not_required` 或精确责任终态 → CAS 清除 exact own guard。任一步失败或崩溃都只允许同 identity 重读并继续该前缀；责任未 durable 前不得清 guard。不得清 successor guard、开始 commit、删除或 revoke 原 owner-context。
+Owner-authenticated abort 仅作用于 exact prepared/original guard；锁内 fresh CAS identity/revision，`commit_started=false` 且 `commit_started_at=null`，all-before，原 capability/lease/generation 仍有效，publication record=`published` 且通过 §1.2 的初始 publication lineage 证明。published_guard_revision/digest 绑定首次 durable guard，绝不要求等于已前进的当前 prepared guard revision/digest。严格按以下次序发布：create-if-absent durable receipt（`terminal_outcome=aborted`, `domain_outcome=owner_authorized_abort`）→ durable cleanup observation 与 index/handoff/reservation 的 `not_required` 或精确责任终态 → CAS 清除 exact own guard。任一步失败或崩溃都只允许同 identity 重读并继续该前缀；责任未 durable 前不得清 guard。不得清 successor guard、开始 commit、删除或 revoke 原 owner-context。
 
 Abandon 不要求 owner capability，但只适用有上述 `not_attempted` proof 的 guard 前 candidate；其 receipt 固定为 aborted/abandoned_before_guard，随后 durable 记录 index/handoff/reservation=`not_required` 或精确责任终态。`not_attempted` 与现存 guard、任何缺失/损坏/不匹配证明的组合均进入 needs_review。Resolution terminal abort 固定为 aborted/resolution_restored_original_before，必须保留 effective_plan_kind=resolution、resolution_id 与 authority digest；不得冒充 owner-authenticated abort。两者都不是成功 handoff，不触发 owner-context cleanup 或 revoke。各自 receipt create-if-absent 后只推进同 identity 的责任记录；若有 own guard，责任 durable 前不得清除。
+
+### 1.2 Original recovery → owner abort（Authority Plan §16.3）
+
+仅 active_plan_kind=original、resolution_id=null、commit_started=false/commit_started_at=null 的 needs_recovery / needs_workspace_review / needs_review 可走 prepared 恢复边。同一 task state lock 下重读 exact package/plan/marker/publication/guard/历史 snapshots、receipt absence 和当前 owner capability/credential verifier/lease/generation，比较 §2 完整 CAS tuple + guard_digest，验证完整 canonical targets all-before、原计划/package identity 未变、publication lineage 无冲突。原 owner 不可用、stale revision、successor、已激活 resolution、任一历史 consumed guard commit_started=true 或 third target state，均保持原 recovery/review 状态、零 guard/业务写。恢复不修改 targets、不清 guard、不触碰 successor 或 resolution。
+
+初始 publication proof：marker 初始 revision-0 digest、package 固定 locator、当前 published record 的 task/operation/epoch/package identity 与 digest 均验证；published_guard_revision=1、published_guard_digest 必须等于不可变 `transactions/<operation_id>/guard-history/1.json` 的完整 transaction-guard digest，且该 snapshot 是同 lineage 的 prepared/original/commit_started=false。首次 publish 及每次 guard CAS 前，在同锁 create-if-absent durable 写入 `guard-history/<next_revision>.json`（使用 transaction-guard.schema.json），reopen 验证后才更新 live guard；历史 snapshot 已有则只读复用 exact canonical bytes，冲突拒绝。历史按连续 revision、固定 operation/epoch/scope/lease/generation、合法边和 commit_started 单调位验证至当前 guard，并与 live guard digest 匹配。预写但未消费的 next snapshot 不是当前状态；只能在 fresh CAS 仍匹配其前驱且 payload 完全相同时恢复该前缀，不能把它当已成功消费。初始 published revision/digest 永不改写；后续 revision 的 digest 必须独立重算。
+
+guard.previous_guard_digest 在 revision=1 为 null；每个后续 revision 必须是其已消费前驱的 guard_digest，并参与本 revision 的 guard_digest。连续 history 必须逐项验证这条 hash 链，拒绝删除中间 revision 或重写历史 commit_started/owner/pointer 后自行重算摘要；live guard 与最后已消费 snapshot 完整 canonical bytes 相等。预写但未消费的 snapshot 不纳入 consumed history。该 hash 链补充 immutable create-if-absent 与 ACL 验证，不授予写权限。
+
+证明通过后 CAS recovery/review→prepared，revision 精确 +1，保持所有 original pointers、commit_started=false 和 owner 身份。prepared 之后 abort-if-eligible 重新执行同锁 fresh proof/fresh CAS；若响应丢失，重读同 prepared revision 或 terminal receipt，禁止重复推进或改 receipt。此路径仅恢复 owner-abort eligibility；即使 prepared 的 workspace observation 与原 fingerprint 不同，也无需语义接受新 WIP、无需 resolution authority 才能 abort。任何重新开始 commit 仍必须通过 §3 的 fresh workspace/Effect/preflight gate。commit_started=true 永不得 ordinary abort 或恢复 prepared。
 
 ## 2. Guard CAS
 
 每次 guard mutation MUST 在 task state lock 内比较：
 
-operation_id、transaction_epoch、guard_revision、state、active_plan_kind、active_plan_digest、active_package_digest、resolution_id。
+operation_id、transaction_epoch、guard_revision、state、active_plan_kind、active_plan_digest、active_package_digest、resolution_id、consumed_reauthorization_digest；同时验证 guard_digest 与 §1.2 snapshots。
 
 匹配失败返回 transaction_guard_changed 且零写。成功更新 revision MUST 恰好 +1。历史 receipt/replay、stale worker、旧 resolution、延迟 cleanup MUST NOT 清理或修改 successor guard。
 
@@ -99,6 +109,24 @@ Candidate publish 后、guard 前崩溃且 canonical all-before 只有在 exact 
 默认 mode 中 “preserve current workspace” 指 project WIP 不变，不是强制全部 canonical target no-op。两种 committed/reconciling mode 的最终 task-local after 必须证明 state.status=reconciling、lease.json absent、last_run receipt outcome=released_to_reconciling 且原 task/lease/generation 一致，已有 active round finished/reconciling，workspace 保留原 project provenance 并冻结为待 reconcile，coordination 不再把旧 owner 当 active。可选 artifact absent 时可 preserve；存在时必须有满足这些域后置条件的 approved after-image。若六项全部 preserve 却仍 active lease/state.running，则 resolution_plan_incomplete，禁止发布 committed receipt。project files、effects/credential/owner-context 绝不进入 targets，也不借 resolution 授予普通写权限。
 
 restore_original_before 必须 all-before 与可恢复 Effect 证明，终态仅 aborted；恢复的 lease bytes 不授予权限，后续仍必须 fresh authority/credential/lease/generation/freeze gate；不允许恢复已被 successor 接管的 lease。任何模式的 after-image 或 effect/workspace 不满足其终态映射，进入 review，不能临时换 outcome。
+
+### 4.1 已激活 resolution 的 exact-plan reauthorization
+
+已激活 resolution 因 authority_expired / authority_revoked / credential_epoch_changed 受阻时，保留 guard、commit_started 单调位和 immutable intent→原 authority→plan→package 链，进入/保持 needs_review。§1.1 的 authority 当前有效指原授权仍有效，或本节已消费的 exact-plan 新授权当前有效；旧授权的历史真实性仍必验，过期/撤销不否定已执行历史。不能重回 resolution_candidate、prepared/original 或构造替代计划。
+
+R0：外部可信 issuer（或用户预先批准的 configured_policy）生成 fresh resolution-authority record，绑定原 operation/resolution/intent/manifest、原 request/plan/lease/generation、当前 active_plan_digest、expected guard revision、当前 credential verifier/epoch 与 fresh workspace/effect。原 package 中的 authority_digest、workspace/effect snapshots 保持不变，仅作历史 activation 证明；当前验证使用 fresh authority，不要求旧 credential epoch 再匹配。fresh authority 的 approved guard revision 仅在消费时匹配，不在后续恢复时重新匹配。
+
+R1：独立 resolution-reauthorization record 绑定 original_authority_digest、fresh_authority_digest + safe locator、同一 intent/manifest/plan/package、active pointers、expected guard revision/state/commit_started、previous_reauthorization_digest（首次 null，后续等于 guard 的 consumed pointer）、fresh credential/lease/generation、reason、workspace/effect、issuer/trust/key/evidence/revocation/validity。两组 plan digest 必须相等，两组 package digest 必须相等，并与 activated artifacts 相等。canonical domain/projection 唯一见 Catalog；Ed25519 必须直接验证 `reauthorization_signature_payload` 的 domain+NUL+canonical bytes，不能以 digest 代替签名。durable_approval_record/configured_policy 必须通过受信外部证据明确批准完整 unsigned reauthorization payload（包括 exact plan/package、previous pointer、CAS、reason）；仅对 intent 的旧批准不够。证据使用 authority-evidence.schema.json，交叉验证 issuer/root/policy/key/method/epochs/digest/有效期/当前撤销 snapshot，拒绝自签未知 issuer、坏签名、坏证据或过期 fresh authority。fresh authority 与 reauthorization 两者真实性均必验，有效期取交集，credential/revocation epochs 必须等于当前可信 authority store。raw secrets 永不持久化。
+
+expected_guard_digest 也是 reauthorization 的 required 签名字段，绑定消费前完整 guard（包括 predecessor hash 与 consumed pointer），与 expected_guard_revision/state/commit_started 一起在 R3 重读比较。approved reason 描述当前使用的原授权或最后 consumed fresh authority 的实际失效事实；不得引用一个无关旧授权的失效来刷新仍在使用的另一份授权。
+
+R2：完成预算 accounting 后 create-if-absent durable publish fresh authority，然后 `transactions/<operation_id>/resolutions/<resolution_id>/reauthorizations/<reauthorization_id>.json`，reopen 验证 schema/canonical bytes/self digest/证据链；ID 由外部授权稳定选择。相同 ID + 完整 canonical bytes/digest 为只读 replay（包括首次 published_at）；异 payload/digest 为 idempotency_conflict，零覆盖。此记录为 immutable authorization audit metadata，受 operation reservation、同锁 namespace publication/lookup completeness 与 retention 规则约束；不是新 formal operation、plan、package 或 resolution activation point。
+
+R3（唯一消费点）：同一 task state lock 内先 direct terminal lookup，再重读 current guard + artifacts + fresh authority/evidence/credential/revocation + workspace/effect/每项 current-before 或 approved-after；比较 §2 完整 fresh CAS（含 state/commit_started/previous pointer/guard_digest）与 expected tuple。reason 必须与当前有效授权的 expiry/revocation/credential epoch 失效事实相符；其他失效原因不得用本协议绕过。成功仅 CAS guard consumed_reauthorization_digest=本 record digest、revision+1，保持 state、commit_started、operation/epoch/resolution、intent/manifest、active_plan_digest、active_package_digest 全部不变，写入 §1.2 history。消费本身零 business writes。stale CAS 返回 transaction_guard_changed；bad authority/evidence 返回 authority_evidence_invalid；plan/package/lineage 替换或未知 target 保持 needs_review，零消费/业务写。随后按 §1.1 的同 resolution 恢复边 fresh CAS 到 resolution_prepared 或 resolution_committing；每次业务继续及 terminal publication 再检查当前有效授权。重新失效可按 previous pointer 再授权，不能复活旧 credential 或自动扩大权限。
+
+R4 crash/replay：fresh authority 前、authority 后/record 前、record 后/CAS 前中断，都只恢复相同 immutable 前缀；未消费记录无执行权限。CAS 后响应丢失以 exact guard-history consumed pointer 识别成功（即使 guard revision 后来前进）；record 已在该链中则只读返回 already_consumed，不再次要求 expected revision 等于当前，不重复 CAS、business write 或历史计数。另一个 record 用同 expected predecessor/revision 竞争只允许一个消费；输者 stale/conflict，不能接到赢家后绕过新批准。snapshot 已预写但 guard 未更新时只按 §1.2 同前驱 fresh CAS 恢复。无 matching guard 或遇 successor，禁止消费；terminal 已存在只读 receipt replay。
+
+R5 terminal/audit：terminal receipt 保留 resolution_authority_digest=原 activation authority；另写 resolution_package_digest=原 immutable package、resolution_reauthorization_digests=从 previous pointer 链展开的已消费顺序 digest 数组（无重复）、effective_resolution_authority_digest=最后 consumed record 的 fresh_authority_digest，无 reauthorization 时为原 authority。original receipt 的 package/effective authority 均 null、数组为空。三个字段进入 canonical_result_digest 和 receipt_digest；receipt 发布前同锁校验完整 audit 链、guard history、有效最新 authority 和原 plan/package/intent/manifest。未消费记录绝不能进入 receipt。receipt durable 后任何 auth expiry/revocation/响应丢失只影响当前权限，不改变历史 result，不重开 original，不重做业务；audit summaries/history/authority/reauthorization 不得被 heavy-blob GC 删除。
 
 ## 5. Unified Effect Gate
 

@@ -140,10 +140,10 @@ def candidate_without_guard_decision(publication, *, identity_matches, guard_pre
 
 
 def owner_abort_eligible(*, guard_state, plan_kind, commit_started, commit_started_at,
-                         capability_valid, all_before, publication_matches_guard):
+                         capability_valid, all_before, publication_lineage_valid):
     return (guard_state == "prepared" and plan_kind == "original" and not commit_started
             and commit_started_at is None and capability_valid and all_before
-            and publication_matches_guard)
+            and publication_lineage_valid)
 
 
 def checkpoint_retirements_valid(checkpoint, *, current_constraints, current_questions):
@@ -182,6 +182,17 @@ def acyclic_resolution_specs(ss):
 
 class ClosureRegression(unittest.TestCase):
     maxDiff = 500
+    def test_18_exact_p1_original_abort_and_resolution_reauthorization(self):
+        import p1_contract_regression as p1
+        previous = p1.c.BASELINE
+        p1.c.BASELINE = BASELINE
+        try:
+            for name in unittest.defaultTestLoader.getTestCaseNames(p1.P1Regression):
+                with self.subTest(case=name):
+                    getattr(p1.P1Regression(name), name)()
+        finally:
+            p1.c.BASELINE = previous
+
     def test_1_unsigned_authority_chain_and_signature_projection(self):
         auth = schema("resolution-authority")
         self.assertNotIn("resolution_plan_digest", auth["properties"], "H1: reverse plan binding creates cycle")
@@ -497,11 +508,11 @@ class ClosureRegression(unittest.TestCase):
                                                           receipt_present=True, all_before=False), "recover_same_terminal_operation")
         self.assertEqual(owner_abort_eligible(guard_state="prepared", plan_kind="original", commit_started=False,
                                               commit_started_at=None, capability_valid=True, all_before=True,
-                                              publication_matches_guard=True), True)
+                                              publication_lineage_valid=True), True)
         for changes in ({"commit_started": True}, {"plan_kind": "resolution"}, {"capability_valid": False},
-                        {"all_before": False}, {"publication_matches_guard": False}):
+                        {"all_before": False}, {"publication_lineage_valid": False}):
             args = dict(guard_state="prepared", plan_kind="original", commit_started=False, commit_started_at=None,
-                        capability_valid=True, all_before=True, publication_matches_guard=True)
+                        capability_valid=True, all_before=True, publication_lineage_valid=True)
             args.update(changes)
             self.assertFalse(owner_abort_eligible(**args))
         corrupt = dict(records["not-attempted-before-marker"], record_digest="f" * 64)
