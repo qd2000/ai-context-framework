@@ -1,5 +1,14 @@
 # WS027 公共合同有界回归
 
+当前 74ed612 whole-Gate P1 pending cancellation 修复见 [Pending_Guard_Cancellation_Evidence.md](Pending_Guard_Cancellation_Evidence.md)，行为唯一权威为 Protocol §6.1.1。34 concrete schemas / 294 instances / 5 copy assertions / 3 probes，P1 13 tests，migration 11、closure 18（test_18 含 P1 13项）、public 19。下方之前轮次是历史证据。
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --cancellation-only
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --cancellation-only --baseline-ref 74ed612
+```
+
+预期依次 exit=0、1；固定基线只检查已有 Protocol/lookup-authority，准确检测 publishing pending A 缺少取消路径，不读 baseline 新增文件、不改 Git 状态。完整正控继续使用既有 schema/P1/migration/closure/public 命令。
+
 当前 99cfd3f 两项 followup 见 [Proposal_ReadOnly_Fix_Evidence.md](Proposal_ReadOnly_Fix_Evidence.md)：guard-history 按 revision/digest 定位 proposal，只从 live guard 链识别消费；queried/replayed 的三项 change lists 为空。新增原生实例覆盖与 P1 interrupted A→consumed B oracle；当前计数为 281 instances / 5 copy assertions / 3 probes，P1 9 tests，migration 11、closure 18（内含 P1 9项）、public 19。下段与其余旧计数是历史基线。
 
 ```powershell

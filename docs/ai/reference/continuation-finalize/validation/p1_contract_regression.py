@@ -177,6 +177,150 @@ def consume_proposal(store, live, expected, proposed, *, fresh_valid):
     return 'consumed', copy.deepcopy(proposed)
 
 
+def lookup_hash(a):
+    return c.digest(c.specs()['lookup_record_digest'], a)
+
+
+def cancellation_locator(record):
+    return f"transactions/{record['operation_id']}/guard-cancellations/{record['source_authority_digest']}.json"
+
+
+def pending_guard_example(reason):
+    x = resolution_example(reason)
+    a = dict(c.fixture('lookup-authority'), last_guard_cancellation=None)
+    a['record_digest'] = lookup_hash(a)
+    x.update(lookup=a, proposals={}, cancellation_records={}, observed_failure=reason,
+             authority_failure_verified=True, lineage_verified=True,
+             terminal_receipt=False, audit_budget_available=True)
+    return x
+
+
+def begin_guard_publication(x, proposed, *, fresh_valid):
+    """Contract-only namespace gate: no filesystem or executor."""
+    a, g = x['lookup'], x['guard']
+    if a['state'] != 'clean' or a['pending'] is not None: return 'lookup_not_clean'
+    try:
+        cancellation_chain(x)
+    except (KeyError, AssertionError): return 'lookup_cancellation_incomplete'
+    if not fresh_valid: return 'authority_evidence_invalid'
+    assert a['record_digest'] == lookup_hash(a)
+    assert proposed['guard_revision'] == g['guard_revision'] + 1
+    assert proposed['previous_guard_digest'] == g['guard_digest']
+    assert publish_proposal(x['proposals'], proposed) in ('create_if_absent', 'read_only_replay')
+    pending = dict(operation_id=g['operation_id'], namespace='guard', action='update',
+                   record_locator='transaction-guard.json', expected_record_digest=g['guard_digest'],
+                   new_record_digest=proposed['guard_digest'], staged_record_locator=proposal_locator(proposed))
+    # Protocol uses the operation-local, complete content-addressed locator.
+    pending['staged_record_locator'] = f"transactions/{g['operation_id']}/" + pending['staged_record_locator']
+    x['lookup'] = dict(a, state='publishing', pending=pending,
+                       authority_revision=a['authority_revision']+1, record_revision=a['record_revision']+1)
+    x['lookup']['record_digest'] = lookup_hash(x['lookup'])
+    x['expected_authority'] = copy.deepcopy(x['lookup'])
+    x['expected_predecessor'] = copy.deepcopy(g)
+    x['pending_proposal'] = copy.deepcopy(proposed)
+    return 'publishing'
+
+
+def cancellation_chain(x):
+    pointer = x['lookup']['last_guard_cancellation']; chain = []; seen = set()
+    while pointer is not None:
+        d = pointer['record_digest']
+        assert d not in seen; seen.add(d)
+        record = x['cancellation_records'][pointer['record_locator']]
+        assert record['cancellation_digest'] == d == c.digest(c.specs()['guard_proposal_cancellation_digest'], record)
+        assert pointer['record_locator'] == cancellation_locator(record)
+        assert record['task_instance_id'] == x['lookup']['task_instance_id']
+        assert record['authority_epoch'] <= x['lookup']['authority_epoch']
+        assert record['source_authority_revision'] <= x['lookup']['authority_revision']
+        assert record['source_record_revision'] < x['lookup']['record_revision']
+        source = dict(schema_version='acf.continuation.lookup-authority.v1',
+                      task_instance_id=record['task_instance_id'], authority_epoch=record['authority_epoch'],
+                      authority_revision=record['source_authority_revision'], record_revision=record['source_record_revision'],
+                      state='publishing', pending=record['pending'], last_guard_cancellation=record['previous_cancellation'])
+        assert lookup_hash(source) == record['source_authority_digest']
+        assert record['pending']['operation_id'] == record['operation_id'] == record['expected_guard']['operation_id']
+        assert record['pending']['namespace'] == 'guard' and record['pending']['action'] == 'update'
+        assert record['expected_guard']['guard_digest'] == guard_hash(record['expected_guard'])
+        assert record['pending']['expected_record_digest'] == record['expected_guard']['guard_digest']
+        chain.append(record); pointer = record['previous_cancellation']
+    return chain
+
+
+def finish_guard_lookup(x, cancellation=None):
+    a = x['lookup']
+    x['lookup'] = dict(a, state='clean', pending=None, record_revision=a['record_revision']+1)
+    if cancellation is not None:
+        x['lookup']['last_guard_cancellation'] = dict(record_locator=cancellation_locator(cancellation),
+                                                    record_digest=cancellation['cancellation_digest'])
+    x['lookup']['record_digest'] = lookup_hash(x['lookup'])
+
+
+def cancel_pending_guard(x, *, interrupt_after_audit=False):
+    """C0-C4 bounded oracle; verifier/budget outcomes are explicit fixture inputs."""
+    a, source = x['lookup'], x['expected_authority']
+    g, expected, proposed = x['guard'], x['expected_predecessor'], x['pending_proposal']
+    if a['record_digest'] != lookup_hash(a): return 'refuse_zero_writes'
+    try:
+        chain = cancellation_chain(x)
+    except (KeyError, AssertionError): return 'refuse_zero_writes'
+    for record in chain:
+        if record['source_authority_digest'] == source['record_digest']:
+            if (record['authority_epoch'] != source['authority_epoch']
+                    or record['source_authority_revision'] != source['authority_revision']
+                    or record['source_record_revision'] != source['record_revision']
+                    or record['pending'] != source['pending'] or record['expected_guard'] != expected):
+                return 'refuse_zero_writes'
+            return 'already_cancelled_read_only'
+    if a['state'] == 'clean' and a['pending'] is None and g == proposed:
+        return 'already_completed_read_only'
+    if a != source or a['state'] != 'publishing': return 'transaction_guard_changed'
+    pending = a['pending']
+    if (not x['lineage_verified'] or x['terminal_receipt'] or not pending
+            or pending['namespace'] != 'guard' or pending['action'] != 'update'
+            or pending['operation_id'] != expected['operation_id']
+            or expected['guard_digest'] != guard_hash(expected)
+            or pending['expected_record_digest'] != expected['guard_digest']
+            or proposed['guard_digest'] != guard_hash(proposed)
+            or pending['new_record_digest'] != proposed['guard_digest']
+            or proposed['guard_revision'] != expected['guard_revision']+1
+            or proposed['previous_guard_digest'] != expected['guard_digest']
+            or pending['staged_record_locator'] != f"transactions/{proposed['operation_id']}/" + proposal_locator(proposed)
+            or x['proposals'].get(proposal_locator(proposed)) != proposed
+            or any(proposed[k] != expected[k] for k in GUARD_ID)):
+        return 'refuse_zero_writes'
+    # Consumption outranks cancellation, irrespective of current auth failure.
+    if g == proposed:
+        finish_guard_lookup(x)
+        return 'completed_without_guard_write'
+    if g != expected or g['guard_digest'] != guard_hash(g): return 'transaction_guard_changed'
+    if (not x['authority_failure_verified'] or x['fresh_authority_verified']
+            or x['observed_failure'] not in ('authority_expired', 'authority_revoked', 'credential_epoch_changed')):
+        return 'refuse_zero_writes'
+    if not x['audit_budget_available']: return 'refuse_zero_writes'
+    locator = f"transactions/{pending['operation_id']}/guard-cancellations/{a['record_digest']}.json"
+    existing = x['cancellation_records'].get(locator)
+    if existing and (existing['cancellation_digest'] != c.digest(c.specs()['guard_proposal_cancellation_digest'], existing)
+                     or existing['reason'] != x['observed_failure']):
+        return 'refuse_zero_writes'
+    record = dict(schema_version='acf.continuation.guard-proposal-cancellation.v1',
+                  task_instance_id=a['task_instance_id'], operation_id=pending['operation_id'],
+                  authority_epoch=a['authority_epoch'], source_authority_revision=a['authority_revision'],
+                  source_record_revision=a['record_revision'], source_authority_digest=a['record_digest'],
+                  pending=copy.deepcopy(pending), expected_guard=copy.deepcopy(expected),
+                  reason=x['observed_failure'], previous_cancellation=copy.deepcopy(a['last_guard_cancellation']),
+                  published_at=existing['published_at'] if existing else x.get('cancellation_time', '2026-10-04T00:00:00Z'))
+    record['cancellation_digest'] = c.digest(c.specs()['guard_proposal_cancellation_digest'], record)
+    locator = cancellation_locator(record)
+    if republish(x['cancellation_records'].get(locator), record) == 'idempotency_conflict':
+        return 'refuse_zero_writes'
+    x['cancellation_records'].setdefault(locator, copy.deepcopy(record))
+    if interrupt_after_audit: return 'interrupted_after_audit'
+    # Same-lock C3 commits only the lookup observation; guard remains unchanged.
+    assert x['lookup'] == source and x['guard'] == expected
+    finish_guard_lookup(x, record)
+    return 'cancelled_without_guard_write'
+
+
 def audit_valid(receipt, records, package_digest, original_authority_digest):
     previous=None
     for r in records:
@@ -192,6 +336,172 @@ def audit_valid(receipt, records, package_digest, original_authority_digest):
 
 
 class P1Regression(unittest.TestCase):
+    def test_pending_guard_cancellation_contract(self):
+        protocol = c.read(c.BASE+'Protocol_State_Machine.md')
+        self.assertTrue('C3（唯一取消生效点）' in protocol,
+                        'Publishing pending A has no bounded unconsumed cancellation path')
+        self.assertIn('last_guard_cancellation', c.schema('lookup-authority')['required'])
+        for clause in ('live guard 完整 canonical bytes 与 expected predecessor 相同',
+                       '只 resume publication completion', 'authority_revision 保持',
+                       'already_cancelled', '不修改 authoritative guard'):
+            self.assertIn(clause, protocol)
+
+    def test_pending_guard_cancel_expiry_revocation_rotation_and_b_progress(self):
+        for reason in ('authority_expired', 'authority_revoked', 'credential_epoch_changed'):
+            with self.subTest(reason=reason):
+                x = pending_guard_example(reason); predecessor = copy.deepcopy(x['guard'])
+                ra = copy.deepcopy(x['record'])
+                a = dict(predecessor, guard_revision=predecessor['guard_revision']+1,
+                         previous_guard_digest=predecessor['guard_digest'],
+                         consumed_reauthorization_digest=ra['reauthorization_digest'])
+                a['guard_digest'] = guard_hash(a)
+                self.assertEqual(resolution_decision(x), 'consume_same_plan_zero_business_writes')
+                self.assertEqual(begin_guard_publication(x, a, fresh_valid=True), 'publishing')
+                source = copy.deepcopy(x['lookup'])
+                rb = dict(ra, reauthorization_id='valid-B', fresh_authority_digest='9'*64)
+                if reason == 'credential_epoch_changed':
+                    rb.update(credential_epoch=ra['credential_epoch']+1, credential_verifier_digest='c'*64)
+                rb['reauthorization_digest'] = c.digest(c.specs()['reauthorization_digest'], rb)
+                b = dict(a, consumed_reauthorization_digest=rb['reauthorization_digest']); b['guard_digest'] = guard_hash(b)
+                self.assertEqual(begin_guard_publication(x, b, fresh_valid=True), 'lookup_not_clean')
+                x['fresh_authority_verified'] = False
+                self.assertEqual(cancel_pending_guard(x), 'cancelled_without_guard_write')
+                clean = copy.deepcopy(x['lookup'])
+                self.assertEqual(x['guard'], predecessor)
+                self.assertEqual((clean['state'], clean['pending'], clean['authority_revision'], clean['record_revision']),
+                                 ('clean', None, source['authority_revision'], source['record_revision']+1))
+                self.assertNotEqual(clean['record_digest'], source['record_digest'])
+                self.assertEqual(x['proposals'][proposal_locator(a)], a)
+                audit = cancellation_chain(x)[0]
+                self.assertEqual((audit['reason'], audit['expected_guard'], audit['pending']),
+                                 (reason, predecessor, source['pending']))
+                self.assertEqual(cancel_pending_guard(x), 'already_cancelled_read_only')
+                self.assertEqual(x['lookup'], clean)
+                # B must obtain fresh exact-plan approval, including the new credential in rotation.
+                x['record'] = rb; x['fresh_authority_verified'] = True
+                x['current_credential'] = (rb['credential_epoch'], rb['credential_verifier_digest'])
+                for k in x['fresh_authority']:
+                    if k in rb: x['fresh_authority'][k] = rb[k]
+                x['fresh_authority']['authority_digest'] = rb['fresh_authority_digest']
+                self.assertEqual(resolution_decision(x), 'consume_same_plan_zero_business_writes')
+                self.assertEqual(begin_guard_publication(x, b, fresh_valid=False), 'authority_evidence_invalid')
+                self.assertEqual(x['lookup'], clean)
+                self.assertEqual(begin_guard_publication(x, b, fresh_valid=True), 'publishing')
+                self.assertEqual(x['lookup']['authority_revision'], source['authority_revision']+1)
+                self.assertEqual(x['lookup']['record_revision'], source['record_revision']+2)
+                self.assertEqual(x['lookup']['last_guard_cancellation'], clean['last_guard_cancellation'])
+                x['guard'] = copy.deepcopy(b)  # normal fresh guard CAS, separate from cancellation
+                self.assertEqual(cancel_pending_guard(x), 'completed_without_guard_write')
+                self.assertEqual(x['lookup']['record_revision'], source['record_revision']+3)
+                self.assertEqual(x['guard']['consumed_reauthorization_digest'], rb['reauthorization_digest'])
+                self.assertNotEqual(x['guard']['consumed_reauthorization_digest'], ra['reauthorization_digest'])
+                self.assertEqual(cancellation_chain(x), [audit])
+                # Late cancellation retry for A remains read-only after B has progressed.
+                x['expected_authority'] = source; x['expected_predecessor'] = predecessor; x['pending_proposal'] = a
+                snapshot = copy.deepcopy(x)
+                self.assertEqual(cancel_pending_guard(x), 'already_cancelled_read_only')
+                self.assertEqual(x, snapshot)
+
+    def test_pending_guard_cancellation_crash_prefix_and_consumed_a_completion(self):
+        x = pending_guard_example('authority_expired')
+        a = dict(x['guard'], guard_revision=x['guard']['guard_revision']+1,
+                 previous_guard_digest=x['guard']['guard_digest'],
+                 consumed_reauthorization_digest=x['record']['reauthorization_digest'])
+        a['guard_digest'] = guard_hash(a); begin_guard_publication(x, a, fresh_valid=True)
+        x['fresh_authority_verified'] = False
+        original = copy.deepcopy(x)
+        self.assertEqual(cancel_pending_guard(x, interrupt_after_audit=True), 'interrupted_after_audit')
+        self.assertEqual(x['lookup'], original['lookup']); self.assertEqual(x['guard'], original['guard'])
+        self.assertIsNone(x['lookup']['last_guard_cancellation'])
+        self.assertEqual(len(x['cancellation_records']), 1)
+        x['cancellation_time'] = '2026-10-04T00:10:00Z'  # restart uses a later clock
+        intent = copy.deepcopy(x)
+        # A may already be consumed when explicit recovery reacquires the lock.
+        consumed = copy.deepcopy(intent); consumed['guard'] = copy.deepcopy(a)
+        source = copy.deepcopy(consumed['lookup'])
+        self.assertEqual(cancel_pending_guard(consumed), 'completed_without_guard_write')
+        self.assertIsNone(consumed['lookup']['last_guard_cancellation'])
+        self.assertEqual(consumed['lookup']['authority_revision'], source['authority_revision'])
+        self.assertEqual(consumed['lookup']['record_revision'], source['record_revision']+1)
+        self.assertEqual(consumed['guard'], a)
+        self.assertEqual(consumed['cancellation_records'], intent['cancellation_records'])
+        snapshot = copy.deepcopy(consumed)
+        self.assertEqual(cancel_pending_guard(consumed), 'already_completed_read_only')
+        self.assertEqual(consumed, snapshot)
+        # Unconsumed A: repeat audit publication is exact/idempotent, then commit clean once.
+        self.assertEqual(cancel_pending_guard(x, interrupt_after_audit=True), 'interrupted_after_audit')
+        self.assertEqual(x, intent)
+        self.assertEqual(cancel_pending_guard(x), 'cancelled_without_guard_write')
+        snapshot = copy.deepcopy(x)
+        self.assertEqual(cancel_pending_guard(x), 'already_cancelled_read_only'); self.assertEqual(x, snapshot)
+        self.assertEqual(len(x['cancellation_records']), 1)
+        audit = cancellation_chain(x)[0]; spec = c.specs()['guard_proposal_cancellation_digest']
+        for field in spec['fields']:
+            bad = copy.deepcopy(audit)
+            bad[field] = 'changed' if isinstance(bad[field], str) else bad[field]+1 if type(bad[field]) is int else None if bad[field] is not None else {}
+            self.assertNotEqual(c.digest(spec, bad), audit['cancellation_digest'], field)
+        # A second cancelled publication appends to the audit chain; old response-loss retry
+        # must still resolve its exact source rather than clear a newer pending or guard.
+        old_source, old_expected = copy.deepcopy(x['expected_authority']), copy.deepcopy(x['expected_predecessor'])
+        second = dict(a, consumed_reauthorization_digest='9'*64); second['guard_digest'] = guard_hash(second)
+        self.assertEqual(begin_guard_publication(x, second, fresh_valid=True), 'publishing')
+        x['observed_failure'] = 'authority_revoked'
+        self.assertEqual(cancel_pending_guard(x), 'cancelled_without_guard_write')
+        self.assertEqual(len(cancellation_chain(x)), 2)
+        self.assertEqual(cancellation_chain(x)[1], audit)
+        x['expected_authority'] = old_source; x['expected_predecessor'] = old_expected; x['pending_proposal'] = a
+        snapshot = copy.deepcopy(x)
+        self.assertEqual(cancel_pending_guard(x), 'already_cancelled_read_only'); self.assertEqual(x, snapshot)
+        broken = copy.deepcopy(x)
+        del broken['cancellation_records'][cancellation_locator(audit)]
+        before = copy.deepcopy(broken)
+        self.assertEqual(cancel_pending_guard(broken), 'refuse_zero_writes'); self.assertEqual(broken, before)
+
+    def test_pending_guard_cancellation_refuses_unsafe_proofs(self):
+        x = pending_guard_example('authority_revoked')
+        a = dict(x['guard'], guard_revision=x['guard']['guard_revision']+1,
+                 previous_guard_digest=x['guard']['guard_digest'],
+                 consumed_reauthorization_digest=x['record']['reauthorization_digest'])
+        a['guard_digest'] = guard_hash(a); begin_guard_publication(x, a, fresh_valid=True)
+        x['fresh_authority_verified'] = False
+        mutations = (
+            lambda y: y.update(lineage_verified=False),
+            lambda y: y.update(authority_failure_verified=False),
+            lambda y: y.update(observed_failure='bad_signature'),
+            lambda y: y.update(fresh_authority_verified=True),
+            lambda y: y.update(terminal_receipt=True),
+            lambda y: y.update(audit_budget_available=False),
+            lambda y: y['guard'].update(operation_id='successor'),
+            lambda y: y['guard'].update(guard_revision=y['guard']['guard_revision']+1),
+            lambda y: y['expected_authority'].update(record_revision=1),
+            lambda y: y['expected_authority'].update(authority_epoch=2),
+            lambda y: y['proposals'].clear(),
+            lambda y: y['pending_proposal'].update(guard_digest='0'*64),
+        )
+        for mutation in mutations:
+            bad = copy.deepcopy(x); mutation(bad); before = copy.deepcopy(bad)
+            self.assertIn(cancel_pending_guard(bad), ('refuse_zero_writes', 'transaction_guard_changed'))
+            self.assertEqual(bad, before)
+        for namespace, action in (('candidate', 'create'), ('guard', 'delete'), ('receipt', 'create')):
+            bad = copy.deepcopy(x)
+            bad['lookup']['pending'].update(namespace=namespace, action=action)
+            bad['lookup']['record_digest'] = lookup_hash(bad['lookup'])
+            bad['expected_authority'] = copy.deepcopy(bad['lookup'])
+            before = copy.deepcopy(bad)
+            self.assertEqual(cancel_pending_guard(bad), 'refuse_zero_writes'); self.assertEqual(bad, before)
+        self.assertEqual(cancel_pending_guard(x), 'cancelled_without_guard_write')
+        pointer = x['lookup']['last_guard_cancellation']
+        missing = copy.deepcopy(x); del missing['cancellation_records'][pointer['record_locator']]
+        before = copy.deepcopy(missing)
+        self.assertEqual(begin_guard_publication(missing, a, fresh_valid=True), 'lookup_cancellation_incomplete')
+        self.assertEqual(missing, before)
+        for field in ('pending', 'expected_guard', 'reason', 'previous_cancellation'):
+            bad = copy.deepcopy(x)
+            old = bad['cancellation_records'][pointer['record_locator']][field]
+            bad['cancellation_records'][pointer['record_locator']][field] = {} if old is None else None
+            before = copy.deepcopy(bad)
+            self.assertEqual(cancel_pending_guard(bad), 'refuse_zero_writes'); self.assertEqual(bad, before)
+
     def test_content_addressed_proposal_contract(self):
         protocol = c.read(c.BASE+'Protocol_State_Machine.md')
         self.assertTrue('guard-history/<next_revision>/<guard_digest>.json' in protocol,
@@ -446,6 +756,7 @@ def negative_control():
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--baseline-ref');p.add_argument('--negative-controls',action='store_true')
     p.add_argument('--followup-only', action='store_true', help='Only content-addressed proposal contract cases')
+    p.add_argument('--cancellation-only', action='store_true', help='Pending guard cancellation cases; fixed baseline checks existing contract only')
     args=p.parse_args();c.BASELINE=args.baseline_ref
     if args.negative_controls:
         if not args.baseline_ref: p.error('--negative-controls requires --baseline-ref')
@@ -454,7 +765,14 @@ if __name__=='__main__':
         followup = ('test_content_addressed_proposal_contract',
                     'test_interrupted_original_proposal_does_not_poison_recovery',
                     'test_interrupted_reauthorization_a_then_b_consumed_audit')
-        if args.followup_only:
+        if args.cancellation_only:
+            names = ('test_pending_guard_cancellation_contract',) if args.baseline_ref else (
+                'test_pending_guard_cancellation_contract',
+                'test_pending_guard_cancel_expiry_revocation_rotation_and_b_progress',
+                'test_pending_guard_cancellation_crash_prefix_and_consumed_a_completion',
+                'test_pending_guard_cancellation_refuses_unsafe_proofs')
+            suite = unittest.TestSuite(P1Regression(n) for n in names)
+        elif args.followup_only:
             suite = unittest.TestSuite(P1Regression(n) for n in followup)
         elif args.baseline_ref:
             suite = unittest.TestSuite(P1Regression(n) for n in ('test_a_existing_protocol_semantics','test_b_existing_protocol_semantics'))

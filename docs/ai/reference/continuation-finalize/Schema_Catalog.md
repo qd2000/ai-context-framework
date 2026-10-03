@@ -16,6 +16,7 @@
 | unsigned resolution intent | schemas/resolution-intent.schema.json | 原始/当前 before-image 与 mixed target dispositions；不含 authority |
 | resolution activation package | schemas/resolution-package.schema.json | 绑定 intent/authority/plan/manifest/reservation，供 guard CAS 激活 |
 | lookup authority | schemas/lookup-authority.schema.json | durable namespace publication epoch/revision/pending；不是 resolution 权限 |
+| guard proposal cancellation | schemas/guard-proposal-cancellation.schema.json | 未消费 pending guard update 的取消 audit；只有 live lookup-authority pointer 链证明取消生效 |
 | workspace components | schemas/workspace-components.schema.json | 各 component 的 typed canonical entries；不是 runtime sampler |
 | caller request | acf.finalize.request.v1 | 持久 envelope；payload 与 canonical bytes/digest 一致 |
 | finalize scope | acf.finalize.scope.v1 | 固定 kind 的 task/lease/generation authority identity |
@@ -276,6 +277,8 @@ caller-request 是 durable envelope，payload 是 request-payload.schema.json �
 raw credential/token 只允许保存在 capability store。Windows protection contract 要求 inheritance disabled，允许读取/写入的主体仅为当前用户 SID 与 SYSTEM；无法读取 security descriptor、出现额外主体、继承开启或 capability path 本身为 reparse 时视为 protection failure。检查发生在 credential 首次读取前、每次 v2 activation 前和 credential epoch 变化后；失败结果固定为 capability_store_unprotected。
 
 Path 必须为 task-local logical target；禁止 absolute path、..、symlink/junction/reparse 重定向到 allowlist 外、project 文件和秘密/config。
+
+取消 audit 的稳定 locator 为 `transactions/<operation_id>/guard-cancellations/<source_authority_digest>.json`，由 source publishing authority 投影确定；记录自身的 cancellation_digest 独立计算，head pointer 用稳定 locator + cancellation_digest。重启后先读稳定 locator，保留首次 reason/published_at/bytes，再验证记录中的失效原因；不能按新时间或另一个 reason 重建/覆盖同 source audit。
 
 ## Compatibility
 
@@ -564,6 +567,27 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "published_at"
     ]
   },
+  "guard_proposal_cancellation_digest": {
+    "domain": "acf.finalize.guard-proposal-cancellation.v1",
+    "source": "guard-proposal-cancellation.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "operation_id",
+      "authority_epoch",
+      "source_authority_revision",
+      "source_record_revision",
+      "source_authority_digest",
+      "pending",
+      "expected_guard",
+      "reason",
+      "previous_cancellation",
+      "published_at"
+    ],
+    "excluded": [
+      "cancellation_digest"
+    ]
+  },
   "lookup_record_digest": {
     "domain": "acf.finalize.lookup-authority.v1",
     "source": "lookup-authority.schema.json",
@@ -574,7 +598,8 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "authority_revision",
       "record_revision",
       "state",
-      "pending"
+      "pending",
+      "last_guard_cancellation"
     ],
     "excluded": [
       "record_digest",
@@ -594,6 +619,7 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "record_revision",
       "state",
       "pending",
+      "last_guard_cancellation",
       "record_digest",
       "updated_at"
     ]
@@ -1044,5 +1070,7 @@ cleanup_intent_digest = SHA-256(`acf.finalize.cleanup-intent.v1` ASCII || NUL ||
 ### P1 跨 record 约束
 
 Original recovery→prepared→owner abort 的 fresh proof/CAS 与初始 published guard lineage 唯一见 Protocol §1.2；published_guard_digest 不与当前前进后的 guard_digest 作相等要求。guard-history/<revision>/<guard_digest>.json proposals 使用既有 transaction-guard schema 和 guard_digest 投影；同 revision 不同 digest 可共存，只有 live guard 的 digest/previous_guard_digest 链标识已消费历史，无新增 authority plan。
+
+lookup-authority.last_guard_cancellation 初始 null，后续 namespace publication 保留，取消仅按 Protocol §6.1.1 同锁 full CAS 更新为不可变取消记录的 exact locator/digest。取消记录完整复制 pending 与 expected guard，previous_cancellation 精确复制 source authority 的 pointer；source_authority_digest 绑定取消前 publishing record：从 audit 的 task_instance_id/authority_epoch/source_authority_revision/source_record_revision/pending/previous_cancellation，固定 source schema_version 与 state=publishing，重建 lookup_record_digest 的全部字段并重算；不得只信 audit 自报 source digest。取消 digest 不反向包含 clean authority digest，无循环。cancellation_digest 使用上述固定 domain/full fields（仅排除自身，published_at 参加摘要），首次 bytes 保留；取消链仅从 live lookup-authority pointer 解析，未挂接记录无取消成功含义。clean 的 record_revision=source+1，authority_revision 保持 source 值；guard 不变，旧 index 不恢复 complete。取消 schema 不能证明跨 record equality、fresh 失效原因或 CAS，必须运行确定性 oracle，并由 Phase B/C 在授权后证明真实同锁 durability。
 
 Reauthorization 的 canonical fields/excluded 见 Closure JSON：签名包含 fresh authority、exact plan/package、CAS tuple、previous pointer、credential、reason 与全部 trust/evidence；digest 包含已验证 signature。published_at 不参与 digest，但 immutable replay 不得改写它。active_plan_digest=resolution_plan_digest、active_package_digest=resolution_package_digest 必须与原 activated artifacts 跨记录相等（JSON Schema 不表达值相等）。previous pointer 只能接已消费链；guard consumed_reauthorization_digest=null 表示未 reauthorize，original 始终 null。receipt 的三个 audit 字段进入 canonical_result_digest，resolution_authority_digest 仍是原 activation authority。域与 schema_version 固定 v1；Gate B0 尚未发布，不能把本轮 shape 扩展作为已有生产数据自动迁移。

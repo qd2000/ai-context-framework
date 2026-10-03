@@ -22,8 +22,14 @@
 | consumed chain receipt audit、重复/遗漏/未消费 digest、latest authority 或 package audit 改动 | exact audit 必须入 canonical_result/receipt digest；重复 schema 拒绝，遗漏/未消费跨记录拒绝；terminal 后权限变化不修改历史 |
 | proposal A 已 durable、live guard CAS 前中断；A 授权随后失效，B 使用同 predecessor/target revision 的有效 fresh authority | A/B 按不同 guard_digest 共存；B 可 fresh CAS 消费；只有 live guard 反向 hash 链计入 consumed history/权限/receipt audit，A 不阻塞 B |
 | B 消费后 A 重试；目录含未消费更高 revision；链引用缺失/错误 digest | A stale 零消费；未引用 proposal 不改变当前状态；缺失/错误引用 fail closed，禁止通过枚举替代链 |
+| lookup-authority=publishing + pending guard update A，live guard 仍为 exact predecessor；A authority expiry/revocation/credential rotation | Protocol §6.1.1 同锁验证实际失效、full guard/authority CAS；先 durable immutable cancellation audit，再只 CAS authority clean/pending=null/取消 head，record_revision+1、authority_revision 保持，guard/业务零写；A 保留；B 正常 fresh validation 后推进下一 authority revision |
+| pending A 已写 live guard；A auth 失效或 cancellation intent 已 staged | 只完成 A publication clean，不取消、不重写 guard、不挂接取消 intent；后续业务恢复另取 fresh authority |
+| cancellation audit 前/后、clean CAS 前/后中断/response loss；B 后或第二次取消后重试旧 A | 未挂接 audit 只有 intent；已消费取消链 exact replay、零 authority revision 推进、零 guard/业务写；复用首次完整 bytes |
+| stale source revision/epoch/pending、successor/third guard digest、缺 staged proposal、坏 audit 链、terminal receipt、unknown failure 或预算不足 | 拒绝取消/零写；不把 candidate create、guard delete、receipt publication 或 unknown authority failure 纳入此协议；旧 index 不因取消而重新 complete |
 
 Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/reopen/CAS fault injection；Gate B0 当前只提供结构、固定字节与行为 oracle。尤其要验证预写 next snapshot 未消费不变为 authority、恢复后 abort 重新检验 owner、最新授权再次失效可追加相同 plan 的新链、receipt 发布失败时不得清 guard。以上不授权 Phase B/C 开始。
+
+当前 pending cancellation 负控为 `p1_contract_regression.py --cancellation-only --baseline-ref 74ed612`：只读既有 Protocol/lookup-authority，因无 C3 取消生效点而 exit=1，不因新增 audit schema/fixture 在 baseline 不存在而失败。当前完整 P1 13项也由 closure test_18 执行；取消投影固定 bytes/hash 与 existing lookup head binding 由 closure golden 检查。真实同锁/durable replacement/reopen/response-loss 仍须后续 Phase B/C 证明。
 
 历史 negative control 固定读取 c3d6e7f5d64bd418b1ea137429ad518895b0a20d 的既有 Protocol、guard-publication、transaction-guard、resolution-reauthorization 与 Catalog：普通 `--baseline-ref` 仅两项 semantic assertions 应 exit=1，分别检测三状态无 prepared 出口/初始 publication proof 错绑，以及旧已存在 reauthorization schema 无消费语义。`--negative-controls` 应 exit=0 并逐项报告旧缺陷仍存在；任何 git show/missing-file 错误必须失败，不算检测成功。
 

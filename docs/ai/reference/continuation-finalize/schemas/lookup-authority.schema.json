@@ -12,6 +12,7 @@
     "record_revision",
     "state",
     "pending",
+    "last_guard_cancellation",
     "record_digest",
     "updated_at"
   ],
@@ -191,11 +192,29 @@
         }
       ]
     },
+    "last_guard_cancellation": {
+      "description": "Durably consumed cancellation audit head; preserve across normal publication/epoch rotation. An unlinked audit is only an intent. Protocol 6.1.1 defines predecessor proof and full CAS.",
+      "anyOf": [
+        {"$ref": "#/$defs/cancellation_pointer"},
+        {"type": "null"}
+      ]
+    },
     "record_digest": {
       "$ref": "common.schema.json#/$defs/digest"
     },
     "updated_at": {
       "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  },
+  "$defs": {
+    "cancellation_pointer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record_locator", "record_digest"],
+      "properties": {
+        "record_locator": {"$ref": "common.schema.json#/$defs/safe_locator"},
+        "record_digest": {"$ref": "common.schema.json#/$defs/digest"}
+      }
     }
   },
   "allOf": [
