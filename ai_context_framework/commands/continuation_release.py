@@ -5,7 +5,11 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ai_context_framework import continuation_rounds, continuation_workspace
+from ai_context_framework import (
+    continuation_release_atomic,
+    continuation_rounds,
+    continuation_workspace,
+)
 from ai_context_framework.commands import continuation as core
 from ai_context_framework.commands import continuation_coordination as continuation_coordination_commands
 from ai_context_framework.commands import continuation_workspace as continuation_workspace_commands
@@ -124,11 +128,7 @@ def continuation_release_command(args: argparse.Namespace) -> int:
                 except continuation_rounds.ContinuationRoundError as exc:
                     raise core._round_error(exc) from exc
             state["updated_at"] = release_now
-            state = core._write_state(paths["state"], state)
-            if round_journal is not None:
-                core._write_json(paths["rounds"], round_journal)
-            if workspace_manifest is not None:
-                core._write_json(paths["workspace"], workspace_manifest)
+            state = core._validate_state(core._compact_state_lists(state))
             receipt = {
                 "schema_version": core.RECEIPT_SCHEMA,
                 "task_id": control["task_id"],
@@ -146,14 +146,60 @@ def continuation_release_command(args: argparse.Namespace) -> int:
                 "state_stage": state["stage"],
                 "dirty_entries": git["dirty_entries"],
             }
-            core._write_json(paths["receipt"], receipt)
-            coordination_resolution = continuation_coordination_commands.record_owner_release(
-                paths,
-                control,
-                lease,
-                now=release_now,
+            coordination_after_image, coordination_resolution = (
+                continuation_coordination_commands.plan_owner_release(
+                    paths,
+                    control,
+                    lease,
+                    now=release_now,
+                )
             )
-            paths["lease"].unlink(missing_ok=False)
+            mutations = continuation_release_atomic.ReleasePlanBuilder(paths).build(
+                state=state,
+                round_journal=round_journal,
+                workspace_manifest=workspace_manifest,
+                receipt=receipt,
+                coordination_after_image=coordination_after_image,
+            )
+            try:
+                continuation_release_atomic.ExceptionAtomicReleaseExecutor().execute(mutations)
+            except continuation_release_atomic.ReleaseRollbackError as exc:
+                rollback_failed = ", ".join(exc.failed_paths)
+                raise core.ContinuationError(
+                    (
+                        "continuation release failed and rollback could not restore every canonical target. "
+                        f"Failed path: {exc.path}. Rollback failed paths: {rollback_failed}. "
+                        "Preserve the continuation state and audit the reported paths before retrying."
+                    ),
+                    code="continuation_release_rollback_failed",
+                    exit_code=5,
+                    details={
+                        "failed_path": str(exc.path),
+                        "rollback_failed_paths": list(exc.failed_paths),
+                    },
+                    next_actions=[
+                        "Stop automatic business writes and preserve the continuation state.",
+                        "Run a fresh audit of the reported paths before any retry.",
+                    ],
+                ) from exc
+            except continuation_release_atomic.ReleaseCommitError as exc:
+                raise core.ContinuationError(
+                    "continuation release failed; canonical before-images were restored",
+                    code="continuation_release_commit_failed",
+                    exit_code=5,
+                    details={
+                        "failed_path": str(exc.path),
+                        "rollback_succeeded": True,
+                        "cause_type": type(exc.__cause__).__name__ if exc.__cause__ else None,
+                    },
+                ) from exc
+            except continuation_release_atomic.ReleaseSnapshotError as exc:
+                raise core.ContinuationError(
+                    "continuation release could not snapshot its canonical write-set",
+                    code="continuation_release_snapshot_failed",
+                    exit_code=5,
+                    details={"failed_path": str(exc.path)},
+                ) from exc
             try:
                 owner_context_revoked = continuation_workspace_commands.continuation_owner_context.revoke_owner_context(
                     owner_context,
@@ -176,9 +222,12 @@ def continuation_release_command(args: argparse.Namespace) -> int:
                 "next_action": state["next_action"],
             }
             if not owner_context_revoked:
-                result["warnings"] = [
-                    "Owner context cleanup was incomplete after the lease was invalidated; remove the local capability file as secret hygiene."
-                ]
+                cleanup_warning = (
+                    "Owner context cleanup was incomplete after the lease was invalidated; "
+                    "remove the local capability file as secret hygiene."
+                )
+                result["warnings"] = [cleanup_warning]
+                result["message"] = cleanup_warning
             return result
 
     return core._guarded(args, "continuation release", operation)

@@ -701,7 +701,13 @@ class ResilientMergeCliTests(unittest.TestCase):
                 )
             return original(cwd, args, check=check, env=env)
 
-        with patch("ai_context_framework.worktree_service.run_git", side_effect=flaky):
+        with (
+            patch("ai_context_framework.worktree_service.run_git", side_effect=flaky),
+            patch(
+                "ai_context_framework.worktree_service.time.monotonic",
+                side_effect=[0.0, 0.1],
+            ),
+        ):
             result = _close_remove_worktree_with_retry(
                 project,
                 target,
@@ -716,6 +722,50 @@ class ResilientMergeCliTests(unittest.TestCase):
         self.assertEqual(result["attempts"], 2)
         self.assertFalse(result["semantic_force"])
         self.assertEqual(result["stat_only_paths"], [])
+
+    def test_close_remove_timeout_includes_preflight_budget(self):
+        self.commit_source("feature.txt", "feature\n")
+        self.mark_ready()
+        code, payload, stderr = self.merge()
+        self.assertEqual(code, 0, (stderr, payload))
+        project = discover_git_project(self.context)
+        target = target_from_registry(project, workstream_id=self.reserved["id"])
+        import ai_context_framework.worktree_service as service
+
+        original = service.run_git
+        attempts = {"remove": 0}
+
+        def flaky(cwd, args, *, check=True, env=None):
+            if tuple(args[:2]) == ("worktree", "remove") and attempts["remove"] == 0:
+                attempts["remove"] += 1
+                return GitCommandResult(
+                    argv=("git", *tuple(args)),
+                    cwd=str(cwd),
+                    returncode=1,
+                    stdout="",
+                    stderr="simulated file handle",
+                )
+            return original(cwd, args, check=check, env=env)
+
+        with (
+            patch("ai_context_framework.worktree_service.run_git", side_effect=flaky),
+            patch(
+                "ai_context_framework.worktree_service.time.monotonic",
+                side_effect=[0.0, 2.0],
+            ),
+            self.assertRaisesRegex(SystemExit, "worktree_close_timeout:"),
+        ):
+            _close_remove_worktree_with_retry(
+                project,
+                target,
+                timeout_seconds=2,
+                policy=MergeRetryPolicy(
+                    initial_delay_seconds=0.01,
+                    max_delay_seconds=0.01,
+                    jitter_ratio=0,
+                ),
+            )
+        self.assertEqual(attempts["remove"], 1)
 
     def test_close_semantic_clean_bridge_uses_force_only_after_clean_preflight(self):
         self.commit_source("feature.txt", "feature\n")

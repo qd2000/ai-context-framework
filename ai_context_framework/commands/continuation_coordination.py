@@ -55,7 +55,20 @@ def refresh_coordination_timeouts(
     *,
     now: str,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    core = _continuation()
+    state, timed_out = plan_coordination_timeouts(paths, control, now=now)
+    if timed_out:
+        _continuation()._write_json(paths["coordination"], state)
+    return state, timed_out
+
+
+def plan_coordination_timeouts(
+    paths: Mapping[str, Path],
+    control: Mapping[str, Any],
+    *,
+    now: str,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Compute timeout transitions without persisting the coordination file."""
+
     state = load_coordination_state(paths, control, now=now)
     try:
         state, timed_out = continuation_coordination.advance_timeouts(
@@ -65,8 +78,6 @@ def refresh_coordination_timeouts(
         )
     except continuation_coordination.ContinuationCoordinationError as exc:
         raise coordination_error(exc) from exc
-    if timed_out:
-        core._write_json(paths["coordination"], state)
     return state, timed_out
 
 
@@ -124,6 +135,42 @@ def record_authenticated_owner_activity(
     return acknowledged
 
 
+def plan_owner_release(
+    paths: Mapping[str, Path],
+    control: Mapping[str, Any],
+    lease: Mapping[str, Any],
+    *,
+    now: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return a coordinated release after-image without writing it.
+
+    The first item is ``None`` when release produces no coordination change;
+    otherwise it is the fully timed-out and resolved state for the release
+    executor's canonical write-set.
+    """
+
+    owner_generation = lease.get("generation")
+    if (
+        isinstance(owner_generation, bool)
+        or not isinstance(owner_generation, int)
+        or owner_generation < 1
+    ):
+        return None, None
+    state, timed_out = plan_coordination_timeouts(paths, control, now=now)
+    try:
+        state, resolved = continuation_coordination.resolve_owner_release(
+            state,
+            task_id=str(control["task_id"]),
+            owner_generation=owner_generation,
+            lease_id=str(lease["lease_id"]),
+            runner_id=str(lease["runner_id"]),
+            now=now,
+        )
+    except continuation_coordination.ContinuationCoordinationError as exc:
+        raise coordination_error(exc) from exc
+    return (state if timed_out or resolved is not None else None), resolved
+
+
 def record_owner_release(
     paths: Mapping[str, Path],
     control: Mapping[str, Any],
@@ -131,6 +178,8 @@ def record_owner_release(
     *,
     now: str,
 ) -> dict[str, Any] | None:
+    """Persist owner-release coordination for callers outside atomic release."""
+
     core = _continuation()
     owner_generation = lease.get("generation")
     if (
@@ -139,7 +188,7 @@ def record_owner_release(
         or owner_generation < 1
     ):
         return None
-    state, timed_out = refresh_coordination_timeouts(paths, control, now=now)
+    state, _ = refresh_coordination_timeouts(paths, control, now=now)
     try:
         state, resolved = continuation_coordination.resolve_owner_release(
             state,
@@ -153,8 +202,6 @@ def record_owner_release(
         raise coordination_error(exc) from exc
     if resolved is not None:
         core._write_json(paths["coordination"], state)
-    elif timed_out:
-        pass
     return resolved
 
 
@@ -677,6 +724,8 @@ __all__ = [
     "continuation_coordination_wait_command",
     "emit_pending_challenge_probe",
     "load_coordination_state",
+    "plan_coordination_timeouts",
+    "plan_owner_release",
     "pending_challenge_probe",
     "record_authenticated_owner_activity",
     "record_owner_release",
