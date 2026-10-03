@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common.schema.json",
+  "title": "ACF Continuation Finalize Shared Types",
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "operation_state": {
+      "enum": [
+        "candidate_published",
+        "prepared",
+        "committing",
+        "needs_recovery",
+        "needs_workspace_review",
+        "resolution_candidate",
+        "resolution_prepared",
+        "resolution_committing",
+        "needs_review",
+        "committed",
+        "aborted"
+      ]
+    },
+    "active_plan_kind": {
+      "enum": ["original", "resolution"]
+    },
+    "terminal_outcome": {
+      "enum": ["committed", "aborted"]
+    },
+    "domain_outcome": {
+      "enum": [
+        "released_to_running_handoff",
+        "released_to_reconciling",
+        "owner_authorized_abort",
+        "abandoned_before_guard",
+        "blocked_by_effect",
+        "blocked_by_workspace",
+        "identity_drift"
+      ]
+    },
+    "transaction_integrity": {
+      "enum": [
+        "not_applicable",
+        "all_before",
+        "all_after",
+        "known_mixed",
+        "unknown_third_state",
+        "package_missing",
+        "package_invalid"
+      ]
+    },
+    "cleanup_state": {
+      "enum": ["not_started", "pending", "completed", "warning", "not_required"]
+    },
+    "durability_level": {
+      "enum": ["E", "P", "R", "L"]
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "caller-request.schema.json",
+  "title": "ACF Finalize Caller Request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_instance_id",
+    "task_id",
+    "client_request_id",
+    "request_digest",
+    "lease_id",
+    "generation",
+    "expected_head",
+    "mode",
+    "operation_id",
+    "request_file_locator",
+    "persisted_at"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.finalize-request.v1"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "task_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "client_request_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "request_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "lease_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "generation": {"type": "integer", "minimum": 0},
+    "expected_head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+    "mode": {"const": "handoff"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "request_file_locator": {"type": "string", "minLength": 1, "maxLength": 1024},
+    "persisted_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  }
+}

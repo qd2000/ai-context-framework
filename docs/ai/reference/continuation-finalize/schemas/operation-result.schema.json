@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "operation-result.schema.json",
+  "title": "ACF Continuation Operation Result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "command",
+    "ok",
+    "error_code",
+    "call_disposition",
+    "formal_operation_created",
+    "operation",
+    "historical_result",
+    "transaction",
+    "workspace_observation",
+    "cleanup",
+    "current_observation",
+    "authorization",
+    "changed_files",
+    "runtime_changed_files",
+    "planned_runtime_changes",
+    "warnings",
+    "next_actions"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.operation-result.v1"},
+    "command": {"type": "string", "minLength": 1},
+    "ok": {"type": "boolean"},
+    "error_code": {"type": ["string", "null"]},
+    "call_disposition": {
+      "enum": ["started", "resumed", "replayed", "queried", "preflight_rejected", "conflict"]
+    },
+    "formal_operation_created": {"type": "boolean"},
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "client_request_id",
+        "request_digest",
+        "operation_state",
+        "active_plan_kind",
+        "active_plan_digest",
+        "resolution_id"
+      ],
+      "properties": {
+        "operation_id": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/identity"},
+            {"type": "null"}
+          ]
+        },
+        "client_request_id": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/identity"},
+            {"type": "null"}
+          ]
+        },
+        "request_digest": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/digest"},
+            {"type": "null"}
+          ]
+        },
+        "operation_state": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/operation_state"},
+            {"const": "none"}
+          ]
+        },
+        "active_plan_kind": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/active_plan_kind"},
+            {"type": "null"}
+          ]
+        },
+        "active_plan_digest": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/digest"},
+            {"type": "null"}
+          ]
+        },
+        "resolution_id": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/identity"},
+            {"type": "null"}
+          ]
+        }
+      }
+    },
+    "historical_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["terminal_outcome", "business_committed", "domain_outcome", "receipt_digest"],
+      "properties": {
+        "terminal_outcome": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/terminal_outcome"},
+            {"type": "null"}
+          ]
+        },
+        "business_committed": {"type": "boolean"},
+        "domain_outcome": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/domain_outcome"},
+            {"type": "null"}
+          ]
+        },
+        "receipt_digest": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/digest"},
+            {"type": "null"}
+          ]
+        }
+      }
+    },
+    "transaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "guard_state",
+        "requires_recovery",
+        "guard_operation_id",
+        "guard_revision",
+        "transaction_integrity"
+      ],
+      "properties": {
+        "guard_state": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/operation_state"},
+            {"const": "none"}
+          ]
+        },
+        "requires_recovery": {"type": "boolean"},
+        "guard_operation_id": {
+          "anyOf": [
+            {"$ref": "common.schema.json#/$defs/identity"},
+            {"type": "null"}
+          ]
+        },
+        "guard_revision": {"type": ["integer", "null"], "minimum": 1},
+        "transaction_integrity": {"$ref": "common.schema.json#/$defs/transaction_integrity"}
+      }
+    },
+    "workspace_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stability", "prepared_fingerprint", "current_fingerprint", "review_required"],
+      "properties": {
+        "stability": {"enum": ["stable", "changed_during_sample", "unavailable"]},
+        "prepared_fingerprint": {
+          "anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]
+        },
+        "current_fingerprint": {
+          "anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]
+        },
+        "review_required": {"type": "boolean"}
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "revision", "warning"],
+      "properties": {
+        "state": {"$ref": "common.schema.json#/$defs/cleanup_state"},
+        "revision": {"type": "integer", "minimum": 0},
+        "warning": {"type": ["string", "null"]}
+      }
+    },
+    "current_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generation", "lease_state"],
+      "properties": {
+        "generation": {"type": ["integer", "null"], "minimum": 0},
+        "lease_state": {"enum": ["absent", "active", "stale", "unknown"]}
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "credential_authenticated", "write_authority_granted"],
+      "properties": {
+        "state": {"enum": ["normal", "transaction_restricted", "historical_only", "unavailable"]},
+        "credential_authenticated": {"type": "boolean"},
+        "write_authority_granted": {"type": "boolean"}
+      }
+    },
+    "changed_files": {"type": "array", "items": {"type": "string"}},
+    "runtime_changed_files": {"type": "array", "items": {"type": "string"}},
+    "planned_runtime_changes": {"type": "array", "items": {"type": "string"}},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "next_actions": {"type": "array", "items": {"type": "string"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"formal_operation_created": {"const": false}}},
+      "then": {
+        "properties": {
+          "operation": {
+            "properties": {
+              "operation_id": {"type": "null"},
+              "operation_state": {"const": "none"},
+              "active_plan_kind": {"type": "null"},
+              "active_plan_digest": {"type": "null"},
+              "resolution_id": {"type": "null"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "historical_result": {
+            "properties": {"terminal_outcome": {"const": "committed"}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "historical_result": {
+            "properties": {
+              "business_committed": {"const": true},
+              "receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "historical_result": {
+            "properties": {"terminal_outcome": {"const": "aborted"}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "historical_result": {
+            "properties": {
+              "business_committed": {"const": false},
+              "receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "historical_result": {
+            "properties": {"terminal_outcome": {"type": "null"}}
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "historical_result": {
+            "properties": {
+              "business_committed": {"const": false},
+              "receipt_digest": {"type": "null"}
+            }
+          }
+        }
+      }
+    }
+  ]
+}

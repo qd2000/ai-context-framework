@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "terminal-receipt.schema.json",
+  "title": "ACF Finalize Terminal Receipt v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "operation_id",
+    "task_instance_id",
+    "client_request_id",
+    "request_digest",
+    "lease_id",
+    "generation",
+    "transaction_epoch",
+    "terminal_outcome",
+    "business_committed",
+    "domain_outcome",
+    "original_plan_digest",
+    "effective_plan_kind",
+    "effective_plan_digest",
+    "resolution_id",
+    "receipt_digest",
+    "published_at"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.terminal-receipt.v1"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "client_request_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "request_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "lease_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "generation": {"type": "integer", "minimum": 0},
+    "transaction_epoch": {"$ref": "common.schema.json#/$defs/identity"},
+    "terminal_outcome": {"$ref": "common.schema.json#/$defs/terminal_outcome"},
+    "business_committed": {"type": "boolean"},
+    "domain_outcome": {"$ref": "common.schema.json#/$defs/domain_outcome"},
+    "original_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "effective_plan_kind": {"$ref": "common.schema.json#/$defs/active_plan_kind"},
+    "effective_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "resolution_id": {
+      "anyOf": [
+        {"$ref": "common.schema.json#/$defs/identity"},
+        {"type": "null"}
+      ]
+    },
+    "receipt_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"terminal_outcome": {"const": "committed"}}},
+      "then": {"properties": {"business_committed": {"const": true}}}
+    },
+    {
+      "if": {"properties": {"terminal_outcome": {"const": "aborted"}}},
+      "then": {"properties": {"business_committed": {"const": false}}}
+    },
+    {
+      "if": {"properties": {"effective_plan_kind": {"const": "original"}}},
+      "then": {"properties": {"resolution_id": {"type": "null"}}}
+    }
+  ]
+}

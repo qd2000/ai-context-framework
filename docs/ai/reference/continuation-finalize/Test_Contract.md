@@ -1,0 +1,155 @@
+# Gate B0 Deterministic Test Contract
+
+本文件定义 Gate B0 的可执行验收族。它冻结后续实现必须满足的测试语义，不代表 Phase B/C 已实现。
+
+## A. 17 项 Gate B0 覆盖
+
+| family | Gate topic | 核心断言 |
+|---|---|---|
+| test_b0_01_transition_table | 1 | 每个 state 仅允许 Protocol 声明的边；terminal 不回非终态 |
+| test_b0_02_publication_prefix_recovery | 2 | original/resolution 每个持久化前缀都有唯一恢复解释 |
+| test_b0_03_terminal_receipt_immutable | 3 | create-if-absent；同 digest replay；不同 digest fail closed |
+| test_b0_04_guard_cas_and_freeze | 4 | 全量 CAS；revision +1；stale op 不碰 successor |
+| test_b0_05_request_persist_before_dispatch | 5 | dispatch 前 caller durable；同 ID 改 digest conflict |
+| test_b0_06_lookup_coverage_and_repair | 6 | direct locator 不依赖 index；partial/unknown 不得 not-found |
+| test_b0_07_result_exit_wrapper_matrix | 7 | schema + exit 0/2/3/4/5；非零 JSON 仍解析 |
+| test_b0_08_workspace_fingerprint_components | 8 | HEAD/index/dirty/untracked/rename/symlink/stat/submodule 漂移均检测 |
+| test_b0_09_resolution_activation_and_replay | 9 | 激活前 original；激活后只 resolution；response-loss 同 identity |
+| test_b0_10_effect_gate_target_totality | 10 | proposed-state gate；所有 target disposition 完整才激活 |
+| test_b0_11_cleanup_successor_isolation | 11 | terminal 后 cleanup 可恢复；只作用 exact old identity |
+| test_b0_12_classification_zero_hidden_write | 12 | secret/unsafe path/unknown target 在第一笔业务写前拒绝 |
+| test_b0_13_windows_durability_failpoints | 13 | E/P/R/L 只声明实际支持；P kill-point 恢复唯一 |
+| test_b0_14_resource_boundaries_and_progress | 14 | storage/scan/retention/lock 边界与并发 reservation |
+| test_b0_15_migration_truth_table_resume | 15 | prepared/activating/enabled × receipt/package truth table |
+| test_b0_16_legacy_writer_downgrade_fence | 16 | 所有 legacy mutation 入口 v2 副作用前 fail closed |
+| test_b0_17_cross_feature_counterexamples | 17 | plan 45 + Δ1–Δ13 全部映射且无矛盾 |
+
+## B. Pre-Freeze Δ1–Δ13
+
+| delta | acceptance case |
+|---|---|
+| Δ1 | migration 在 intent/task-instance/staged-control/activation/receipt/enabled 每点强杀；复用相同 identity |
+| Δ2 | 同 scope 并发 request；stale A 永不清 B guard |
+| Δ3 | receipt durable + guard clear 后崩溃；只恢复 cleanup/index/handoff，不重做业务 |
+| Δ4 | caller request durable write 前/后强杀；同 ID 改 digest conflict |
+| Δ5 | receipt/index/GC 并发；index 落后不得假 not-found/提前 GC |
+| Δ6 | 每个 exit class + parseable nonzero JSON；reconciling 不当 normal success |
+| Δ7 | prepare/lock/recovery 间逐项改变 fingerprint component，stale snapshot 不接受 |
+| Δ8 | resolution draft 后 authority revoke/epoch rotate/effect/workspace drift，CAS 前零写拒绝 |
+| Δ9 | 缺任一 target disposition 或出现 hidden helper write，业务写前失败 |
+| Δ10 | raw secret、traversal/reparse/symlink escape、invalid capability-store protection 拒绝 |
+| Δ11 | legacy subprocess 跨越 M2；无法隔离则 activation 失败 |
+| Δ12 | Windows 每个 durable publish kill；只允许声明通过 harness 的 level |
+| Δ13 | storage S-1/S、scan 64/65、retention T-1/T、并发 reserve、lock 4999/5000+ms |
+
+## C. Authority Plan 45 Counterexamples
+
+以下 case ID 与 Final Plan 的 Counterexample Acceptance Matrix 1–45 一一对应，测试实现 MUST 保留稳定名称：
+
+1. plan_ce_01_preflight_retry
+2. plan_ce_02_abort_then_new_request
+3. plan_ce_03_aborted_receipt_guard_lag
+4. plan_ce_04_aborted_payload_conflict
+5. plan_ce_05_response_loss_owner_missing
+6. plan_ce_06_candidate_before_guard_crash
+7. plan_ce_07_prepared_before_write_crash
+8. plan_ce_08_committing_all_before_rollforward
+9. plan_ce_09_known_mixed_rollforward
+10. plan_ce_10_committed_guard_lag
+11. plan_ce_11_stale_repair_vs_successor
+12. plan_ce_12_terminal_history_no_guard
+13. plan_ce_13_abandoned_before_guard
+14. plan_ce_14_assert_owner_freeze
+15. plan_ce_15_mutation_entrypoint_freeze
+16. plan_ce_16_index_only_workspace_drift
+17. plan_ce_17_committing_workspace_drift
+18. plan_ce_18_resolution_without_original_owner
+19. plan_ce_19_successor_workspace_does_not_rewrite_history
+20. plan_ce_20_delayed_cleanup_vs_successor
+21. plan_ce_21_cleanup_monotonicity
+22. plan_ce_22_phase_a_rollback_failure
+23. plan_ce_23_legacy_writer_v2_fence
+24. plan_ce_24_sensitive_state_refusal
+25. plan_ce_25_prepared_preflight_disk_full
+26. plan_ce_26_post_prepare_disk_pressure
+27. plan_ce_27_status_git_concurrency
+28. plan_ce_28_diagnose_zero_write
+29. plan_ce_29_committed_guard_cleanup_failure
+30. plan_ce_30_committed_owner_cleanup_warning
+31. plan_ce_31_aborted_gc
+32. plan_ce_32_outer_platform_pre_execution_reject
+33. plan_ce_33_windows_durability_killpoints
+34. plan_ce_34_terminal_history_bounded_scan
+35. plan_ce_35_resolution_pre_activation_crash
+36. plan_ce_36_resolution_post_activation_killpoints
+37. plan_ce_37_resolution_effect_gate
+38. plan_ce_38_resolution_receipt_semantics
+39. plan_ce_39_resolution_target_incomplete
+40. plan_ce_40_migration_all_killpoints
+41. plan_ce_41_activating_receipt_missing
+42. plan_ce_42_receipt_index_missing_response_loss
+43. plan_ce_43_index_incomplete_partial_search
+44. plan_ce_44_concurrent_same_request_dedup
+45. plan_ce_45_reconciling_wrapper_routing
+
+每个测试 MUST 同时断言适用的 business write count、formal operation count、guard identity/revision、terminal receipt identity、domain outcome、changed/runtime-changed files 以及公开 exit/result contract。
+
+### C.1 Universal count / identity assertions
+
+- blocking preflight、state_busy、identity/auth/idempotency conflict：business_write_count=0；formal_operation_count=0。
+- candidate 已发布后 response-loss/retry：相同 request 只能观察/恢复同一个 operation_id；不得增加 formal_operation_count。
+- terminal receipt 已存在：业务 replay 的 business_write_count=0；同 digest 返回同 receipt identity，不同 digest fail closed。
+- guard CAS stale：stale actor 的 business_write_count=0，successor guard_revision/identity 不变。
+- resolution 激活前：effective plan 仍为 original；激活后任意 retry/recovery 的 effective plan 只能为同 resolution_id/digest。
+- receipt durable 后 cleanup/index/handoff 恢复：business_write_count=0，且只能改变 cleanup/index/handoff 自身单调状态。
+- operation_lookup_incomplete、candidate_scan_limit_exceeded：不得返回 operation_not_found，exit=4，零业务写。
+- released_to_reconciling：business_committed=true 可以与 exit=4/review routing 并存；wrapper 不得当 normal success handoff。
+
+## D. Boundary Tables
+
+### Scan
+
+- 64 active candidates：允许 bounded classification。
+- 65 active candidates：candidate_scan_limit_exceeded，零业务写，不扫描 archive/receipts。
+
+### Retention
+
+- heavy terminal blob age <604800s：不得 GC。
+- age >=604800s 且 receipt durable + own guard clear + cleanup terminal：允许 GC heavy blobs；摘要/receipt/digest 保留。
+- caller request age <2592000s：caller locator/digest 必须仍可 replay。
+
+### Lock
+
+- lock 在 5000ms monotonic deadline 前获得：正常继续。
+- deadline 到期：state_busy，无 package/guard/operation mutation。
+
+### Storage
+
+- 可用空间 < staging + max(64MiB,20%)：preflight reject，guard absent。
+- 等于或高于阈值：可 staging；并发 reservation 总和不能超过一次测得可用预算。
+
+### Migration truth table
+
+- v1 + prepared + staged complete：复用同 migration/task identity，重新执行 M2 fresh gate。
+- v1 + prepared + staged corrupt：needs_recovery；不得生成新 task_instance_id。
+- activating + no receipt：只允许同 identity M3 recovery 或 review，v2 business writer 仍禁止。
+- activating + matching receipt：验证结构后 enabled；不得重跑 legacy migration。
+- enabled + mismatch：needs_review；不得 downgrade、静默重建或宣称 already_enabled。
+
+### Authority authenticity
+
+- authority_digest 正确但 trust_root 未知：拒绝。
+- issuer/trust policy 可识别但 evidence_digest 不可验证：拒绝。
+- credential verifier 或 credential_epoch 与 lock 内 fresh snapshot 不一致：拒绝。
+- authority epoch 已撤销或 revocation state 不可证明：拒绝。
+- 以上拒绝都发生在第一笔 resolution business write 前。
+
+## E. Gate B0 Review Checklist
+
+Fresh-context read-only Reviewer 只有在以下全部满足时可给出 PASS：
+
+1. 所有 JSON Schema 可解析，required/enums 与 Protocol 一致。
+2. 17 个主题均有唯一规范位置，无互相矛盾定义。
+3. Δ1–Δ13 和 plan 1–45 均有 deterministic case。
+4. Resolution activation、Effect Gate、post-terminal responsibility、migration legacy fence 与 resource 数值均无开放语义。
+5. 文档明确 Gate B0 仅冻结合同，不代表 Phase B/C 已实现或已授权发布。
