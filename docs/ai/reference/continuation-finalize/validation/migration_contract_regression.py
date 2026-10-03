@@ -636,6 +636,14 @@ class MigrationContractRegression(unittest.TestCase):
             "config 已 enabled/revision≠1",
         ):
             self.assertIn(clause, text)
+        truth_rows = table_rows(text, "| durable observation | required interpretation / action |")
+        self.assertIn(["v1 control；source snapshot/config 缺失，当前 v1 digest 仍匹配 intent",
+                       "needs_recovery；同 identity create-if-absent 确定性重建 missing artifact 并重读验证；不匹配或无法证明则 needs_review、零 M2"], truth_rows)
+        self.assertIn(["v1 control；prepared intent；任一已存在的 immutable staged artifact corrupt 或 digest mismatch",
+                       "needs_review；零覆盖、零 M2；不得按 missing artifact 重建或生成新 identity"], truth_rows)
+        contract = read(BASE + "Test_Contract.md")
+        self.assertIn("v1 + prepared + staged immutable artifact already corrupt or digest-mismatched: needs_review", contract)
+        self.assertNotIn("v1 + prepared + staged corrupt：needs_recovery", contract)
 
     def test_h1_schema_prefix_constraints_and_recovery_states(self):
         migration = schema("migration")

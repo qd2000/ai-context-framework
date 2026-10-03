@@ -387,8 +387,73 @@ class ClosureRegression(unittest.TestCase):
         text = read(BASE + "Protocol_State_Machine.md")
         self.assertTrue("operation_owned→reclaimable" in text, "H6: terminal owned release missing")
         self.assertIn("desired_reservation", schema("reservation-ledger")["properties"]["pending_transition"]["anyOf"][0]["required"])
-        for phrase in ("marker 前 durable", "partial blob deletion", "费用才归零", "禁止分配", "仍全额计费", "ledger publishing 的 recovery", "零 business writes"):
+        for phrase in ("marker 前 durable", "partial blob deletion", "费用才归零", "禁止分配", "仍全额计费", "ledger publishing 的 recovery", "零 business writes", "durable future-GC responsibility record"):
             self.assertIn(phrase, text)
+
+        reservation_schema = schema("reservation")
+        ledger_schema = schema("reservation-ledger")
+        self.assertIn("operation_owned", reservation_schema["properties"]["state"]["enum"])
+        self.assertIn("none", reservation_schema["properties"]["gc_state"]["enum"])
+        self.assertIn("reservation_digest", ledger_schema["properties"]["entries"]["items"]["required"])
+        reservation = {
+            "reservation_id": "reservation-1", "task_instance_id": "task-1", "client_request_id": "request-1",
+            "operation_id": "operation-1", "lease_id": "lease-1", "generation": 7, "revision": 3,
+            "state": "operation_owned", "reserved_bytes": 100, "resolution_extra_bytes": 25,
+            "gc_state": "none", "reservation_digest": "r" * 64,
+        }
+        package = {key: reservation[key] for key in
+                   ("reservation_id", "task_instance_id", "client_request_id", "operation_id", "lease_id", "generation")}
+        package["transaction_epoch"] = "epoch-1"
+        entry = {
+            "reservation_id": reservation["reservation_id"], "reservation_revision": reservation["revision"],
+            "state": reservation["state"], "reserved_bytes": reservation["reserved_bytes"],
+            "resolution_extra_bytes": reservation["resolution_extra_bytes"],
+            "reservation_digest": reservation["reservation_digest"], "operation_id": reservation["operation_id"],
+            "client_request_id": reservation["client_request_id"], "lease_id": reservation["lease_id"],
+            "generation": reservation["generation"],
+        }
+        ledger = {"task_instance_id": "task-1", "accounting_state": "clean", "pending_transition": None,
+                  "entries": [entry], "held_total_bytes": 125}
+
+        def has_future_gc_responsibility(receipt, package_record, reservation_record, ledger_record):
+            entry_record = next(e for e in ledger_record["entries"] if e["reservation_id"] == reservation_record["reservation_id"])
+            for key in ("task_instance_id", "client_request_id", "operation_id", "lease_id", "generation"):
+                assert receipt[key] == package_record[key] == reservation_record[key]
+                if key == "task_instance_id":
+                    assert ledger_record[key] == reservation_record[key]
+                else:
+                    assert entry_record[key] == reservation_record[key]
+            assert package_record["reservation_id"] == reservation_record["reservation_id"] == entry_record["reservation_id"]
+            assert ledger_record["accounting_state"] == "clean" and ledger_record["pending_transition"] is None
+            assert entry_record["reservation_revision"] == reservation_record["revision"]
+            assert entry_record["reservation_digest"] == reservation_record["reservation_digest"]
+            assert entry_record["state"] == reservation_record["state"] == "operation_owned"
+            assert reservation_record["gc_state"] == "none"
+            assert ledger_record["held_total_bytes"] == sum(
+                e["reserved_bytes"] + e["resolution_extra_bytes"] for e in ledger_record["entries"]
+                if e["state"] in ("held", "operation_owned", "reclaimable"))
+            return True
+
+        def clear_exact_own_guard(guard, receipt, package_record, reservation_record, ledger_record,
+                                  other_responsibilities_durable):
+            assert other_responsibilities_durable
+            for key in ("task_instance_id", "operation_id", "transaction_epoch"):
+                assert guard[key] == receipt[key] == package_record[key]
+            assert has_future_gc_responsibility(receipt, package_record, reservation_record, ledger_record)
+
+        for domain_outcome in ("owner_authorized_abort", "resolution_restored_original_before"):
+            receipt = {**package, "terminal_outcome": "aborted", "domain_outcome": domain_outcome}
+            guard = {"task_instance_id": "task-1", "operation_id": "operation-1", "transaction_epoch": "epoch-1"}
+            clear_exact_own_guard(guard, receipt, package, reservation, ledger, True)
+            with self.assertRaises(AssertionError):
+                clear_exact_own_guard({**guard, "operation_id": "successor-2"}, receipt, package, reservation, ledger, True)
+            with self.assertRaises(AssertionError):
+                clear_exact_own_guard(guard, receipt, package, reservation, ledger, False)
+        abandoned = {**package, "terminal_outcome": "aborted", "domain_outcome": "abandoned_before_guard"}
+        self.assertTrue(has_future_gc_responsibility(abandoned, package, reservation, ledger))
+        self.assertEqual((reservation["state"], reservation["gc_state"], ledger["held_total_bytes"]),
+                         ("operation_owned", "none", 125))
+
         def can_gc(evidence):
             assert all(evidence[k] for k in ("receipt", "own_guard_absent", "cleanup_terminal", "index_terminal", "handoff_terminal", "retention_elapsed", "summaries_sufficient"))
         evidence = dict.fromkeys(("receipt", "own_guard_absent", "cleanup_terminal", "index_terminal", "handoff_terminal", "retention_elapsed", "summaries_sufficient"), True)
