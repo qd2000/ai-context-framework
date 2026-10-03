@@ -381,9 +381,6 @@
             "properties": {
               "original_after_digest": {
                 "$ref": "common.schema.json#/$defs/digest"
-              },
-              "original_after_blob_locator": {
-                "$ref": "common.schema.json#/$defs/safe_locator"
               }
             }
           }
