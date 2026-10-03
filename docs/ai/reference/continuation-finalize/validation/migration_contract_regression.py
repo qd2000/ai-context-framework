@@ -21,7 +21,7 @@ CONFIG_FIELDS = ["task_id", "title", "objective", "workspace_root", "expected_br
     "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy",
     "created_at", "updated_at"]
 MAPPING_FIELDS = ["schema_version", "mapping_version", "source_schema_version", "target_schema_version",
-    "field_mappings", "bound_fields", "target_constants", "excluded_source_fields"]
+    "field_mappings", "runtime_field_mappings", "bound_fields", "target_constants", "excluded_source_fields"]
 RECEIPT_FIELDS = ["schema_version", "migration_id", "task_instance_id", "source_control_digest",
     "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest",
     "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
@@ -30,6 +30,7 @@ RECEIPT_FIELDS = ["schema_version", "migration_id", "task_instance_id", "source_
 MAPPED_FIELDS = [{"source": field, "target": field} for field in CONFIG_FIELDS]
 BOUND_FIELDS = ["migration_id", "task_instance_id", "source_snapshot_digest", "source_snapshot_locator",
     "source_control_digest", "source_config_projection_digest", "mapping_version", "mapping_digest"]
+RUNTIME_FIELD_MAPPINGS = [{"source": "generation", "target": "preserved_generation", "default_if_absent": 0}]
 SPECS = {
     "source_control_digest": {
         "domain": "acf.finalize.migration-source-control.v1",
@@ -55,7 +56,7 @@ SPECS = {
             "mapping_digest", "config_state", "revision", "config_locator", "target_config_digest", "record_digest"]},
     "staged_control_digest": {
         "domain": "acf.finalize.migration-staged-control.v1",
-        "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_id",
+        "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_id", "preserved_generation",
                    "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator"],
         "excluded": ["migration_state", "migration_receipt_digest", "revision", "record_digest", "updated_at"]},
     "staged_receipt_digest": {
@@ -67,7 +68,7 @@ SPECS = {
     "control_record_digest": {
         "domain": "acf.finalize.control-v2.v1",
         "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_state", "migration_id",
-                   "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
+                   "preserved_generation", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
                    "migration_receipt_digest", "revision"],
         "excluded": ["record_digest", "updated_at"]},
     "config_record_digest": {
@@ -88,7 +89,7 @@ SPECS = {
 }
 CAS_FIELDS = {
     "control": ["schema_version", "protocol_version", "migration_id", "task_instance_id", "migration_state",
-                "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
+                "preserved_generation", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
                 "migration_receipt_digest", "revision", "record_digest"],
     "intent (migration)": ["schema_version", "migration_id", "task_instance_id", "source_control_digest",
         "source_config_projection_digest", "mapping_version", "mapping_digest", "source_snapshot_digest",
@@ -171,6 +172,7 @@ def mapping_descriptor():
         "source_schema_version": "acf.continuation.control.v1",
         "target_schema_version": "acf.continuation.config.v2",
         "field_mappings": copy.deepcopy(MAPPED_FIELDS),
+        "runtime_field_mappings": copy.deepcopy(RUNTIME_FIELD_MAPPINGS),
         "bound_fields": list(BOUND_FIELDS),
         "target_constants": {"config_locator": "config-v2.json", "config_state": "staged", "revision": 1},
         "excluded_source_fields": ["schema_version"],
@@ -197,6 +199,7 @@ def sample_source():
         "history_policy": "local_first",
         "created_at": "2026-10-02T08:00:00Z",
         "updated_at": "2026-10-03T09:00:00Z",
+        "generation": 7,
     }
 
 
@@ -218,13 +221,21 @@ def make_snapshot(source=None, migration_id="m-1", task_instance_id="t-1"):
 def mapped_values(source, descriptor=None):
     descriptor = descriptor or mapping_descriptor()
     assert descriptor == mapping_descriptor()
-    assert set(source) == set(CONFIG_FIELDS) | {"schema_version"}
+    assert set(source) in (set(CONFIG_FIELDS) | {"schema_version"}, set(CONFIG_FIELDS) | {"schema_version", "generation"})
     result = {}
     for pair in descriptor["field_mappings"]:
         assert pair["source"] in source and pair["target"] not in result
         result[pair["target"]] = source[pair["source"]]
     assert set(result) == set(CONFIG_FIELDS)
     return result
+
+
+def mapped_runtime_values(source, descriptor=None):
+    descriptor = descriptor or mapping_descriptor()
+    assert descriptor == mapping_descriptor()
+    generation = source.get("generation", 0)
+    assert type(generation) is int and generation >= 0
+    return {"preserved_generation": generation}
 
 
 def make_config(snapshot, state="staged", revision=1):
@@ -258,6 +269,7 @@ def make_control(snapshot, config, state="activating", revision=1, receipt_diges
         "task_instance_id": snapshot["task_instance_id"],
         "migration_state": state,
         "migration_id": snapshot["migration_id"],
+        **mapped_runtime_values(snapshot["source_control"]),
         "source_snapshot_digest": snapshot["source_snapshot_digest"],
         "source_snapshot_locator": snapshot["source_snapshot_locator"],
         "target_config_digest": config["target_config_digest"],
@@ -331,7 +343,7 @@ def verify_artifact_chain(snapshot, config):
     assert snapshot["source_snapshot_digest"] == digest("source_snapshot_digest", snapshot)
     source = snapshot["source_control"]
     assert source["schema_version"] == "acf.continuation.control.v1"
-    assert set(source) == set(CONFIG_FIELDS) | {"schema_version"}
+    assert set(source) in (set(CONFIG_FIELDS) | {"schema_version"}, set(CONFIG_FIELDS) | {"schema_version", "generation"})
     descriptor = mapping_descriptor()
     assert config["mapping_version"] == descriptor["mapping_version"]
     assert config["mapping_digest"] == digest("mapping_digest", descriptor)
@@ -351,6 +363,11 @@ def verify_artifact_chain(snapshot, config):
     assert (config["config_state"], config["revision"]) in (("staged", 1), ("enabled", 2))
     assert config["record_digest"] == digest("config_record_digest", config)
     return expected_values
+
+
+def verify_generation_mapping(snapshot, control):
+    assert control["preserved_generation"] == mapped_runtime_values(snapshot["source_control"])["preserved_generation"]
+    assert control["record_digest"] == digest("control_record_digest", control)
 
 
 def immutable_create_if_absent(existing, proposed, digest_kind, identity_fields):
@@ -445,6 +462,7 @@ def assert_m3_expected(expected, control, intent, config, source_snapshot, recei
     mapped = verify_artifact_chain(source_snapshot, config)
     assert control["source_snapshot_digest"] == intent["source_snapshot_digest"] == config["source_snapshot_digest"] == source_snapshot["source_snapshot_digest"]
     assert control["source_snapshot_locator"] == intent["source_snapshot_locator"] == config["source_snapshot_locator"] == source_snapshot["source_snapshot_locator"]
+    verify_generation_mapping(source_snapshot, control)
     assert control["target_config_digest"] == intent["target_config_digest"] == config["target_config_digest"]
     assert control["target_config_locator"] == intent["target_config_locator"] == config["config_locator"]
     assert intent["source_control_digest"] == config["source_control_digest"] == source_snapshot["source_control_digest"]
@@ -643,7 +661,9 @@ class MigrationContractRegression(unittest.TestCase):
                 self.assertFalse(record["additionalProperties"])
                 self.assertEqual(len(expected_fields), len(set(expected_fields)))
         source_control = schema("migration-source-control")["$defs"]["control_v1"]
-        self.assertEqual(set(CONFIG_FIELDS + SPECS["source_config_projection_digest"]["source_excluded"]), set(source_control["properties"]))
+        self.assertEqual(set(CONFIG_FIELDS + SPECS["source_config_projection_digest"]["source_excluded"] + ["generation"]), set(source_control["properties"]))
+        self.assertNotIn("generation", source_control["required"])
+        self.assertEqual(source_control["properties"]["timing_profile"]["enum"], ["standard", "long-running", "custom", "legacy"])
         target_config = schema("migration-config-v2")
         target_spec = SPECS["target_config_digest"]
         self.assertEqual(set(target_spec["fields"] + target_spec["target_excluded"]), set(target_config["properties"]))
@@ -653,6 +673,9 @@ class MigrationContractRegression(unittest.TestCase):
             {"if": {"properties": {"config_state": {"const": "staged"}}}, "then": {"properties": {"revision": {"const": 1}}}},
             {"if": {"properties": {"config_state": {"const": "enabled"}}}, "then": {"properties": {"revision": {"const": 2}}}},
         ])
+        self.assertIn("preserved_generation", schema("control-v2")["required"])
+        self.assertEqual(schema("control-v2")["properties"]["preserved_generation"], {"type": "integer", "minimum": 0})
+        self.assertEqual(schema("migration-mapping")["properties"]["runtime_field_mappings"]["const"], RUNTIME_FIELD_MAPPINGS)
 
     def test_h2_golden_canonical_bytes_hash_and_receipt_derivation(self):
         pinned = json.loads(read(BASE + "validation/migration_golden_vectors.json", current=True))
@@ -714,6 +737,7 @@ class MigrationContractRegression(unittest.TestCase):
         stale_mutations = (
             ("control", "migration_state", "needs_review"), ("intent (migration)", "state", "needs_review"),
             ("intent (migration)", "migration_id", "m-2"), ("config", "revision", 3),
+            ("control", "preserved_generation", 42),
             ("intent (migration)", "source_config_projection_digest", "f" * 64),
         )
         for record_name, field, value in stale_mutations:
@@ -789,12 +813,31 @@ class MigrationContractRegression(unittest.TestCase):
         source = sample_source()
         source.update(workstream_id="WS-custom-41", work_selection_mode="authority_cursor_locked",
                       timing_profile="custom", interval_minutes=37, lease_ttl_minutes=211,
-                      renew_interval_minutes=43, heartbeat_interval_minutes=13, stale_after_minutes=89)
+                      renew_interval_minutes=43, heartbeat_interval_minutes=13, stale_after_minutes=89,
+                      generation=41)
         source_snapshot = make_snapshot(source, migration_id="mig-custom", task_instance_id="task-instance-custom")
         config = make_config(source_snapshot)
         mapped = verify_artifact_chain(source_snapshot, config)
         self.assertEqual(mapped, {field: source[field] for field in CONFIG_FIELDS})
         self.assertEqual((config["timing_profile"], config["interval_minutes"], config["heartbeat_interval_minutes"]), ("custom", 37, 13))
+        control = make_control(source_snapshot, config)
+        self.assertEqual(control["preserved_generation"], 41)
+        verify_generation_mapping(source_snapshot, control)
+
+        legacy = sample_source()
+        legacy["timing_profile"] = "legacy"
+        legacy.pop("generation")
+        legacy_snapshot = make_snapshot(legacy, migration_id="mig-legacy", task_instance_id="task-legacy")
+        legacy_config = make_config(legacy_snapshot)
+        legacy_control = make_control(legacy_snapshot, legacy_config)
+        self.assertEqual(legacy_control["preserved_generation"], 0)
+        self.assertNotIn("generation", legacy_snapshot["source_control"])
+        verify_artifact_chain(legacy_snapshot, legacy_config)
+        verify_generation_mapping(legacy_snapshot, legacy_control)
+        for invalid in (-1, True, 1.5):
+            invalid_source = dict(legacy, generation=invalid)
+            with self.assertRaises(AssertionError):
+                mapped_runtime_values(invalid_source)
 
         for artifact, digest_kind, identity_fields in (
             (source_snapshot, "source_snapshot_digest", ("migration_id", "task_instance_id", "source_snapshot_locator")),

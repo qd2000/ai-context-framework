@@ -14,9 +14,7 @@
     "expected_head",
     "mode",
     "target_disposition",
-    "stage",
-    "next_action",
-    "verification"
+    "checkpoint"
   ],
   "properties": {
     "schema_version": {
@@ -51,35 +49,6 @@
         "release_to_reconciling"
       ]
     },
-    "stage": {
-      "anyOf": [
-        {
-          "type": "string",
-          "maxLength": 512
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "next_action": {
-      "anyOf": [
-        {
-          "type": "string",
-          "maxLength": 512
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "verification": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "maxLength": 512
-      },
-      "maxItems": 128
-    }
+    "checkpoint": {"$ref": "checkpoint-payload.schema.json"}
   }
 }

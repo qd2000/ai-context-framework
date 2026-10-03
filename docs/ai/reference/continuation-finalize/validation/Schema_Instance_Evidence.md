@@ -87,3 +87,21 @@ fixtures 中的 digest/signature/base64 为固定结构值；schema-valid 不等
 同轮 migration contract regression 为 11 tests PASS / exit=0，closure regression 为 13 tests PASS / exit=0，public regression 为 18 tests PASS / exit=0。两个 fixed-head negative controls 都直接读取 `git show 81999cdd...:<existing path>`：migration 检出旧 scope projection、缺少 snapshot/config bindings 与旧 M1/M2 发布顺序；closure 检出缺少 fixed scope kind 与 queried-only no-write 条款。它们均 PASS / exit=0，且不是因 baseline 缺少新增文件而触发。
 
 这些是设计合同、golden vectors、schema instances 与静态 oracle 证据；不证明真实 create-if-absent/CAS、强杀恢复、Windows durability、legacy binary fence 或 Phase B/C runtime 行为。
+
+## WS027 Gate B0 四项 P1 合同 closure
+
+2026-10-03，基于精确起点 `3c72a1567ad9c998983b11b83fef4fcf6dea33c2` 更新 Gate B0 合同、schema、golden vectors 与验证夹具：v1 optional `generation` 原值/缺省 0 映射到 `control-v2.preserved_generation` 并进入 control/staged digest；完整 typed checkpoint 嵌入 request payload 并参加 request digest；guard publication 采用 `not_attempted → publish_intent → published` 的 durable 单调证明，区分 owner abort、guard 前 abandon 与 restore-before resolution abort，并冻结 receipt→责任终态→clear own guard 恢复顺序；legacy `continuation init --force` 在 shared task-state lock 下、任何 mkdir/write/replace/unlink 前拒绝 v2 authority、active transaction/lease、unresolved external effect、不完整 lookup、未知/损坏状态及锁冲突。
+
+本候选的既有验证结果：
+
+| 命令 | 结果 |
+|---|---|
+| PowerShell 7 `Test-Json` schema instance harness | 30 concrete schemas + common shared defs；233 instances、5 copy assertions、3 dialect probes PASS / exit=0 |
+| `uv run python validation/migration_contract_regression.py`（路径见上） | 11 tests PASS / exit=0 |
+| `uv run python validation/closure_contract_regression.py`（路径见上） | 15 tests PASS / exit=0 |
+| `uv run python validation/contract_regression.py`（路径见上） | 18 tests PASS / exit=0 |
+| `uv run acf check --strict --json` | 无 errors/warnings / exit=0 |
+| `git.exe diff --check` | PASS / exit=0 |
+| `uv run acf workstream guard WS027 --files <31 explicit contract/schema/validation paths> --json` | 31 files all in scope；无 conflict、violation、out-of-scope 或 unattributed dirty file / exit=0 |
+
+这些结果验证 schema 具体实例、固定 digest vectors 与合同 oracle；不证明真实文件系统 CAS/create-if-absent、crash recovery、Windows durability、旧 binary 隔离或 Phase B/C runtime 实现。

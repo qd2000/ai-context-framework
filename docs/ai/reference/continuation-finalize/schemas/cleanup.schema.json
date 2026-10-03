@@ -86,6 +86,10 @@
           "handoff_state": {"enum": ["acknowledged", "warning", "not_required"]}
         }
       }
+    },
+    {
+      "if": {"properties": {"state": {"const": "not_required"}}},
+      "then": {"properties": {"index_state": {"const": "not_required"}, "handoff_state": {"const": "not_required"}}}
     }
   ]
 }

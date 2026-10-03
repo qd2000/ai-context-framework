@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "checkpoint-payload.schema.json",
+  "title": "ACF atomic handoff checkpoint payload v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "status",
+    "stage",
+    "next_action",
+    "completed",
+    "constraints",
+    "supersede_constraints",
+    "evidence_refs",
+    "open_questions",
+    "resolve_open_questions",
+    "plan_refs",
+    "verification"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.checkpoint-payload.v1"},
+    "status": {"anyOf": [{"enum": ["ready", "running", "waiting_external", "reconciling", "blocked_human", "paused", "done"]}, {"type": "null"}]},
+    "stage": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
+    "next_action": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
+    "completed": {"$ref": "#/$defs/text_list"},
+    "constraints": {"$ref": "#/$defs/text_list"},
+    "supersede_constraints": {"$ref": "#/$defs/text_list"},
+    "evidence_refs": {"$ref": "#/$defs/text_list"},
+    "open_questions": {"$ref": "#/$defs/text_list"},
+    "resolve_open_questions": {"$ref": "#/$defs/text_list"},
+    "plan_refs": {"$ref": "#/$defs/text_list"},
+    "verification": {"$ref": "#/$defs/text_list"}
+  },
+  "$defs": {
+    "text_list": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 4096}
+    }
+  }
+}

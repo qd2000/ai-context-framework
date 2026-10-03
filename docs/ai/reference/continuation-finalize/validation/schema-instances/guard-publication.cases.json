@@ -1,0 +1,78 @@
+{
+  "schema": "guard-publication.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "not-attempted-before-marker",
+      "expected_valid": true,
+      "rationale": "唯一可证明 guard 从未发布的完整初始记录。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "epoch-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "d4c03e8ae7e7ff61d9cc7508d12cd91cd7db0addff5ded081c3832c41ea0f420",
+        "state": "not_attempted",
+        "revision": 0,
+        "published_guard_revision": null,
+        "published_guard_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "publish-intent-before-guard",
+      "expected_valid": true,
+      "rationale": "guard create 前先 durable 发布单调 intent。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "epoch-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "ba58ad5c6486c36b80c3fbc421e6faa31c390d353efb3c06dfd0bc2a3990ea10",
+        "state": "publish_intent",
+        "revision": 1,
+        "published_guard_revision": null,
+        "published_guard_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "published-guard-bound",
+      "expected_valid": true,
+      "rationale": "published 状态绑定首次 durable prepared guard 的 revision 与 digest。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "epoch-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "3020d05ea66c7a3f2402b61a5a96df0262a5f02e867301639434576e1ef176f6",
+        "state": "published",
+        "revision": 2,
+        "published_guard_revision": 1,
+        "published_guard_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "published-revision-mismatch",
+      "expected_valid": false,
+      "rationale": "published 只能绑定初始 guard revision=1。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "epoch-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "eb1a79405ba1fbedfcda28ef39698dbf7ba023097b58dfc595e012b33a9191ec",
+        "state": "published",
+        "revision": 2,
+        "published_guard_revision": 2,
+        "published_guard_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

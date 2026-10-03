@@ -31,6 +31,7 @@
     "durability_level",
     "storage_reservation_bytes",
     "cleanup_intent_source",
+    "guard_publication_locator",
     "published_at"
   ],
   "properties": {
@@ -325,6 +326,7 @@
         }
       }
     },
+    "guard_publication_locator": {"const": "guard-publication.json"},
     "published_at": {
       "$ref": "common.schema.json#/$defs/timestamp"
     }

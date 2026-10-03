@@ -18,7 +18,7 @@ BASELINE = None
 ROLES = ["state.json", "rounds.json", "workspace.json", "last_run.json", "coordination.json", "lease.json"]
 MODES = {
     "preserve_current_workspace_and_release_to_reconciling": ("committed", "released_to_reconciling"),
-    "restore_original_before": ("aborted", "owner_authorized_abort"),
+    "restore_original_before": ("aborted", "resolution_restored_original_before"),
     "apply_explicit_resolution_after": ("committed", "released_to_reconciling"),
 }
 
@@ -129,6 +129,38 @@ def request_envelope(value, request_spec):
     assert value["operation_id"] == hashlib.sha256(b"acf.finalize.operation.v1\0" + canonical(operation).encode()).hexdigest()
 
 
+def candidate_without_guard_decision(publication, *, identity_matches, guard_present, receipt_present, all_before):
+    """Contract oracle: absence proves abandon only with the complete never-published record."""
+    if receipt_present:
+        return "recover_same_terminal_operation"
+    if (not guard_present and identity_matches and all_before
+            and publication["state"] == "not_attempted" and publication["revision"] == 0):
+        return "abandoned_before_guard"
+    return "needs_review"
+
+
+def owner_abort_eligible(*, guard_state, plan_kind, commit_started, commit_started_at,
+                         capability_valid, all_before, publication_matches_guard):
+    return (guard_state == "prepared" and plan_kind == "original" and not commit_started
+            and commit_started_at is None and capability_valid and all_before
+            and publication_matches_guard)
+
+
+def checkpoint_retirements_valid(checkpoint, *, current_constraints, current_questions):
+    retired = checkpoint["supersede_constraints"]
+    resolved = checkpoint["resolve_open_questions"]
+    return (set(retired) <= set(current_constraints) and set(resolved) <= set(current_questions)
+            and (not retired and not resolved or bool(checkpoint["evidence_refs"])))
+
+
+def legacy_init_force_decision(*, control_version, lookup_complete, artifacts_known, active_transaction, lock_acquired,
+                              active_lease=False, unresolved_effect=False):
+    if (control_version not in ("v1", "absent") or not lookup_complete or not artifacts_known
+            or active_transaction or active_lease or unresolved_effect or not lock_acquired):
+        return "refuse_zero_namespace_writes"
+    return "legacy_reset_allowed"
+
+
 def acyclic_resolution_specs(ss):
     nodes = {"resolution_manifest_digest", "resolution_intent_digest", "signature_payload",
              "authority_digest", "resolution_plan_digest", "resolution_package_digest"}
@@ -233,17 +265,46 @@ class ClosureRegression(unittest.TestCase):
         self.assertIn("payload", schema("caller-request")["required"], "H4: typed payload/envelope still conflated")
         payload = schema("request-payload")
         self.assertEqual(payload["properties"]["mode"], {"const": "handoff"})
-        self.assertNotIn("checkpoint_payload_digest", payload["properties"])
+        checkpoint = schema("checkpoint-payload")
+        checkpoint_fields = ["schema_version", "status", "stage", "next_action", "completed", "constraints",
+                             "supersede_constraints", "evidence_refs", "open_questions", "resolve_open_questions",
+                             "plan_refs", "verification"]
+        self.assertEqual(checkpoint["required"], checkpoint_fields)
+        self.assertEqual(payload["properties"]["checkpoint"], {"$ref": "checkpoint-payload.schema.json"})
+        self.assertEqual(checkpoint["properties"]["status"]["anyOf"][0]["enum"],
+                         ["ready", "running", "waiting_external", "reconciling", "blocked_human", "paused", "done"])
+        self.assertEqual(checkpoint["properties"]["status"]["anyOf"][1], {"type": "null"})
+        self.assertEqual(checkpoint["properties"]["stage"]["anyOf"][1], {"type": "null"})
+        self.assertTrue(checkpoint["properties"]["completed"]["$ref"].endswith("#/$defs/text_list"))
         ss = specs()
         self.assertEqual(set(ss["request_digest"]["fields"]), set(payload["required"]))
+        self.assertIn("checkpoint", ss["request_digest"]["fields"])
         req = fixture("request-payload")
         envelope = fixture("caller-request")
         request_envelope(envelope, ss["request_digest"])
         request_envelope(dict(envelope, persisted_at="different", request_file_locator="continuation/other.json"), ss["request_digest"])
         with self.assertRaises(AssertionError):
             request_envelope(dict(envelope, canonical_request_bytes_b64="e30="), ss["request_digest"])
-        bad = dict(req, verification=req["verification"] + ["different"])
+        bad = copy.deepcopy(req)
+        bad["checkpoint"]["verification"].append("different")
         self.assertNotEqual(digest(ss["request_digest"], req), digest(ss["request_digest"], bad))
+        bad = copy.deepcopy(req)
+        bad["checkpoint"]["supersede_constraints"].append("retired constraint")
+        self.assertNotEqual(digest(ss["request_digest"], req), digest(ss["request_digest"], bad))
+        checkpoint_cases = json.loads(read(BASE + "validation/schema-instances/checkpoint-payload.cases.json", True))["cases"]
+        self.assertTrue(next(c for c in checkpoint_cases if c["name"] == "valid-complete-checkpoint")["expected_valid"])
+        self.assertFalse(next(c for c in checkpoint_cases if c["name"] == "duplicate-list-item")["expected_valid"])
+        self.assertTrue(checkpoint_retirements_valid(req["checkpoint"],
+                                                     current_constraints=["preserve unrelated work", "old deadline"],
+                                                     current_questions=["which runner owns the task?"]))
+        self.assertFalse(checkpoint_retirements_valid(req["checkpoint"],
+                                                      current_constraints=["preserve unrelated work"],
+                                                      current_questions=[]))
+        no_evidence = copy.deepcopy(req["checkpoint"])
+        no_evidence["evidence_refs"] = []
+        self.assertFalse(checkpoint_retirements_valid(no_evidence,
+                                                      current_constraints=["preserve unrelated work", "old deadline"],
+                                                      current_questions=["which runner owns the task?"]))
         for component in ("index_stage", "tracked_dirty", "untracked", "rename_copy", "symlink", "stat_only", "submodule"):
             s = ss[component + "_digest"]
             self.assertEqual(s["entries_from"], component)
@@ -374,6 +435,103 @@ class ClosureRegression(unittest.TestCase):
         request_envelope(envelope, specs()["request_digest"])
         golden = json.loads(read(BASE + "validation/closure_golden_vectors.json", True))
         self.assertEqual(golden["canonical_result_digest"]["record"]["finalize_scope_id"], envelope["finalize_scope_id"])
+
+    def test_14_guard_publication_proof_abort_classes_and_recovery_order(self):
+        pub_schema = schema("guard-publication")
+        spec = specs()["guard_publication_digest"]
+        self.assertEqual(spec["domain"], "acf.finalize.guard-publication.v1")
+        self.assertEqual(set(spec["fields"] + spec["excluded"]), set(pub_schema["properties"]))
+        self.assertEqual(set(spec["fields"]), set(pub_schema["required"]) - {"record_digest", "updated_at"})
+        cases = json.loads(read(BASE + "validation/schema-instances/guard-publication.cases.json", True))["cases"]
+        records = {case["name"]: case["instance"] for case in cases}
+        for name in ("not-attempted-before-marker", "publish-intent-before-guard", "published-guard-bound"):
+            record = records[name]
+            self.assertEqual(record["record_digest"], digest(spec, record))
+        golden = json.loads(read(BASE + "validation/closure_golden_vectors.json", True))["guard_publication_digest"]
+        self.assertEqual(golden["record"], records["not-attempted-before-marker"])
+        self.assertEqual(golden["canonical_utf8"], canonical(projection(spec, records["not-attempted-before-marker"])))
+        self.assertEqual(golden["sha256"], digest(spec, records["not-attempted-before-marker"]))
+        self.assertEqual(pub_schema["properties"]["state"]["enum"], ["not_attempted", "publish_intent", "published"])
+        self.assertEqual(pub_schema["allOf"][0]["then"]["properties"]["revision"], {"const": 0})
+        self.assertEqual(pub_schema["allOf"][1]["then"]["properties"]["revision"], {"const": 1})
+        self.assertEqual(pub_schema["allOf"][2]["then"]["properties"]["revision"], {"const": 2})
+        package_schema = schema("transaction-package")
+        self.assertIn("guard_publication_locator", package_schema["required"])
+        self.assertEqual(package_schema["properties"]["guard_publication_locator"], {"const": "guard-publication.json"})
+        package_cases = json.loads(read(BASE + "validation/schema-instances/transaction-package.cases.json", True))["cases"]
+        self.assertFalse(next(c for c in package_cases if c["name"] == "missing-guard-publication-locator")["expected_valid"])
+
+        no_guard = records["not-attempted-before-marker"]
+        self.assertEqual(candidate_without_guard_decision(no_guard, identity_matches=True, guard_present=False,
+                                                          receipt_present=False, all_before=True), "abandoned_before_guard")
+        for changes in (
+            {"identity_matches": False}, {"guard_present": True}, {"all_before": False},
+        ):
+            args = dict(identity_matches=True, guard_present=False, receipt_present=False, all_before=True)
+            args.update(changes)
+            self.assertEqual(candidate_without_guard_decision(no_guard, **args), "needs_review")
+        for name in ("publish-intent-before-guard", "published-guard-bound"):
+            self.assertEqual(candidate_without_guard_decision(records[name], identity_matches=True, guard_present=False,
+                                                              receipt_present=False, all_before=True), "needs_review")
+        self.assertEqual(candidate_without_guard_decision(no_guard, identity_matches=False, guard_present=False,
+                                                          receipt_present=True, all_before=False), "recover_same_terminal_operation")
+        self.assertEqual(owner_abort_eligible(guard_state="prepared", plan_kind="original", commit_started=False,
+                                              commit_started_at=None, capability_valid=True, all_before=True,
+                                              publication_matches_guard=True), True)
+        for changes in ({"commit_started": True}, {"plan_kind": "resolution"}, {"capability_valid": False},
+                        {"all_before": False}, {"publication_matches_guard": False}):
+            args = dict(guard_state="prepared", plan_kind="original", commit_started=False, commit_started_at=None,
+                        capability_valid=True, all_before=True, publication_matches_guard=True)
+            args.update(changes)
+            self.assertFalse(owner_abort_eligible(**args))
+        corrupt = dict(records["not-attempted-before-marker"], record_digest="f" * 64)
+        self.assertNotEqual(corrupt["record_digest"], digest(spec, corrupt))
+
+        receipt_cases = json.loads(read(BASE + "validation/schema-instances/terminal-receipt.cases.json", True))["cases"]
+        receipt_map = {case["name"]: case for case in receipt_cases}
+        self.assertEqual(receipt_map["owner-aborted"]["instance"]["domain_outcome"], "owner_authorized_abort")
+        resolution_abort = receipt_map["resolution-aborted"]["instance"]
+        self.assertEqual((resolution_abort["terminal_outcome"], resolution_abort["domain_outcome"],
+                          resolution_abort["effective_plan_kind"]),
+                         ("aborted", "resolution_restored_original_before", "resolution"))
+        self.assertNotEqual(receipt_map["abandoned-before-guard"]["instance"]["domain_outcome"],
+                            resolution_abort["domain_outcome"])
+        protocol_text = read(BASE + "Protocol_State_Machine.md")
+        ordered = ("create-if-absent durable receipt", "durable cleanup observation", "CAS 清除 exact own guard")
+        positions = [protocol_text.index(item) for item in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("not_attempted` 配现存 guard", protocol_text)
+        self.assertIn("published` 配无 guard", protocol_text)
+
+    def test_15_legacy_init_force_fenced_before_namespace_mutation(self):
+        protocol_text = read(BASE + "Protocol_State_Machine.md")
+        matrix_row = next(line for line in protocol_text.splitlines()
+                          if line.startswith("| `init` /") and "continuation init --force" in line)
+        for required in ("task-state lock", "未持锁前不得 mkdir", "incomplete lookup", "unknown/corrupt artifact",
+                         "active lease", "unresolved external effect", "零 namespace 写拒绝", "`--force` 不能绕过"):
+            self.assertIn(required, matrix_row)
+        self.assertIn("旧 `init --force` binary", protocol_text)
+        self.assertIn("若不能在 activation barrier 前证明从该 task store 隔离，则 activation 必须失败", protocol_text)
+        self.assertIn("continuation init --force", read("docs/ai/decisions/ADR-0008.md", True))
+        allowed = dict(control_version="v1", lookup_complete=True, artifacts_known=True,
+                       active_transaction=False, lock_acquired=True)
+        self.assertEqual(legacy_init_force_decision(**allowed), "legacy_reset_allowed")
+        for changes in (
+            {"control_version": "v2"}, {"control_version": "unknown"}, {"lookup_complete": False},
+            {"artifacts_known": False}, {"active_transaction": True}, {"active_lease": True},
+            {"unresolved_effect": True},
+        ):
+            args = dict(allowed)
+            args.update(changes)
+            self.assertEqual(legacy_init_force_decision(**args), "refuse_zero_namespace_writes")
+        force_effects = json.loads(read(BASE + "validation/legacy-init-force-counterexamples.json", True))
+        self.assertEqual(force_effects["command"], "acf continuation init --force")
+        self.assertEqual(force_effects["refusal_side_effects"], {"mkdir": 0, "write": 0, "replace": 0, "unlink": 0})
+        for case in force_effects["cases"]:
+            actual = legacy_init_force_decision(**case["precondition"])
+            self.assertEqual(actual, case["expected_decision"], case["name"])
+            if actual == "refuse_zero_namespace_writes":
+                self.assertEqual(case["side_effects"], force_effects["refusal_side_effects"], case["name"])
 
     def test_11_exact_cleanup_seed_projection_and_golden_consistency(self):
         ss = specs()

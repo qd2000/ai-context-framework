@@ -95,6 +95,13 @@
         },
         "excluded_source_fields": [
           "schema_version"
+        ],
+        "runtime_field_mappings": [
+          {
+            "source": "generation",
+            "target": "preserved_generation",
+            "default_if_absent": 0
+          }
         ]
       },
       "name": "valid-versioned-mapping-v1",
@@ -194,10 +201,116 @@
         },
         "excluded_source_fields": [
           "schema_version"
+        ],
+        "runtime_field_mappings": [
+          {
+            "source": "generation",
+            "target": "preserved_generation",
+            "default_if_absent": 0
+          }
         ]
       },
       "name": "omitted-or-renamed-source-field",
       "rationale": "mapping v1 不得省略或重命名任何 source config 字段。",
+      "expected_valid": false
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration-mapping.v1",
+        "mapping_version": 1,
+        "source_schema_version": "acf.continuation.control.v1",
+        "target_schema_version": "acf.continuation.config.v2",
+        "field_mappings": [
+          {
+            "source": "task_id",
+            "target": "task_id"
+          },
+          {
+            "source": "title",
+            "target": "title"
+          },
+          {
+            "source": "objective",
+            "target": "objective"
+          },
+          {
+            "source": "workspace_root",
+            "target": "workspace_root"
+          },
+          {
+            "source": "expected_branch",
+            "target": "expected_branch"
+          },
+          {
+            "source": "bootstrap_head",
+            "target": "bootstrap_head"
+          },
+          {
+            "source": "workstream_id",
+            "target": "workstream_id"
+          },
+          {
+            "source": "work_selection_mode",
+            "target": "work_selection_mode"
+          },
+          {
+            "source": "timing_profile",
+            "target": "timing_profile"
+          },
+          {
+            "source": "interval_minutes",
+            "target": "interval_minutes"
+          },
+          {
+            "source": "lease_ttl_minutes",
+            "target": "lease_ttl_minutes"
+          },
+          {
+            "source": "renew_interval_minutes",
+            "target": "renew_interval_minutes"
+          },
+          {
+            "source": "heartbeat_interval_minutes",
+            "target": "heartbeat_interval_minutes"
+          },
+          {
+            "source": "stale_after_minutes",
+            "target": "stale_after_minutes"
+          },
+          {
+            "source": "history_policy",
+            "target": "history_policy"
+          },
+          {
+            "source": "created_at",
+            "target": "created_at"
+          },
+          {
+            "source": "updated_at",
+            "target": "updated_at"
+          }
+        ],
+        "bound_fields": [
+          "migration_id",
+          "task_instance_id",
+          "source_snapshot_digest",
+          "source_snapshot_locator",
+          "source_control_digest",
+          "source_config_projection_digest",
+          "mapping_version",
+          "mapping_digest"
+        ],
+        "target_constants": {
+          "config_locator": "config-v2.json",
+          "config_state": "staged",
+          "revision": 1
+        },
+        "excluded_source_fields": [
+          "schema_version"
+        ]
+      },
+      "name": "missing-runtime-field-mapping",
+      "rationale": "固定 descriptor 不得省略 control-v2 generation 映射。",
       "expected_valid": false
     }
   ]

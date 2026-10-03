@@ -19,7 +19,8 @@
         "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "source_snapshot_locator": "migration/source-control.json",
         "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "target_config_locator": "config-v2.json"
+        "target_config_locator": "config-v2.json",
+        "preserved_generation": 41
       }
     },
     {
@@ -39,7 +40,8 @@
         "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "source_snapshot_locator": "migration/source-control.json",
         "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "target_config_locator": "config-v2.json"
+        "target_config_locator": "config-v2.json",
+        "preserved_generation": 41
       }
     },
     {
@@ -59,7 +61,8 @@
         "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "source_snapshot_locator": "migration/source-control.json",
         "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "target_config_locator": "config-v2.json"
+        "target_config_locator": "config-v2.json",
+        "preserved_generation": 41
       }
     },
     {
@@ -79,7 +82,29 @@
         "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "source_snapshot_locator": "migration/source-control.json",
         "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "target_config_locator": "config-v2.json"
+        "target_config_locator": "config-v2.json",
+        "preserved_generation": 41
+      }
+    },
+    {
+      "name": "negative-preserved-generation",
+      "expected_valid": false,
+      "rationale": "control-v2 preserved_generation 必须是非负整数。",
+      "instance": {
+        "schema_version": "acf.continuation.control.v2",
+        "protocol_version": 2,
+        "task_instance_id": "task-1",
+        "migration_state": "enabled",
+        "migration_id": "mig-1",
+        "migration_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "revision": 2,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_locator": "config-v2.json",
+        "preserved_generation": -1
       }
     }
   ]

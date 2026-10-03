@@ -11,7 +11,7 @@
     "generation": 7,
     "expected_head": "1111111111111111111111111111111111111111",
     "transaction_epoch": "tx-1",
-    "package_digest": "1bd152e5b2e6212e6fbe88b753a51991d0235e0a8928c8781333681e9186331a",
+    "package_digest": "8a8c4a265aca75848ce9abbe79f134cd8c2295a0e4cca3bbcd3c8ee1ada6e252",
     "credential_verifier_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "effect_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -113,7 +113,8 @@
       "handoff_payload_locator": "continuation/handoff/1.json",
       "cleanup_intent_digest": "4edde65bf9cf8b28aee598a68d0a0a4db828585006a66c8cbdff72b205a55352"
     },
-    "published_at": "2026-10-03T09:00:00Z"
+    "published_at": "2026-10-03T09:00:00Z",
+    "guard_publication_locator": "guard-publication.json"
   },
   "receipt": {
     "schema_version": "acf.continuation.terminal-receipt.v1",

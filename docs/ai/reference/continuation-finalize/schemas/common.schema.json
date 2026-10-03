@@ -90,6 +90,7 @@
         "released_to_reconciling",
         "owner_authorized_abort",
         "abandoned_before_guard",
+        "resolution_restored_original_before",
         "blocked_by_effect",
         "blocked_by_workspace",
         "identity_drift"

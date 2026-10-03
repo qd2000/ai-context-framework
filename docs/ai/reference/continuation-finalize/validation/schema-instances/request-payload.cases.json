@@ -5,7 +5,7 @@
     {
       "name": "valid",
       "expected_valid": true,
-      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
+      "rationale": "完整 typed checkpoint 参与 request_digest，digest 不代表 runtime authenticity。",
       "instance": {
         "schema_version": "acf.continuation.request-payload.v1",
         "task_instance_id": "task-1",
@@ -16,17 +16,43 @@
         "expected_head": "1111111111111111111111111111111111111111",
         "mode": "handoff",
         "target_disposition": "release_to_reconciling",
-        "stage": null,
-        "next_action": null,
-        "verification": [
-          "bounded-evidence"
-        ]
+        "checkpoint": {
+          "schema_version": "acf.continuation.checkpoint-payload.v1",
+          "status": "ready",
+          "stage": "contract-review",
+          "next_action": "Resolve the two cited review items.",
+          "completed": [
+            "Gate B0 contract reviewed."
+          ],
+          "constraints": [
+            "preserve unrelated work",
+            "old deadline"
+          ],
+          "supersede_constraints": [
+            "old deadline"
+          ],
+          "evidence_refs": [
+            "validation/whole-gate-review.md#checkpoint"
+          ],
+          "open_questions": [
+            "which runner owns the task?"
+          ],
+          "resolve_open_questions": [
+            "which runner owns the task?"
+          ],
+          "plan_refs": [
+            "ADR-0008#decision"
+          ],
+          "verification": [
+            "all checkpoint fields are typed and included in request identity."
+          ]
+        }
       }
     },
     {
       "name": "targeted-invalid",
       "expected_valid": false,
-      "rationale": "v2 不合同化 checkpoint/checkpoint_only。",
+      "rationale": "checkpoint/checkpoint_only 不是 v2 handoff mode，且 payload 必须内嵌完整 checkpoint。",
       "instance": {
         "schema_version": "acf.continuation.request-payload.v1",
         "task_instance_id": "task-1",
@@ -37,11 +63,37 @@
         "expected_head": "1111111111111111111111111111111111111111",
         "mode": "checkpoint",
         "target_disposition": "checkpoint_only",
-        "stage": null,
-        "next_action": null,
-        "verification": [
-          "bounded-evidence"
-        ]
+        "checkpoint": {
+          "schema_version": "acf.continuation.checkpoint-payload.v1",
+          "status": "ready",
+          "stage": "contract-review",
+          "next_action": "Resolve the two cited review items.",
+          "completed": [
+            "Gate B0 contract reviewed."
+          ],
+          "constraints": [
+            "preserve unrelated work",
+            "old deadline"
+          ],
+          "supersede_constraints": [
+            "old deadline"
+          ],
+          "evidence_refs": [
+            "validation/whole-gate-review.md#checkpoint"
+          ],
+          "open_questions": [
+            "which runner owns the task?"
+          ],
+          "resolve_open_questions": [
+            "which runner owns the task?"
+          ],
+          "plan_refs": [
+            "ADR-0008#decision"
+          ],
+          "verification": [
+            "all checkpoint fields are typed and included in request identity."
+          ]
+        }
       }
     }
   ]

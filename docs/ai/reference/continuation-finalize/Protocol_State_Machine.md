@@ -10,7 +10,7 @@
 
 ### 1.1 Frozen transition table
 
-未列出的边一律非法并零写。aborted* 仅在 durable evidence 证明尚未发生不可逆 business write，或显式 resolution plan 的终态就是恢复 before-image 时允许。
+未列出的边一律非法并零写。三类 abort 的证明彼此不替代：owner abort 必须是 prepared/original 且 commit_started=false、原 owner capability 仍有效、all-before；abandon 必须具有 package 身份相符的 durable guard-publication=not_attempted、没有 guard/receipt 且 all-before；resolution abort 只允许已授权的 restore_original_before plan 完成并证明 all-before。任一证明缺失或冲突均进入 needs_review，禁止从当前 guard absence 推断 guard 从未发布。
 
 | from | allowed next |
 |---|---|
@@ -26,7 +26,7 @@
 | committed | 无；terminal |
 | aborted | 无；terminal |
 
-* ordinary aborted 只在 durable guard 明确 commit_started=false 时允许；任何从 commit_started=true 状态派生的 needs_recovery/needs_review 均禁止使用该边。
+* owner-authenticated ordinary aborted 只在 durable guard 明确 commit_started=false 时允许；任何从 commit_started=true 状态派生的 needs_recovery/needs_review 均禁止使用该边。candidate_published 的 guard 前 abandon 是另一条独立终态路径，必须满足本节的 durable not_attempted publication proof。
 
 ** resolution_committing→aborted 只表示已验证的 restore_original_before resolution 终态，必须 all-before、effective_plan_kind=resolution、resolution authority/plan digest 精确匹配；它不是普通 owner abort。
 
@@ -34,7 +34,15 @@
 
 离开已激活 resolution 的 `needs_review` 前，MUST 在同一 task state lock 内重新读取并 CAS 比较相同的 operation_id、transaction_epoch、guard_revision、resolution_id、active_plan_digest、active_package_digest，并重新验证 immutable resolution-intent→authority→plan→package 链、authority 当前仍有效、workspace/effect 当前 observation 可接受，以及每个 canonical target 仍严格属于该 resolution 冻结的 `resolution-current before-image` 或 `approved resolution-after`。任一 identity/revision 漂移、authority/workspace/effect 失效或 unknown third target state 都必须保持 `needs_review`、零 business write；不得回退 original、生成替代 resolution，或以 ordinary abort 绕过 `commit_started=true`。
 
-任何 recovery 都必须保持同一个 formal operation_id 与 transaction_epoch；不得通过新 operation 逃避旧 guard。candidate_published 在 guard 之前崩溃且 all-before 可证明时，以 aborted + domain_outcome=abandoned_before_guard 终结。
+任何 recovery 都必须保持同一个 formal operation_id 与 transaction_epoch；不得通过新 operation 逃避旧 guard。
+
+candidate package create-if-absent 前，先 create-if-absent 写入该 operation 的 guard-publication record=`not_attempted`, revision=0，再发布 candidate marker。该 record 绑定 task/operation/transaction epoch/package digest 且不可删除；任何 candidate 都必须可从 exact package locator 找到它。首次 guard publication 前，state lock 内 CAS 它为 `publish_intent`, revision=1；随后 durable publish/reopen 验证 guard revision=1；最后 CAS record 为 `published`, revision=2，并写入该 guard digest。guard record 与 publication record 均不得被普通 cleanup 删除；terminal recovery 只能验证其 lineage 并保留审计摘要。
+
+candidate_published 无 guard、无 receipt、canonical all-before 仅在 exact publication record 完整有效且 state=`not_attempted`/revision=0 时可自动写入 aborted receipt，domain_outcome=`abandoned_before_guard`；此为唯一 positive never-published proof。`not_attempted` 配现存 guard、`publish_intent` 配无 guard、`published` 配无 guard、record 缺失/损坏/身份不符，或任一 target 不是 all-before，均为 needs_review、零业务写，不得猜测或自动 abandon。`publish_intent` 配 exact prepared guard 时只可按 prepared recovery 处理；published record 的初始 guard digest/revision 必须与首次 durable guard 完全匹配。
+
+Owner-authenticated abort 仅作用于 exact prepared/original guard；锁内 fresh CAS identity/revision，`commit_started=false` 且 `commit_started_at=null`，all-before，原 capability/lease/generation 仍有效，publication record=`published` 且其中 guard revision/digest 与当前 prepared guard 精确相同。严格按以下次序发布：create-if-absent durable receipt（`terminal_outcome=aborted`, `domain_outcome=owner_authorized_abort`）→ durable cleanup observation 与 index/handoff/reservation 的 `not_required` 或精确责任终态 → CAS 清除 exact own guard。任一步失败或崩溃都只允许同 identity 重读并继续该前缀；责任未 durable 前不得清 guard。不得清 successor guard、开始 commit、删除或 revoke 原 owner-context。
+
+Abandon 不要求 owner capability，但只适用有上述 `not_attempted` proof 的 guard 前 candidate；其 receipt 固定为 aborted/abandoned_before_guard，随后 durable 记录 index/handoff/reservation=`not_required` 或精确责任终态。`not_attempted` 与现存 guard、任何缺失/损坏/不匹配证明的组合均进入 needs_review。Resolution terminal abort 固定为 aborted/resolution_restored_original_before，必须保留 effective_plan_kind=resolution、resolution_id 与 authority digest；不得冒充 owner-authenticated abort。两者都不是成功 handoff，不触发 owner-context cleanup 或 revoke。各自 receipt create-if-absent 后只推进同 identity 的责任记录；若有 own guard，责任 durable 前不得清除。
 
 ## 2. Guard CAS
 
@@ -53,9 +61,9 @@ guard record 只允许 common.guard_state 中的非终态；candidate_published 
 1. 锁外 exact direct lookup，仅优化。
 2. 取得 state lock；再次 direct lookup + digest compare。
 3. owner/auth/lease/generation/HEAD、Effect、workspace、classification、storage、legacy gate 全部 preflight。
-4. 写完整 candidate package，达到声明 durability，并计算/reopen 验证 package_digest。package.targets MUST 与 original plan 的完整 business write-set 按 logical_target 一一对应且无重复；只有 classification=canonical_state 且 path_safety=allowlisted 的 business target 可进入 guard publish。owner_context、external_effect、unsupported 或任何遗漏 target 都 fail closed。package 同时持久化 cleanup_intent_source：旧 owner/runner identity、handoff obligation、replayable payload locator/digest 与 cleanup_intent_digest；该 digest 的精确11字段、schema-version 排除、固定 domain 与 seed 扁平化规则唯一引用 Schema_Catalog 的 Cleanup seed 与 observation 投影；明确不包含 terminal receipt digest。
-5. 原子 publish candidate。
-6. publish guard=prepared, active plan=original；普通 mutation freeze。
+4. 写完整 candidate package，达到声明 durability，并计算/reopen 验证 package_digest。package.targets MUST 与 original plan 的完整 business write-set 按 logical_target 一一对应且无重复；只有 classification=canonical_state 且 path_safety=allowlisted 的 business target 可进入 guard publish。owner_context、external_effect、unsupported 或任何遗漏 target 都 fail closed。package 持久化 `guard-publication.json` 固定 locator 以及 cleanup_intent_source：旧 owner/runner identity、handoff obligation、replayable payload locator/digest 与 cleanup_intent_digest；该 digest 的精确11字段、schema-version 排除、固定 domain 与 seed 扁平化规则唯一引用 Schema_Catalog 的 Cleanup seed 与 observation 投影；明确不包含 terminal receipt digest。
+5. 在 candidate marker 前，以 create-if-absent 写入 exact guard-publication record=`not_attempted`/revision=0，并以 `record_digest=SHA-256(acf.finalize.guard-publication.v1 || NUL || canonical(projection))` 绑定 task/operation/transaction epoch/package digest。每次 revision 更新同样重算并 reopen 验证 digest；其 locator 由 immutable package 固定，记录不可删除，且进入 candidate namespace coverage。随后原子 publish candidate marker。若 marker 尚未发布，该 staging record 不是 formal operation；marker 一旦发布，两份记录必须可直接定位且身份相符。
+6. CAS guard-publication=`publish_intent`/revision=1，再 durable publish/reopen 验证 guard=prepared, active plan=original，最后 CAS publication record=`published`/revision=2，绑定 guard revision=1 与 digest；此后普通 mutation freeze。该 publication record 单调且不得由 cleanup/GC 删除。
 7. 重验 canonical all-before + workspace fingerprint。
 8. 单次 CAS guard=committing，同时持久化 commit_started=true 与 commit_started_at；这是 ordinary-abort eligibility 永久关闭点。该事实必须由后续所有 recovery guard revision 继承。
 9. 写 original after/delete。
@@ -67,7 +75,7 @@ guard record 只允许 common.guard_state 中的非终态；candidate_published 
 15. post-terminal responsibilities：只按已持久 cleanup/handoff intent 推进 exact cleanup、receipt-index publish/repair、必要的 reconciling handoff/ack。
 16. 输出 JSON；响应丢失用 locator direct replay。
 
-Candidate publish 后、guard 前崩溃且 canonical all-before 可终结为 abandoned_before_guard；若不是 all-before 则 needs_review，禁止 commit。
+Candidate publish 后、guard 前崩溃且 canonical all-before 只有在 exact publication record 完整有效、state=`not_attempted`/revision=0 时可终结为 abandoned_before_guard。`publish_intent` 且 guard 缺失、`published` 且 guard 缺失、publication record 缺失/损坏/异身份、或 target 非 all-before 均进入 needs_review，禁止猜测 abandon 或 commit。
 
 ## 4. Resolution Publication / Activation
 
@@ -85,7 +93,7 @@ Candidate publish 后、guard 前崩溃且 canonical all-before 可终结为 aba
 | resolution mode | allowed per-target disposition | terminal_outcome | domain_outcome |
 |---|---|---|---|
 | preserve_current_workspace_and_release_to_reconciling | preserve_current / restore_before / apply_resolution_after；mixed | committed | released_to_reconciling |
-| restore_original_before | restore_before；all targets | aborted | owner_authorized_abort |
+| restore_original_before | restore_before；all targets | aborted | resolution_restored_original_before |
 | apply_explicit_resolution_after | preserve_current / restore_before / apply_resolution_after；mixed | committed | released_to_reconciling |
 
 默认 mode 中 “preserve current workspace” 指 project WIP 不变，不是强制全部 canonical target no-op。两种 committed/reconciling mode 的最终 task-local after 必须证明 state.status=reconciling、lease.json absent、last_run receipt outcome=released_to_reconciling 且原 task/lease/generation 一致，已有 active round finished/reconciling，workspace 保留原 project provenance 并冻结为待 reconcile，coordination 不再把旧 owner 当 active。可选 artifact absent 时可 preserve；存在时必须有满足这些域后置条件的 approved after-image。若六项全部 preserve 却仍 active lease/state.running，则 resolution_plan_incomplete，禁止发布 committed receipt。project files、effects/credential/owner-context 绝不进入 targets，也不借 resolution 授予普通写权限。
@@ -108,7 +116,7 @@ released_to_reconciling 是 committed domain outcome，但 wrapper MUST NOT 将�
 
 Caller 首次 dispatch 前原子持久 caller-request envelope，其 payload 必须满足 request-payload.schema.json。payload 精确字段/domain/exclusion 在 Catalog Closure JSON 清单；canonical_request_bytes_b64 解码必须逐字节等于 payload 的 canonical bytes。envelope 的 scope/operation ID/locator/timestamp 不参与 request_digest；服务端同锁重算 request_digest、scope_id、operation_id 与 typed identity，任一 mismatch=request_invalid/identity_conflict，零 formal operation。相同 client_request_id+digest resume/replay，异 digest=idempotency_conflict；不能只比较 envelope 自报摘要。
 
-v2 此合同仅 mode=handoff，target_disposition=release_to_running_handoff 或 release_to_reconciling。checkpoint/checkpoint_only 与 checkpoint_payload_digest 从候选 request 合同删除；既有 CLI checkpoint 保持旧语义，不声称具有 v2 transaction 合同。nullable stage/next_action 和 ordered verification 全部属于 payload identity；空/缺失/null 不相互默换。
+v2 此合同仅 mode=handoff，target_disposition=release_to_running_handoff 或 release_to_reconciling。payload 必须内嵌 checkpoint-payload.schema.json 的完整 typed checkpoint：status、stage、next_action、completed、constraints、supersede_constraints、evidence_refs、open_questions、resolve_open_questions、plan_refs、verification 全字段参加同一个 request_digest。status/stage/next_action 的 null 表示保留 current state；所有列表字段必须显式提供，空列表表示本次无追加/退休。列表是有序、去重、有界的追加/精确退休输入；retire constraint/open question 必须在本 checkpoint 的 evidence_refs 中提供证据，否则拒绝。caller 在同一 handoff 中将该输入确定性应用到内存 proposed_state，先精确验证 retirement，再执行 Effect Gate、write-set 与 plan 推导；不得调用独立旧 checkpoint，也不得先持久化 checkpoint。payload 缺字段、额外字段、重复列表项、未知 status、秘密内容或错误 retirement 均 request_invalid/preflight_rejected、formal operation=0、canonical write=0。旧 CLI checkpoint 保持旧语义，不由 v2 重解释。
 
 finalize_scope_id 与 operation_id 严格沿用 Catalog typed canonical projections/golden vectors，不字符串拼接。scope projection 精确包含 task_instance_id/lease_id/generation 与固定 `kind=finalize-handoff`；operation_id 独立包含 client_request_id，不含该 kind。预计算 operation_id/locator 不证明已发布 formal operation。Formal operation 仅在 blocking gates 全通过且完整 candidate marker durable 后存在。direct lookup 使用 deterministic exact path，不依赖 index；合法 immutable receipt 的历史业务结果可读，不授予当前写权限。
 
@@ -134,7 +142,7 @@ index repair：state lock 下捕获 clean snapshot，释放后 rebuild；独立 
 
 Receipt MUST create-if-absent。已有相同 receipt digest = replay；不同 digest = fail closed。
 
-Receipt durable 后禁止重做业务 canonical write-set。own guard 清除前必须已经持久化 cleanup/handoff intent。以下责任可单独恢复：
+Receipt durable 后禁止重做业务 canonical write-set。own guard 清除前必须已经持久化 cleanup/handoff intent。Owner-auth abort、pre-guard abandon、restore_original_before resolution abort 均须 durable 记录 cleanup/index/handoff=`not_required` 或精确责任终态，再清除 exact own guard；保留原 owner-context、不撤销或转移 owner，也不得回收 successor 身份。以下责任可单独恢复：
 
 - clear same-operation stale guard；
 - receipt-index publish/repair；
@@ -187,7 +195,7 @@ States：none（无 intent，不是持久 state）→needs_recovery（正常未�
 
 M0：state lock 内 fresh gate：无 active lease/transaction/unresolved effect，workspace/storage/legacy gate 通过。
 
-M1：v1 尚有效时按固定前缀 durable 发布：intent_published → task_identity_published → protocol_dirs_published → source_snapshot_published → config_staged → control_staged → receipt_staged → prepared。前七个前缀正常 state 均为 needs_recovery；只有全部 typed staging artifacts 重读验证后 state=prepared/staging_prefix=prepared。source snapshot 必须先以 create-if-absent durable publish 到 task-local `migration/source-control.json`，完整保存 exact typed control-v1；随后用 mapping-v1 纯函数 create-if-absent 发布 config-v2 authority 到 `config-v2.json`，config_state=staged/revision=1。两个 locator 若不存在，使用 exclusive create 写入完整 canonical bytes，durable flush 后重读并校验 schema/identity/locator/projection/self-digest，再推进 intent prefix；若已存在，只能在完整 canonical bytes、同 migration/task identity、locator、projection 与 digest 全匹配时只读复用原 bytes，任何不同内容、坏 digest、异 identity 或 config 已 enabled/revision≠1 均进入 needs_review、零覆盖、零 prefix 推进。每个前缀复用同一 task_instance_id/migration_id，并固定 source/config/mapping/locator/legacy digests。needs_review 可保留任一最后已验证前缀，但不得自动推进。
+M1：v1 尚有效时按固定前缀 durable 发布：intent_published → task_identity_published → protocol_dirs_published → source_snapshot_published → config_staged → control_staged → receipt_staged → prepared。前七个前缀正常 state 均为 needs_recovery；只有全部 typed staging artifacts 重读验证后 state=prepared/staging_prefix=prepared。source snapshot 必须以 create-if-absent durable publish 到 task-local `migration/source-control.json`，逐字段保存完整 exact typed control-v1；source `generation` 可缺省（仅旧 init 尚未 claim），不得在 snapshot 内补写，runtime mapping 明确将缺省映为 v2 `preserved_generation=0`。显式 generation 必须为非负 integer 并原值映射到 v2 control；timing_profile=legacy 也必须原值保留。其后 mapping-v1 纯函数 create-if-absent 发布 17 个 semantic config 字段到 `config-v2.json`，config_state=staged/revision=1；另将 runtime generation 按 mapping descriptor 写入 control-v2.preserved_generation。两个 locator 若不存在，使用 exclusive create 写入完整 canonical bytes，durable flush 后重读并校验 schema/identity/locator/projection/self-digest，再推进 intent prefix；若已存在，只能在完整 canonical bytes、同 migration/task identity、locator、projection 与 digest 全匹配时只读复用原 bytes，任何不同内容、坏 digest、异 identity 或 config 已 enabled/revision≠1 均进入 needs_review、零覆盖、零 prefix 推进。每个前缀复用同一 task_instance_id/migration_id，并固定 source/config/mapping/locator/legacy digests。needs_review 可保留任一最后已验证前缀，但不得自动推进。
 
 | staging_prefix | 正常 migration.state | source_snapshot_digest | target_config_digest | staged_control_digest | staged_receipt_digest | receipt_digest / authority |
 |---|---|---|---|---|---|---|
@@ -202,13 +210,13 @@ M1：v1 尚有效时按固定前缀 durable 发布：intent_published → task_i
 
 前缀只代表 durable marker 之前已完成并重读验证的 artifact。无 marker 的临时文件不提升前缀。任一 early prefix 配 prepared/activating/enabled 均非法；early prefix 配 needs_review 只作阻断记录。M1 recovery 必须 fresh 比较当前 v1 source digest 与 intent；若 source snapshot/config 文件缺失，仅当当前 v1 仍与 intent 的 source_control_digest/source_config_projection_digest 精确匹配时，才可同 identity 通过 create-if-absent 确定性重建并重读验证。任何已存在但损坏、digest 错误、identity 不同或内容 drift 的 immutable artifact 都进入 needs_review，零覆盖；不能将“损坏”当作可替换文件。v1 drift 或无法证明原始字节时进入 needs_review，绝不以当前配置静默覆盖旧 mapping。所有前缀更新同 state lock 下 CAS intent 的 migration_id/task_instance_id/state/staging_prefix/revision/record_digest，成功 revision 精确 +1，重算 record_digest；不重建身份。
 
-M2：在同一个 state lock 临界区内重新读取当前 v1 control，并与 durable typed snapshot 的完整 canonical bytes、source_control_digest、source_config_projection_digest 和 mapping-v1 输出逐字段比较；config-v2 必须仍在 `config-v2.json`、identity/digests/17 个 semantic values 全匹配、state=staged/revision=1。任何 drift、missing/corrupt/omitted target field 都转 needs_review 并在替换 control 前零 activation 写。随后重新检查 no-active-lease/no-unresolved-transaction、legacy writer matrix 与已启动 subprocess barrier，再原子 replace control-v2：state=activating、receipt=null、snapshot/config exact locator+digest、revision=1。随后同锁 CAS intent prepared→activating、revision+1。两次写之间中断时 control activating + intent prepared 是可恢复发布前缀；M3 只读取 durable source snapshot/config authority，禁止再读已替换的 v1 control 或重跑映射。
+M2：在同一个 state lock 临界区内重新读取当前 v1 control，并与 durable typed snapshot 的完整 canonical bytes、source_control_digest、source_config_projection_digest、17 个 mapping-v1 config 输出及 runtime generation mapping 逐字段比较；config-v2 必须仍在 `config-v2.json`、identity/digests/17 个 semantic values 全匹配、state=staged/revision=1。任何 drift、missing/corrupt/omitted target field 都转 needs_review 并在替换 control 前零 activation 写。随后重新检查 no-active-lease/no-unresolved-transaction、legacy writer matrix 与已启动 subprocess barrier，再原子 replace control-v2：state=activating、preserved_generation=source generation 或显式 default 0、receipt=null、snapshot/config exact locator+digest、revision=1。随后同锁 CAS intent prepared→activating、revision+1。两次写之间中断时 control activating + intent prepared 是可恢复发布前缀；M3 只读取 durable source snapshot/config authority，禁止再读已替换的 v1 control 或重跑映射。
 
 M3：同一 state lock 内 fresh compare/CAS control、intent、config、snapshot、receipt 与 protocol evidence。M2 replacement 与 intent CAS 之间若中断，先将 intent prepared→activating、revision+1；再仅以 durable source snapshot/config 验证映射。随后 create-if-absent 发布 immutable migration receipt；先绑定 intent.receipt_digest=D，再 CAS config staged/revision=1→enabled/revision=2，然后 CAS control activating→enabled/revision=2，最后 CAS intent enabled。每次实际 record update revision 精确 +1 并重算 record_digest；已经 matching 的 receipt/config/control/intent 只读重用，不重复写。prepared→activating、receipt publish、intent bind、config enabled、control enabled 后的每个中断前缀都由 §9.3 同 identity 恢复；v1 control 已替换或缺失时不影响 recoverability，不允许用锁外旧 snapshot 无条件写 enabled。
 
 already_enabled 仅在 control enabled + matching task instance + complete protocol + matching receipt + no recovery marker 全部满足时返回。任何半迁移复用同一 identity；未知第三态进入 review。
 
-Legacy matrix MUST 覆盖 claim/recover/checkpoint/release/heartbeat/renew/progress/effect prepare/update/workspace/coordination/pause/resume/directive/owner migration，以及 configure、status 中具有 refresh 副作用的路径、execution run。任一入口未定义副作用前 fail-closed fence 则 Gate B0 合同失败；实际 binary 未证明该 fence 则 Phase B activation 失败。
+Legacy matrix MUST 覆盖 claim/recover/checkpoint/release/heartbeat/renew/progress/effect prepare/update/workspace/coordination/pause/resume/directive/owner migration，以及 configure、init/create/reset（含 `continuation init --force`）、status 中具有 refresh 副作用的路径、execution run。任一入口未定义副作用前 fail-closed fence 则 Gate B0 合同失败；实际 binary 未证明该 fence 则 Phase B activation 失败。
 
 ### 9.1 Migration recovery truth table
 
@@ -240,11 +248,12 @@ v1→v2 mapping 必须精确使用 Catalog 中 version=1 的完整 17-field desc
 | effect prepare / update | unknown control schema → fail closed before write |
 | workspace / coordination / directive / pause / resume | unknown control schema → fail closed before write |
 | configure | unknown control schema → fail closed before rewrite |
+| `init` / `create` / `reset` / `continuation init --force` | 先解析固定 task identity，再取得与 v2 writer 共用、且生命周期不受 task-directory force 重建影响的 task-state lock；未持锁前不得 mkdir、write、replace 或 unlink。锁内检查 control/migration/guard-publication/candidate/guard/receipt/reservation、lease、effects 与完整 protocol namespace；仅完整、可验证且无 active lease/unresolved external effect 的 v1-only 状态可走已列明的 legacy reset 语义。任一 v2 authority、active transaction/lease、unresolved effect、incomplete lookup、unknown/corrupt artifact 或锁缺失/冲突均零 namespace 写拒绝；`--force` 不能绕过。 |
 | status / doctor-like path | only proven read-only variant may proceed；任何 refresh variant fail closed |
 | execution run / spawned subprocess | M2 前必须证明未存活；跨越 activation 且无法隔离则 activation 失败 |
 | owner migration | unknown control schema → fail closed；不得把 v2 改写回 v1 |
 
-Gate B0 compatibility boundary 固定为：发布前仍受支持的全部 v1 writer 版本 + 当前开发 candidate。Gate B0 冻结逐 entrypoint matrix、精确 binary identity/hash、零写观察及证据义务；不要求本合同阶段运行尚未实现的 v2 binary。actual binary matrix 必须在 Phase B、任何 v2 activation 前完成；除非 authority plan 显式把实跑证据前置到 B0，否则不得把未执行误判为 B0 合同缺失或宣称 legacy fence 实测 PASS。control schema/version 检查必须发生在同一 state-lock mutation 临界区、任何 refresh/heartbeat/progress/effect/workspace 写之前。
+Gate B0 compatibility boundary 固定为：发布前仍受支持的全部 v1 writer 版本 + 当前开发 candidate。Gate B0 冻结逐 entrypoint matrix、精确 binary identity/hash、零写观察及证据义务；不要求本合同阶段运行尚未实现的 v2 binary。对于无法识别 control-v2 的旧 `init --force` binary，若不能在 activation barrier 前证明从该 task store 隔离，则 activation 必须失败；不得假设它会自行读取或遵守本候选的新 fence。actual binary matrix 必须在 Phase B、任何 v2 activation 前完成；除非 authority plan 显式把实跑证据前置到 B0，否则不得把未执行误判为 B0 合同缺失或宣称 legacy fence 实测 PASS。所有列明入口的 control schema/version/transaction gate 必须在同一 state-lock mutation 临界区、任何 mkdir/replace/unlink/refresh/heartbeat/progress/effect/workspace 写之前发生。
 
 ### 9.3 M3 fresh compare/CAS、receipt replay 与无环发布
 
@@ -252,13 +261,13 @@ M3 expected snapshot 必须包含下表字段；每个 mutable record_digest 必
 
 | expected record | 精确比较字段 |
 |---|---|
-| control | schema_version, protocol_version, migration_id, task_instance_id, migration_state, source_snapshot_digest, source_snapshot_locator, target_config_digest, target_config_locator, migration_receipt_digest, revision, record_digest |
+| control | schema_version, protocol_version, migration_id, task_instance_id, migration_state, preserved_generation, source_snapshot_digest, source_snapshot_locator, target_config_digest, target_config_locator, migration_receipt_digest, revision, record_digest |
 | intent (migration) | schema_version, migration_id, task_instance_id, source_control_digest, source_config_projection_digest, mapping_version, mapping_digest, source_snapshot_digest, source_snapshot_locator, target_config_digest, target_config_locator, state, staging_prefix, staged_control_digest, staged_receipt_digest, receipt_digest, revision, record_digest |
 | config | schema_version, migration_id, task_instance_id, source_snapshot_digest, source_snapshot_locator, source_control_digest, source_config_projection_digest, mapping_version, mapping_digest, config_state, revision, config_locator, target_config_digest, record_digest, task_id, title, objective, workspace_root, expected_branch, bootstrap_head, workstream_id, work_selection_mode, timing_profile, interval_minutes, lease_ttl_minutes, renew_interval_minutes, heartbeat_interval_minutes, stale_after_minutes, history_policy, created_at, updated_at |
 | source snapshot | schema_version, migration_id, task_instance_id, source_control_schema_version, source_snapshot_locator, source_control_digest, source_snapshot_digest + verified exact typed source_control payload |
 | receipt | absent sentinel；或 schema_version, migration_id, task_instance_id, receipt_digest + verified canonical semantic payload |
 
-record_digest 同时覆盖 source/config/mapping/staging/legacy bindings 与完整 config content 等其余 record 字段；每次实际 durable update 必须 revision+1，禁止 ABA。control、intent 或 config 已被另一 worker 置 needs_review/changed 时，不论 receipt 是否 present，stale M3 都不得 enable。进入 completion 前必须确认所有 task/migration identity 一致、intent.staging_prefix=prepared、snapshot/config/mapping digest 精确、17 个映射字段逐值相同、staged/final receipt projection 相同。control-v2 一旦替换 v1，M3 只从 durable source snapshot/config 验证，绝不把 v2 control 当新的 v1 source 重跑 mapping；snapshot/config 丢失、坏 digest 或字段缺失则 needs_review、零 enable 写。
+record_digest 同时覆盖 source/config/mapping/staging/legacy bindings、control.preserved_generation 与完整 config content 等其余 record 字段；每次实际 durable update 必须 revision+1，禁止 ABA。control、intent 或 config 已被另一 worker 置 needs_review/changed 时，不论 receipt 是否 present，stale M3 都不得 enable。进入 completion 前必须确认所有 task/migration identity 一致、intent.staging_prefix=prepared、snapshot/config/mapping digest 精确、17 个 config 映射字段逐值相同、control.preserved_generation 等于 source generation（缺省为 0）、staged/final receipt projection 相同。control-v2 一旦替换 v1，M3 只从 durable source snapshot/config 验证，绝不把 v2 control 当新的 v1 source 重跑 mapping；snapshot/config 丢失、坏 digest 或字段缺失则 needs_review、零 enable 写。
 
 Receipt 由 migration-staged-receipt.schema.json 的 verified payload 派生，按 Catalog 精确投影/domain 计算最终 receipt_digest；staged_receipt_digest 与最终 receipt_digest 是不同对象。final receipt create-if-absent：不存在则 create-new + durable verify；已存在且同 migration_id/task_instance_id、同重算 digest、同 canonical semantic payload则只读 replay/reuse 原 record（含原 published_at），不得 replace、重算新 timestamp 或重跑 legacy migration。相同 ID 但异 digest/语义 payload、坏自报 digest或异 identity均 fail closed，零 enable 写，保留原 receipt/evidence。只检查 ID 或未重算的 digest 不足以 replay。
 

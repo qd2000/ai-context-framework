@@ -84,6 +84,14 @@
     {
       "if": {"properties": {"terminal_outcome": {"const": "aborted"}}},
       "then": {"not": {"properties": {"domain_outcome": {"enum": ["released_to_running_handoff", "released_to_reconciling"]}}, "required": ["domain_outcome"]}}
+    },
+    {
+      "if": {"properties": {"domain_outcome": {"enum": ["owner_authorized_abort", "abandoned_before_guard"]}}},
+      "then": {"properties": {"terminal_outcome": {"const": "aborted"}, "effective_plan_kind": {"const": "original"}, "resolution_id": {"type": "null"}, "resolution_authority_digest": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"domain_outcome": {"const": "resolution_restored_original_before"}}},
+      "then": {"properties": {"terminal_outcome": {"const": "aborted"}, "effective_plan_kind": {"const": "resolution"}, "resolution_id": {"$ref": "common.schema.json#/$defs/identity"}, "resolution_authority_digest": {"$ref": "common.schema.json#/$defs/digest"}}}
     }
   ]
 }

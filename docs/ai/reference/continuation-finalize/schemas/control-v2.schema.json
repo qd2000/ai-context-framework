@@ -10,6 +10,7 @@
     "task_instance_id",
     "migration_state",
     "migration_id",
+    "preserved_generation",
     "source_snapshot_digest",
     "source_snapshot_locator",
     "target_config_digest",
@@ -29,6 +30,7 @@
       "enum": ["activating", "enabled", "needs_recovery", "needs_review"]
     },
     "migration_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "preserved_generation": {"type": "integer", "minimum": 0},
     "source_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "source_snapshot_locator": {"const": "migration/source-control.json"},
     "target_config_digest": {"$ref": "common.schema.json#/$defs/digest"},
