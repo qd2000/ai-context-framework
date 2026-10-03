@@ -26,7 +26,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -53,7 +57,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -80,7 +88,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -107,7 +119,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -134,7 +150,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -161,7 +181,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -188,7 +212,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -215,7 +243,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -242,7 +274,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -269,7 +305,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -296,7 +336,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -323,7 +367,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -350,7 +398,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -377,7 +429,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -404,7 +460,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -431,7 +491,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -458,7 +522,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -485,7 +553,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
       }
     },
     {
@@ -512,7 +584,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -539,7 +615,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -566,7 +646,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -593,7 +677,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -620,7 +708,11 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -647,8 +739,229 @@
         "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
         "receipt_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration.v1",
+        "migration_id": "mig-1",
+        "task_instance_id": "task-1",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mapping_version": 1,
+        "mapping_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_protocol_version": 2,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "needs_recovery",
+        "staging_prefix": "source_snapshot_published",
+        "staged_control_digest": null,
+        "staged_receipt_digest": null,
+        "legacy_writer_matrix_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
+        "receipt_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": null
+      },
+      "name": "valid-source_snapshot_published",
+      "rationale": "新增 M1 durable artifact 前缀；nullable digest 与已发布 artifact 精确对应。",
+      "expected_valid": true
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration.v1",
+        "migration_id": "mig-1",
+        "task_instance_id": "task-1",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mapping_version": 1,
+        "mapping_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_protocol_version": 2,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "prepared",
+        "staging_prefix": "source_snapshot_published",
+        "staged_control_digest": null,
+        "staged_receipt_digest": null,
+        "legacy_writer_matrix_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
+        "receipt_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": null
+      },
+      "name": "invalid-source_snapshot_published-prepared",
+      "rationale": "prepared 不得跳过源快照或 v2 config 发布前缀。",
+      "expected_valid": false
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration.v1",
+        "migration_id": "mig-1",
+        "task_instance_id": "task-1",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mapping_version": 1,
+        "mapping_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_protocol_version": 2,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "needs_recovery",
+        "staging_prefix": "config_staged",
+        "staged_control_digest": null,
+        "staged_receipt_digest": null,
+        "legacy_writer_matrix_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
+        "receipt_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "name": "valid-config_staged",
+      "rationale": "新增 M1 durable artifact 前缀；nullable digest 与已发布 artifact 精确对应。",
+      "expected_valid": true
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration.v1",
+        "migration_id": "mig-1",
+        "task_instance_id": "task-1",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mapping_version": 1,
+        "mapping_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_protocol_version": 2,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "prepared",
+        "staging_prefix": "config_staged",
+        "staged_control_digest": null,
+        "staged_receipt_digest": null,
+        "legacy_writer_matrix_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
+        "receipt_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "name": "invalid-config_staged-prepared",
+      "rationale": "prepared 不得跳过源快照或 v2 config 发布前缀。",
+      "expected_valid": false
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration.v1",
+        "migration_id": "mig-1",
+        "task_instance_id": "task-1",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mapping_version": 1,
+        "mapping_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_protocol_version": 2,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "needs_recovery",
+        "staging_prefix": "source_snapshot_published",
+        "staged_control_digest": null,
+        "staged_receipt_digest": null,
+        "legacy_writer_matrix_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
+        "receipt_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": null,
+        "target_config_digest": null
+      },
+      "name": "source-snapshot-prefix-missing-digest",
+      "rationale": "source_snapshot_published 必须引用已验证 typed snapshot digest。",
+      "expected_valid": false
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration.v1",
+        "migration_id": "mig-1",
+        "task_instance_id": "task-1",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mapping_version": 1,
+        "mapping_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_protocol_version": 2,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "needs_recovery",
+        "staging_prefix": "config_staged",
+        "staged_control_digest": null,
+        "staged_receipt_digest": null,
+        "legacy_writer_matrix_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
+        "receipt_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": null
+      },
+      "name": "config-prefix-missing-target-digest",
+      "rationale": "config_staged 必须引用已验证 v2 config content digest。",
+      "expected_valid": false
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration.v1",
+        "migration_id": "mig-1",
+        "task_instance_id": "task-1",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mapping_version": 1,
+        "mapping_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_protocol_version": 2,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "prepared",
+        "staging_prefix": "prepared",
+        "staged_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "staged_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_writer_matrix_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "legacy_binary_manifest_locator": "migration/mig-1/legacy.json",
+        "receipt_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-copy.json",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "name": "target-config-locator-not-authoritative",
+      "rationale": "v2 configuration authority locator is fixed task-local config-v2.json。",
+      "expected_valid": false
     }
   ]
 }

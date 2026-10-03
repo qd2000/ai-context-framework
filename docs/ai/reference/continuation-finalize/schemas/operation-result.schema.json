@@ -1704,9 +1704,10 @@
       "if": {
         "properties": {
           "call_disposition": {
-            "const": "queried"
+            "enum": ["queried", "replayed"]
           }
-        }
+        },
+        "required": ["call_disposition"]
       },
       "then": {
         "properties": {

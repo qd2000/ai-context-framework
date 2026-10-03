@@ -10,20 +10,22 @@
 | H1：正常早期 staging 在 Protocol 无持久 state 授权 | Protocol §9 逐一固定五个 early prefix 正常 state=needs_recovery；needs_review 为阻断例；Schema 显式前缀/state/nullability，所有推进须同 identity fresh 验证/CAS | test_h1_protocol_every_normal_early_prefix；test_h1_schema_clause_and_prefix_positive_negative；每个前缀拒绝 prepared/activating/enabled、错误 artifact digest 和 v2 authority |
 | H2：staged/final receipt shape、精确投影/domain 未定义，可能自引用或 control 反向环 | 两份 typed receipt schema；Catalog 冻结 staged control、staged/final receipt 精确 fields/domain/exclusions；mutable control/intent record digest 仅用于 CAS；完成态三处 final receipt digest 相等 | test_h2_precise_catalog_projections_and_typed_schemas；test_h2_golden_canonical_bytes_hash_and_stage_to_final；test_h2_no_self_or_reverse_cycle_and_exclusion |
 | H3：已有 activating+receipt 分支缺 fresh compare/CAS 和 immutable replay 合同 | 加强现有分支；Protocol §9.3 同锁核对 control+intent+receipt identity/state/revision/record digest；create-if-absent，同 identity/digest/payload 只读重用，异 payload/坏自报 digest 拒绝；另一 worker 的 needs_review 不能被 stale enabled 覆盖 | test_h3_protocol_fresh_expected_and_publication_contract；test_h3_stale_m3_needs_review_identity_and_aba_rejection；test_h3_receipt_replay_and_same_id_different_payload_rejection；test_h3_completion_prefixes_and_three_digest_binding |
+| H4：v1 migration 未保存完整 config，M2 后 v1 被替换会丢失 M3 重建来源 | 增加 typed task-local source snapshot、config-v2 authority、17-field mapping-v1、内容 digest 与 revisioned config record；M1 durable publication 在 M2 前完成，M3 只从 snapshot/config 恢复；加入 non-default、missing/corrupt/drift/omission 与 M2 interrupt cases | test_h4_nondefault_mapping_missing_corrupt_drift_omission_and_m2_interrupt；schema-instance cases 覆盖 typed source/config/mapping 正反例 |
 
-## 复验命令与预期
+## Fixed-candidate 复验命令与预期
 
 在 checkout 根目录用原生 PowerShell 执行，并检查 `$LASTEXITCODE`：
 
 ```powershell
 uv run python docs/ai/reference/continuation-finalize/validation/migration_contract_regression.py
-uv run python docs/ai/reference/continuation-finalize/validation/migration_contract_regression.py --baseline-ref 5a7301f81aecf19d8b4de266527c1588c307f8e5
+uv run python docs/ai/reference/continuation-finalize/validation/migration_contract_regression.py --negative-controls --baseline-ref 81999cdd50acdde7cf02e3492b9a8bbafd0460c0
+uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py --negative-controls --baseline-ref 81999cdd50acdde7cf02e3492b9a8bbafd0460c0
 uv run python docs/ai/reference/continuation-finalize/validation/contract_regression.py
 uv run acf check --strict --json
 git.exe diff --check
 ```
 
-migration 正控预期 10 tests / exit=0；修复前 baseline 负控预期 exit=1，H1 的正常 prefix/schema 条款、H2 的精确投影、H3 的 fresh expected/publication 条款必须分别失败。golden fixtures 始终读取当前交付的 pinned JSON，baseline 只替换被测合同，不改变 Git checkout。内存 mutation 另验证 H1 错误正常 state、H2 自引用/反向环、H3 stale enabled 能被识别。既有 public regression 预期 11 tests / exit=0。
+migration H1–H3 的历史正控为 10 tests / exit=0，既有 public regression 当时为 11 tests / exit=0。当前叠加 H4 后，migration 正控为 11 tests / exit=0，public 正控为 18 tests / exit=0；H4 测试实际比较非默认 17-field 映射，拒绝缺失/损坏 source、config omission、mapping omission 与 M2 drift，并从 control-v2 已替换 v1 的中断前缀恢复。当前 fixed-head 负控使用 `--negative-controls --baseline-ref 81999cdd50acdde7cf02e3492b9a8bbafd0460c0`，预期 exit=0 并明确报告旧 formula、旧 migration bindings/发布顺序及 queried-only no-write 被检测；它经 `git show` 读取 baseline 已有合同，不以新增文件缺失作为失败理由。H1–H3 原始 baseline mutation 与 golden 记录仍是历史证据，不覆盖本轮 H4。
 
 golden 文件固定保存真实 canonical UTF-8 文本（115/784/868 bytes，无 BOM/结尾换行）与独立预期 SHA-256：
 

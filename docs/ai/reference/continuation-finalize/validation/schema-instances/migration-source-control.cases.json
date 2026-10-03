@@ -1,0 +1,107 @@
+{
+  "schema": "migration-source-control.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration-source-control.v1",
+        "migration_id": "mig-custom-1",
+        "task_instance_id": "task-instance-custom-1",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_snapshot_locator": "migration/source-control.json",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control": {
+          "schema_version": "acf.continuation.control.v1",
+          "task_id": "task-custom",
+          "title": "Custom timing configuration",
+          "objective": "Preserve non-default values through migration",
+          "workspace_root": "D:/tasks/custom-workspace",
+          "expected_branch": "feature/custom-config",
+          "bootstrap_head": "0123456789abcdef0123456789abcdef01234567",
+          "workstream_id": "WS-custom",
+          "work_selection_mode": "authority_cursor_locked",
+          "timing_profile": "custom",
+          "interval_minutes": 17,
+          "lease_ttl_minutes": 97,
+          "renew_interval_minutes": 29,
+          "heartbeat_interval_minutes": 11,
+          "stale_after_minutes": 41,
+          "history_policy": "local_first",
+          "created_at": "2026-10-02T08:00:00Z",
+          "updated_at": "2026-10-03T09:00:00Z"
+        },
+        "source_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "name": "valid-nondefault-source-config",
+      "rationale": "完整 typed v1 快照保存 non-default timing/workstream 配置，供 M3 独立恢复。",
+      "expected_valid": true
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration-source-control.v1",
+        "migration_id": "mig-custom-1",
+        "task_instance_id": "task-instance-custom-1",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_snapshot_locator": "migration/source-control.json",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control": {
+          "schema_version": "acf.continuation.control.v1",
+          "task_id": "task-custom",
+          "title": "Custom timing configuration",
+          "objective": "Preserve non-default values through migration",
+          "workspace_root": "D:/tasks/custom-workspace",
+          "expected_branch": "feature/custom-config",
+          "bootstrap_head": "0123456789abcdef0123456789abcdef01234567",
+          "workstream_id": "WS-custom",
+          "work_selection_mode": "authority_cursor_locked",
+          "timing_profile": "custom",
+          "interval_minutes": 17,
+          "lease_ttl_minutes": 97,
+          "renew_interval_minutes": 29,
+          "stale_after_minutes": 41,
+          "history_policy": "local_first",
+          "created_at": "2026-10-02T08:00:00Z",
+          "updated_at": "2026-10-03T09:00:00Z"
+        },
+        "source_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "name": "missing-source-config-field",
+      "rationale": "快照不得遗漏 heartbeat_interval_minutes；v1 typed source 必须完整。",
+      "expected_valid": false
+    },
+    {
+      "instance": {
+        "schema_version": "acf.continuation.migration-source-control.v1",
+        "migration_id": "mig-custom-1",
+        "task_instance_id": "task-instance-custom-1",
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_snapshot_locator": "migration/other.json",
+        "source_control_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_control": {
+          "schema_version": "acf.continuation.control.v1",
+          "task_id": "task-custom",
+          "title": "Custom timing configuration",
+          "objective": "Preserve non-default values through migration",
+          "workspace_root": "D:/tasks/custom-workspace",
+          "expected_branch": "feature/custom-config",
+          "bootstrap_head": "0123456789abcdef0123456789abcdef01234567",
+          "workstream_id": "WS-custom",
+          "work_selection_mode": "authority_cursor_locked",
+          "timing_profile": "custom",
+          "interval_minutes": 17,
+          "lease_ttl_minutes": 97,
+          "renew_interval_minutes": 29,
+          "heartbeat_interval_minutes": 11,
+          "stale_after_minutes": 41,
+          "history_policy": "local_first",
+          "created_at": "2026-10-02T08:00:00Z",
+          "updated_at": "2026-10-03T09:00:00Z"
+        },
+        "source_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "name": "wrong-stable-locator",
+      "rationale": "快照只能使用固定 task-local source locator。",
+      "expected_valid": false
+    }
+  ]
+}

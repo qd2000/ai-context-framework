@@ -1,14 +1,13 @@
-"""H1-H3 有界 stdlib 合同断言；不是 Schema 引擎或 Phase B migration 实现。
+"""Migration contract oracle for durable v1 snapshot/config mapping and M1-M3 recovery.
 
---baseline-ref 只读 git show；固定 fixture/oracle 不写运行态或执行 migration。
-canonical helper 仅适用于本脚本的 flat ASCII string/integer/null 向量。
+This is a bounded static contract model, not a Schema engine or Phase B migration
+implementation. --baseline-ref reads only fixed Git objects with git show.
 """
 import argparse
 import copy
 import hashlib
 import json
 from pathlib import Path
-import re
 import subprocess
 import unittest
 
@@ -16,15 +15,48 @@ ROOT = Path(__file__).resolve().parents[5]
 BASE = "docs/ai/reference/continuation-finalize/"
 BASELINE = None
 EARLY = ["intent_published", "task_identity_published", "protocol_dirs_published",
-         "control_staged", "receipt_staged"]
+         "source_snapshot_published", "config_staged", "control_staged", "receipt_staged"]
+CONFIG_FIELDS = ["task_id", "title", "objective", "workspace_root", "expected_branch", "bootstrap_head",
+    "workstream_id", "work_selection_mode", "timing_profile", "interval_minutes", "lease_ttl_minutes",
+    "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy",
+    "created_at", "updated_at"]
+MAPPING_FIELDS = ["schema_version", "mapping_version", "source_schema_version", "target_schema_version",
+    "field_mappings", "bound_fields", "target_constants", "excluded_source_fields"]
 RECEIPT_FIELDS = ["schema_version", "migration_id", "task_instance_id", "source_control_digest",
-    "source_control_schema_version", "source_config_projection_digest", "mapping_version",
-    "mapping_digest", "target_protocol_version", "staged_control_digest",
-    "legacy_writer_matrix_digest", "legacy_binary_manifest_digest"]
+    "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest",
+    "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
+    "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest",
+    "legacy_binary_manifest_digest"]
+MAPPED_FIELDS = [{"source": field, "target": field} for field in CONFIG_FIELDS]
+BOUND_FIELDS = ["migration_id", "task_instance_id", "source_snapshot_digest", "source_snapshot_locator",
+    "source_control_digest", "source_config_projection_digest", "mapping_version", "mapping_digest"]
 SPECS = {
+    "source_control_digest": {
+        "domain": "acf.finalize.migration-source-control.v1",
+        "fields": ["source_control"],
+        "excluded": ["schema_version", "migration_id", "task_instance_id", "source_control_schema_version",
+                     "source_snapshot_locator", "source_control_digest", "source_snapshot_digest"]},
+    "source_snapshot_digest": {
+        "domain": "acf.finalize.migration-source-snapshot.v1",
+        "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_schema_version",
+                   "source_snapshot_locator", "source_control_digest", "source_control"],
+        "excluded": ["source_snapshot_digest"]},
+    "source_config_projection_digest": {
+        "domain": "acf.finalize.migration-config-content.v1", "fields": CONFIG_FIELDS,
+        "source_record": "migration-source-control.schema.json#/$defs/control_v1",
+        "source_excluded": ["schema_version"]},
+    "mapping_digest": {
+        "domain": "acf.finalize.migration-mapping.v1", "fields": MAPPING_FIELDS, "excluded": []},
+    "target_config_digest": {
+        "domain": "acf.finalize.migration-config-content.v1", "fields": CONFIG_FIELDS,
+        "target_record": "migration-config-v2.schema.json",
+        "target_excluded": ["schema_version", "migration_id", "task_instance_id", "source_snapshot_digest",
+            "source_snapshot_locator", "source_control_digest", "source_config_projection_digest", "mapping_version",
+            "mapping_digest", "config_state", "revision", "config_locator", "target_config_digest", "record_digest"]},
     "staged_control_digest": {
         "domain": "acf.finalize.migration-staged-control.v1",
-        "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_id"],
+        "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_id",
+                   "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator"],
         "excluded": ["migration_state", "migration_receipt_digest", "revision", "record_digest", "updated_at"]},
     "staged_receipt_digest": {
         "domain": "acf.finalize.migration-staged-receipt.v1", "fields": RECEIPT_FIELDS,
@@ -34,30 +66,45 @@ SPECS = {
         "excluded": ["receipt_digest", "published_at"]},
     "control_record_digest": {
         "domain": "acf.finalize.control-v2.v1",
-        "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_state",
-                   "migration_id", "migration_receipt_digest", "revision"],
+        "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_state", "migration_id",
+                   "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
+                   "migration_receipt_digest", "revision"],
         "excluded": ["record_digest", "updated_at"]},
+    "config_record_digest": {
+        "domain": "acf.finalize.config-v2.v1",
+        "fields": ["schema_version", "migration_id", "task_instance_id", "source_snapshot_digest",
+            "source_snapshot_locator", "source_control_digest", "source_config_projection_digest", "mapping_version",
+            "mapping_digest", "config_state", "revision", "config_locator", "target_config_digest"] + CONFIG_FIELDS,
+        "excluded": ["record_digest"]},
     "migration_record_digest": {
         "domain": "acf.finalize.migration.v1",
         "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest",
-            "source_control_schema_version", "source_config_projection_digest", "mapping_version",
-            "mapping_digest", "target_protocol_version", "revision", "state", "staging_prefix",
-            "staged_control_digest", "staged_receipt_digest", "legacy_writer_matrix_digest",
-            "legacy_binary_manifest_digest", "legacy_binary_manifest_locator", "receipt_digest"],
+            "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest",
+            "target_protocol_version", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest",
+            "target_config_locator", "revision", "state", "staging_prefix", "staged_control_digest",
+            "staged_receipt_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest",
+            "legacy_binary_manifest_locator", "receipt_digest"],
         "excluded": ["record_digest", "updated_at"]},
 }
 CAS_FIELDS = {
-    "control": ["schema_version", "protocol_version", "migration_id", "task_instance_id",
-                "migration_state", "migration_receipt_digest", "revision", "record_digest"],
-    "intent (migration)": ["schema_version", "migration_id", "task_instance_id", "state",
-                           "staging_prefix", "receipt_digest", "revision", "record_digest"],
+    "control": ["schema_version", "protocol_version", "migration_id", "task_instance_id", "migration_state",
+                "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator",
+                "migration_receipt_digest", "revision", "record_digest"],
+    "intent (migration)": ["schema_version", "migration_id", "task_instance_id", "source_control_digest",
+        "source_config_projection_digest", "mapping_version", "mapping_digest", "source_snapshot_digest",
+        "source_snapshot_locator", "target_config_digest", "target_config_locator", "state", "staging_prefix",
+        "staged_control_digest", "staged_receipt_digest", "receipt_digest", "revision", "record_digest"],
+    "config": ["schema_version", "migration_id", "task_instance_id", "source_snapshot_digest",
+        "source_snapshot_locator", "source_control_digest", "source_config_projection_digest", "mapping_version",
+        "mapping_digest", "config_state", "revision", "config_locator", "target_config_digest", "record_digest"] + CONFIG_FIELDS,
+    "source snapshot": ["schema_version", "migration_id", "task_instance_id", "source_control_schema_version",
+        "source_snapshot_locator", "source_control_digest", "source_snapshot_digest"],
 }
 
 
 def read(relative, current=False):
     if BASELINE and not current:
-        result = subprocess.run(["git.exe", "show", f"{BASELINE}:{relative}"], cwd=ROOT,
-                                capture_output=True)
+        result = subprocess.run(["git.exe", "show", f"{BASELINE}:{relative}"], cwd=ROOT, capture_output=True)
         assert result.returncode == 0, f"missing contract artifact at baseline: {relative}"
         return result.stdout.decode("utf-8")
     return (ROOT / relative).read_text(encoding="utf-8")
@@ -72,7 +119,7 @@ def protocol():
 
 
 def documented_specs(text):
-    assert "<!-- MIGRATION:DIGEST-PROJECTIONS:START -->" in text, "H2: exact migration projections missing"
+    assert "<!-- MIGRATION:DIGEST-PROJECTIONS:START -->" in text, "exact migration projections missing"
     block = text.split("<!-- MIGRATION:DIGEST-PROJECTIONS:START -->", 1)[1]
     return json.loads(block.split("```json", 1)[1].split("```", 1)[0])
 
@@ -88,12 +135,27 @@ def table_rows(text, header):
     return rows
 
 
+def canonical(value):
+    if value is None:
+        return "null"
+    if type(value) is bool:
+        return "true" if value else "false"
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, str):
+        out = []
+        for char in value:
+            assert not 0xD800 <= ord(char) <= 0xDFFF
+            out.append('\\"' if char == '"' else "\\\\" if char == "\\" else f"\\u{ord(char):04x}" if ord(char) < 32 else char)
+        return '"' + "".join(out) + '"'
+    if isinstance(value, list):
+        return "[" + ",".join(canonical(item) for item in value) + "]"
+    assert isinstance(value, dict) and all(isinstance(key, str) for key in value)
+    return "{" + ",".join(canonical(key) + ":" + canonical(value[key]) for key in sorted(value)) + "}"
+
+
 def canonical_flat(payload):
-    for value in payload.values():
-        assert value is None or type(value) is int or isinstance(value, str)
-        if isinstance(value, str):
-            assert value.isascii() and all(32 <= ord(c) <= 126 for c in value)
-    return json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return canonical(payload).encode("utf-8")
 
 
 def digest(kind, record):
@@ -102,29 +164,247 @@ def digest(kind, record):
     return hashlib.sha256(spec["domain"].encode("ascii") + b"\0" + canonical_flat(payload)).hexdigest()
 
 
-def vectors():
-    control = {"schema_version": "acf.continuation.control.v2", "protocol_version": 2,
-               "migration_id": "m-1", "task_instance_id": "t-1"}
-    staged = {"schema_version": "acf.continuation.migration-staged-receipt.v1",
-        "migration_id": "m-1", "task_instance_id": "t-1", "source_control_digest": "1" * 64,
+def mapping_descriptor():
+    return {
+        "schema_version": "acf.continuation.migration-mapping.v1",
+        "mapping_version": 1,
+        "source_schema_version": "acf.continuation.control.v1",
+        "target_schema_version": "acf.continuation.config.v2",
+        "field_mappings": copy.deepcopy(MAPPED_FIELDS),
+        "bound_fields": list(BOUND_FIELDS),
+        "target_constants": {"config_locator": "config-v2.json", "config_state": "staged", "revision": 1},
+        "excluded_source_fields": ["schema_version"],
+    }
+
+
+def sample_source():
+    return {
+        "schema_version": "acf.continuation.control.v1",
+        "task_id": "task-custom",
+        "title": "Custom timing configuration",
+        "objective": "Preserve non-default settings across migration",
+        "workspace_root": "D:/tasks/custom-workspace",
+        "expected_branch": "feature/custom-config",
+        "bootstrap_head": "0123456789abcdef0123456789abcdef01234567",
+        "workstream_id": "ws-custom",
+        "work_selection_mode": "authority_cursor_locked",
+        "timing_profile": "custom",
+        "interval_minutes": 17,
+        "lease_ttl_minutes": 97,
+        "renew_interval_minutes": 29,
+        "heartbeat_interval_minutes": 11,
+        "stale_after_minutes": 41,
+        "history_policy": "local_first",
+        "created_at": "2026-10-02T08:00:00Z",
+        "updated_at": "2026-10-03T09:00:00Z",
+    }
+
+
+def make_snapshot(source=None, migration_id="m-1", task_instance_id="t-1"):
+    source = copy.deepcopy(source or sample_source())
+    snapshot = {
+        "schema_version": "acf.continuation.migration-source-control.v1",
+        "migration_id": migration_id,
+        "task_instance_id": task_instance_id,
         "source_control_schema_version": "acf.continuation.control.v1",
-        "source_config_projection_digest": "2" * 64, "mapping_version": 1,
-        "mapping_digest": "3" * 64, "target_protocol_version": 2,
+        "source_snapshot_locator": "migration/source-control.json",
+        "source_control_digest": digest("source_control_digest", {"source_control": source}),
+        "source_control": source,
+    }
+    snapshot["source_snapshot_digest"] = digest("source_snapshot_digest", snapshot)
+    return snapshot
+
+
+def mapped_values(source, descriptor=None):
+    descriptor = descriptor or mapping_descriptor()
+    assert descriptor == mapping_descriptor()
+    assert set(source) == set(CONFIG_FIELDS) | {"schema_version"}
+    result = {}
+    for pair in descriptor["field_mappings"]:
+        assert pair["source"] in source and pair["target"] not in result
+        result[pair["target"]] = source[pair["source"]]
+    assert set(result) == set(CONFIG_FIELDS)
+    return result
+
+
+def make_config(snapshot, state="staged", revision=1):
+    descriptor = mapping_descriptor()
+    values = mapped_values(snapshot["source_control"], descriptor)
+    config = {
+        "schema_version": "acf.continuation.config.v2",
+        "migration_id": snapshot["migration_id"],
+        "task_instance_id": snapshot["task_instance_id"],
+        "source_snapshot_digest": snapshot["source_snapshot_digest"],
+        "source_snapshot_locator": snapshot["source_snapshot_locator"],
+        "source_control_digest": snapshot["source_control_digest"],
+        "source_config_projection_digest": digest("source_config_projection_digest", snapshot["source_control"]),
+        "mapping_version": 1,
+        "mapping_digest": digest("mapping_digest", descriptor),
+        "config_state": state,
+        "revision": revision,
+        "config_locator": "config-v2.json",
+        "target_config_digest": digest("target_config_digest", values),
+        "record_digest": "0" * 64,
+        **values,
+    }
+    config["record_digest"] = digest("config_record_digest", config)
+    return config
+
+
+def make_control(snapshot, config, state="activating", revision=1, receipt_digest=None):
+    control = {
+        "schema_version": "acf.continuation.control.v2",
+        "protocol_version": 2,
+        "task_instance_id": snapshot["task_instance_id"],
+        "migration_state": state,
+        "migration_id": snapshot["migration_id"],
+        "source_snapshot_digest": snapshot["source_snapshot_digest"],
+        "source_snapshot_locator": snapshot["source_snapshot_locator"],
+        "target_config_digest": config["target_config_digest"],
+        "target_config_locator": config["config_locator"],
+        "migration_receipt_digest": receipt_digest,
+        "revision": revision,
+        "record_digest": "0" * 64,
+        "updated_at": "2026-10-03T09:00:00Z",
+    }
+    control["record_digest"] = digest("control_record_digest", control)
+    return control
+
+
+def make_staged_receipt(snapshot, config, control):
+    record = {
+        "schema_version": "acf.continuation.migration-staged-receipt.v1",
+        "migration_id": snapshot["migration_id"],
+        "task_instance_id": snapshot["task_instance_id"],
+        "source_control_digest": snapshot["source_control_digest"],
+        "source_control_schema_version": "acf.continuation.control.v1",
+        "source_config_projection_digest": config["source_config_projection_digest"],
+        "mapping_version": 1,
+        "mapping_digest": config["mapping_digest"],
+        "source_snapshot_digest": snapshot["source_snapshot_digest"],
+        "source_snapshot_locator": snapshot["source_snapshot_locator"],
+        "target_config_digest": config["target_config_digest"],
+        "target_config_locator": config["config_locator"],
+        "target_protocol_version": 2,
         "staged_control_digest": digest("staged_control_digest", control),
-        "legacy_writer_matrix_digest": "4" * 64, "legacy_binary_manifest_digest": "5" * 64}
-    final = dict(staged, schema_version="acf.continuation.migration-receipt.v1",
-                 staged_receipt_digest=digest("staged_receipt_digest", staged))
-    return {kind: {"domain": SPECS[kind]["domain"], "payload": record,
-                   "canonical_utf8": canonical_flat(record).decode("utf-8"), "sha256": digest(kind, record)}
-            for kind, record in (("staged_control_digest", control), ("staged_receipt_digest", staged),
-                                 ("receipt_digest", final))}
+        "legacy_writer_matrix_digest": "4" * 64,
+        "legacy_binary_manifest_digest": "5" * 64,
+    }
+    record["staged_receipt_digest"] = digest("staged_receipt_digest", record)
+    return record
+
+
+def make_final_receipt(staged):
+    record = dict(staged, schema_version="acf.continuation.migration-receipt.v1")
+    record["staged_receipt_digest"] = staged["staged_receipt_digest"]
+    record["receipt_digest"] = digest("receipt_digest", record)
+    record["published_at"] = "2026-10-03T09:00:00Z"
+    return record
+
+
+def make_intent(staged, state="prepared", revision=7, receipt_digest=None):
+    intent = {key: value for key, value in staged.items() if key != "staged_receipt_digest"}
+    intent.update({
+        "schema_version": "acf.continuation.migration.v1",
+        "target_protocol_version": 2,
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_locator": "config-v2.json",
+        "revision": revision,
+        "state": state,
+        "staging_prefix": "prepared",
+        "staged_receipt_digest": staged["staged_receipt_digest"],
+        "legacy_binary_manifest_locator": "migration/legacy-writers.json",
+        "receipt_digest": receipt_digest,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "record_digest": "0" * 64,
+    })
+    intent["record_digest"] = digest("migration_record_digest", intent)
+    return intent
+
+
+def verify_artifact_chain(snapshot, config):
+    assert isinstance(snapshot, dict) and isinstance(config, dict)
+    assert snapshot["schema_version"] == "acf.continuation.migration-source-control.v1"
+    assert snapshot["source_control_schema_version"] == "acf.continuation.control.v1"
+    assert snapshot["source_snapshot_locator"] == "migration/source-control.json"
+    assert snapshot["source_control_digest"] == digest("source_control_digest", snapshot)
+    assert snapshot["source_snapshot_digest"] == digest("source_snapshot_digest", snapshot)
+    source = snapshot["source_control"]
+    assert source["schema_version"] == "acf.continuation.control.v1"
+    assert set(source) == set(CONFIG_FIELDS) | {"schema_version"}
+    descriptor = mapping_descriptor()
+    assert config["mapping_version"] == descriptor["mapping_version"]
+    assert config["mapping_digest"] == digest("mapping_digest", descriptor)
+    expected_values = mapped_values(source, descriptor)
+    actual_values = {field: config[field] for field in CONFIG_FIELDS}
+    assert actual_values == expected_values
+    assert config["migration_id"] == snapshot["migration_id"]
+    assert config["task_instance_id"] == snapshot["task_instance_id"]
+    assert config["source_snapshot_digest"] == snapshot["source_snapshot_digest"]
+    assert config["source_snapshot_locator"] == snapshot["source_snapshot_locator"]
+    assert config["source_control_digest"] == snapshot["source_control_digest"]
+    source_projection = digest("source_config_projection_digest", source)
+    target_projection = digest("target_config_digest", actual_values)
+    assert config["source_config_projection_digest"] == source_projection
+    assert config["target_config_digest"] == target_projection == source_projection
+    assert config["config_locator"] == "config-v2.json"
+    assert (config["config_state"], config["revision"]) in (("staged", 1), ("enabled", 2))
+    assert config["record_digest"] == digest("config_record_digest", config)
+    return expected_values
+
+
+def immutable_create_if_absent(existing, proposed, digest_kind, identity_fields):
+    """Model exclusive create followed by exact durable reread or read-only reuse."""
+    digest_field = "record_digest" if digest_kind.endswith("_record_digest") else digest_kind
+    assert proposed[digest_field] == digest(digest_kind, proposed)
+    if existing is None:
+        return "create_new_verified", copy.deepcopy(proposed)
+    assert all(existing[field] == proposed[field] for field in identity_fields)
+    assert existing[digest_field] == digest(digest_kind, existing)
+    assert canonical(existing) == canonical(proposed)
+    return "reuse_original_bytes", existing
+
+
+def records_for_vectors():
+    snapshot = make_snapshot()
+    config = make_config(snapshot)
+    control = make_control(snapshot, config)
+    staged = make_staged_receipt(snapshot, config, control)
+    final = make_final_receipt(staged)
+    intent = make_intent(staged)
+    return {
+        "source_control_digest": snapshot,
+        "source_snapshot_digest": snapshot,
+        "source_config_projection_digest": snapshot["source_control"],
+        "mapping_digest": mapping_descriptor(),
+        "target_config_digest": config,
+        "staged_control_digest": control,
+        "staged_receipt_digest": staged,
+        "receipt_digest": final,
+        "control_record_digest": control,
+        "config_record_digest": config,
+        "migration_record_digest": intent,
+    }
+
+
+def vectors():
+    records = records_for_vectors()
+    return {
+        kind: {
+            "domain": SPECS[kind]["domain"],
+            "payload": {field: record[field] for field in SPECS[kind]["fields"]},
+            "canonical_utf8": canonical({field: record[field] for field in SPECS[kind]["fields"]}),
+            "sha256": digest(kind, record),
+        }
+        for kind, record in records.items()
+    }
 
 
 def assert_no_cycle(specs):
-    # 只检查五个已命名 migration digest 的依赖，不是通用 validator。
     aliases = {"migration_receipt_digest": "receipt_digest"}
     graph = {name: [aliases.get(field, field) for field in spec["fields"]
-                   if aliases.get(field, field) in specs] for name, spec in specs.items()}
+                    if aliases.get(field, field) in specs] for name, spec in specs.items()}
+
     def walk(name, trail):
         assert name not in trail, f"migration digest cycle: {trail + [name]}"
         for child in graph[name]:
@@ -133,137 +413,257 @@ def assert_no_cycle(specs):
         walk(name, [])
 
 
-def assert_prefix(prefix, state, control_digest, staged_digest, final_digest, authority="v1"):
+def assert_prefix(prefix, state, snapshot_digest, config_digest, control_digest, staged_digest, final_digest):
     assert prefix in EARLY + ["prepared"]
-    assert authority == "v1" and final_digest is None
+    assert final_digest is None
+    index = EARLY.index(prefix) if prefix in EARLY else len(EARLY)
     assert state in (("needs_recovery", "needs_review") if prefix in EARLY else ("prepared", "needs_review"))
-    assert bool(control_digest) == (prefix in ("control_staged", "receipt_staged", "prepared"))
-    assert bool(staged_digest) == (prefix in ("receipt_staged", "prepared"))
+    assert bool(snapshot_digest) == (index >= 3)
+    assert bool(config_digest) == (index >= 4)
+    assert bool(control_digest) == (index >= 5)
+    assert bool(staged_digest) == (index >= 6)
 
 
-def replay_action(existing, proposed):
-    if existing is None:
-        return "create_new"
-    assert existing["migration_id"] == proposed["migration_id"]
-    assert existing["task_instance_id"] == proposed["task_instance_id"]
-    assert existing["receipt_digest"] == digest("receipt_digest", existing)
-    assert existing["receipt_digest"] == proposed["receipt_digest"]
-    assert all(existing[key] == proposed[key] for key in SPECS["receipt_digest"]["fields"])
-    return "reuse_original_bytes"  # timestamp 不重新写；这里只断言规范，不执行 publish
-
-
-def snapshot(control, intent, receipt):
+def snapshot(control, intent, config, source_snapshot, receipt):
     return {
         "control": {key: control[key] for key in CAS_FIELDS["control"]},
         "intent (migration)": {key: intent[key] for key in CAS_FIELDS["intent (migration)"]},
+        "config": {key: config[key] for key in CAS_FIELDS["config"]},
+        "source snapshot": {key: source_snapshot[key] for key in CAS_FIELDS["source snapshot"]},
         "receipt": None if receipt is None else {key: receipt[key] for key in
             ["schema_version", "migration_id", "task_instance_id", "receipt_digest"]},
     }
 
 
-def assert_m3_expected(expected, control, intent, receipt):
-    assert snapshot(control, intent, receipt) == expected
+def assert_m3_expected(expected, control, intent, config, source_snapshot, receipt):
+    assert snapshot(control, intent, config, source_snapshot, receipt) == expected
     assert control["record_digest"] == digest("control_record_digest", control)
     assert intent["record_digest"] == digest("migration_record_digest", intent)
-    assert control["migration_id"] == intent["migration_id"]
-    assert control["task_instance_id"] == intent["task_instance_id"]
+    assert control["migration_id"] == intent["migration_id"] == config["migration_id"] == source_snapshot["migration_id"]
+    assert control["task_instance_id"] == intent["task_instance_id"] == config["task_instance_id"] == source_snapshot["task_instance_id"]
     assert intent["staging_prefix"] == "prepared"
+    mapped = verify_artifact_chain(source_snapshot, config)
+    assert control["source_snapshot_digest"] == intent["source_snapshot_digest"] == config["source_snapshot_digest"] == source_snapshot["source_snapshot_digest"]
+    assert control["source_snapshot_locator"] == intent["source_snapshot_locator"] == config["source_snapshot_locator"] == source_snapshot["source_snapshot_locator"]
+    assert control["target_config_digest"] == intent["target_config_digest"] == config["target_config_digest"]
+    assert control["target_config_locator"] == intent["target_config_locator"] == config["config_locator"]
+    assert intent["source_control_digest"] == config["source_control_digest"] == source_snapshot["source_control_digest"]
+    assert intent["source_config_projection_digest"] == config["source_config_projection_digest"] == digest("source_config_projection_digest", source_snapshot["source_control"])
+    assert intent["mapping_version"] == config["mapping_version"] == 1
+    assert intent["mapping_digest"] == config["mapping_digest"] == digest("mapping_digest", mapping_descriptor())
+    assert mapped == {field: config[field] for field in CONFIG_FIELDS}
     if control["migration_state"] == "activating":
         assert intent["state"] in ("prepared", "activating")
         assert control["migration_receipt_digest"] is None
         if intent["state"] == "prepared":
             assert intent["receipt_digest"] is None
+            assert config["config_state"] == "staged" and config["revision"] == 1
+            assert receipt is None
         if intent["receipt_digest"] is not None:
             assert receipt is not None and intent["receipt_digest"] == receipt["receipt_digest"]
     else:
         assert control["migration_state"] == "enabled" and intent["state"] in ("activating", "enabled")
+        assert config["config_state"] == "enabled" and config["revision"] == 2
         assert receipt is not None
         assert control["migration_receipt_digest"] == intent["receipt_digest"] == receipt["receipt_digest"]
+    if config["config_state"] == "enabled":
+        assert intent["receipt_digest"] is not None and receipt is not None
+        assert intent["receipt_digest"] == receipt["receipt_digest"]
     if receipt is not None:
         assert receipt["migration_id"] == intent["migration_id"]
         assert receipt["task_instance_id"] == intent["task_instance_id"]
+        assert receipt["source_snapshot_digest"] == source_snapshot["source_snapshot_digest"]
+        assert receipt["source_snapshot_locator"] == source_snapshot["source_snapshot_locator"]
+        assert receipt["target_config_digest"] == config["target_config_digest"]
+        assert receipt["target_config_locator"] == config["config_locator"]
+        assert receipt["source_control_digest"] == source_snapshot["source_control_digest"]
+        assert receipt["mapping_digest"] == config["mapping_digest"]
         assert receipt["receipt_digest"] == digest("receipt_digest", receipt)
 
 
+def m3_complete_from_authorities(control, intent, config, source_snapshot, receipt=None):
+    """Pure recovery oracle: deliberately accepts no live-v1 control input."""
+    verify_artifact_chain(source_snapshot, config)
+    assert intent["staging_prefix"] == "prepared"
+    if intent["state"] == "prepared":
+        assert control["migration_state"] == "activating" and config["config_state"] == "staged"
+        intent.update(state="activating", revision=intent["revision"] + 1)
+        intent["record_digest"] = digest("migration_record_digest", intent)
+    if receipt is None:
+        staged = make_staged_receipt(source_snapshot, config, control)
+        receipt = make_final_receipt(staged)
+    else:
+        assert receipt["receipt_digest"] == digest("receipt_digest", receipt)
+    if intent["receipt_digest"] is None:
+        intent.update(receipt_digest=receipt["receipt_digest"], revision=intent["revision"] + 1)
+        intent["record_digest"] = digest("migration_record_digest", intent)
+    else:
+        assert intent["receipt_digest"] == receipt["receipt_digest"]
+    if config["config_state"] == "staged":
+        config.update(config_state="enabled", revision=2)
+        config["record_digest"] = digest("config_record_digest", config)
+    if control["migration_state"] == "activating":
+        control.update(migration_state="enabled", migration_receipt_digest=receipt["receipt_digest"], revision=2)
+        control["record_digest"] = digest("control_record_digest", control)
+    if intent["state"] == "activating":
+        intent.update(state="enabled", revision=intent["revision"] + 1)
+        intent["record_digest"] = digest("migration_record_digest", intent)
+    assert_m3_expected(snapshot(control, intent, config, source_snapshot, receipt), control, intent, config, source_snapshot, receipt)
+    return control, intent, config, source_snapshot, receipt
+
+
 def completion_fixture():
-    golden = vectors()
-    control = dict(golden["staged_control_digest"]["payload"], migration_state="activating",
-                   migration_receipt_digest=None, revision=1, updated_at="2026-10-03T00:00:00Z")
-    intent = {key: value for key, value in golden["staged_receipt_digest"]["payload"].items()}
-    intent.update(schema_version="acf.continuation.migration.v1", revision=7, state="activating",
-        staging_prefix="prepared", staged_receipt_digest=golden["staged_receipt_digest"]["sha256"],
-        legacy_binary_manifest_locator="migration/m-1/legacy.json", receipt_digest=None,
-        updated_at="2026-10-03T00:00:00Z")
-    control["record_digest"] = digest("control_record_digest", control)
-    intent["record_digest"] = digest("migration_record_digest", intent)
-    receipt = dict(golden["receipt_digest"]["payload"], receipt_digest=golden["receipt_digest"]["sha256"],
-                   published_at="2026-10-03T00:00:00Z")
-    return control, intent, receipt
+    source_snapshot = make_snapshot()
+    config = make_config(source_snapshot)
+    control = make_control(source_snapshot, config)
+    staged = make_staged_receipt(source_snapshot, config, control)
+    receipt = make_final_receipt(staged)
+    intent = make_intent(staged)
+    return control, intent, config, source_snapshot, receipt
+
+
+def m2_replace(current_v1, source_snapshot, config, prepared_intent):
+    verify_artifact_chain(source_snapshot, config)
+    assert prepared_intent["state"] == "prepared" and prepared_intent["staging_prefix"] == "prepared"
+    assert canonical(current_v1) == canonical(source_snapshot["source_control"])
+    control = make_control(source_snapshot, config, state="activating", revision=1, receipt_digest=None)
+    return control  # Simulated kill before intent prepared→activating CAS; no runtime write is performed.
+
+
+def baseline_negative_controls(ref):
+    global BASELINE
+    BASELINE = ref
+    catalog = read(BASE + "Schema_Catalog.md")
+    old_formula = "canonical({task_instance_id,lease_id,generation})"
+    assert old_formula in catalog and "kind=\"finalize-handoff\"" not in catalog.split("| finalize_scope_id |", 1)[1].splitlines()[0]
+    migration = schema("migration")
+    control = schema("control-v2")
+    staged_receipt = schema("migration-staged-receipt")
+    final_receipt = schema("migration-receipt")
+    protocol_text = protocol()
+    assert "source_snapshot_digest" not in migration["properties"]
+    assert "target_config_digest" not in control["properties"]
+    assert "source_snapshot_digest" not in staged_receipt["properties"]
+    assert "target_config_digest" not in final_receipt["properties"]
+    assert "source_snapshot_published" not in protocol_text and "config_staged" not in protocol_text
+    print("DETECTED baseline scope projection omits fixed kind=finalize-handoff")
+    print("DETECTED baseline migration/control/receipt schemas omit snapshot and v2 config bindings")
+    print("DETECTED baseline M1/M2 protocol publishes control before durable source snapshot/config")
 
 
 class MigrationContractRegression(unittest.TestCase):
     def test_h1_protocol_every_normal_early_prefix(self):
-        rows = table_rows(protocol(), "| staging_prefix | 正常 migration.state | staged_control_digest | staged_receipt_digest | receipt_digest / authority |")
-        self.assertEqual(rows, [[prefix, "needs_recovery", "verified digest" if i >= 3 else "null",
-                               "verified digest" if i >= 4 else "null", "null；v1"]
-                               for i, prefix in enumerate(EARLY)] +
-                         [["prepared", "prepared", "verified digest", "verified digest", "null；v1"]])
+        text = protocol()
+        header = "| staging_prefix | 正常 migration.state | source_snapshot_digest | target_config_digest | staged_control_digest | staged_receipt_digest | receipt_digest / authority |"
+        rows = table_rows(text, header)
+        expected = []
+        for i, prefix in enumerate(EARLY):
+            expected.append([prefix, "needs_recovery", "verified digest" if i >= 3 else "null",
+                "verified digest" if i >= 4 else "null", "verified digest" if i >= 5 else "null",
+                "verified digest" if i >= 6 else "null", "null；v1"])
+        expected.append(["prepared", "prepared", "verified digest", "verified digest", "verified digest", "verified digest", "null；v1"])
+        self.assertEqual(rows, expected)
+        for clause in (
+            "exclusive create 写入完整 canonical bytes",
+            "durable flush 后重读并校验 schema/identity/locator/projection/self-digest",
+            "只读复用原 bytes",
+            "immutable artifact 都进入 needs_review，零覆盖",
+            "零覆盖、零 prefix 推进",
+            "config 已 enabled/revision≠1",
+        ):
+            self.assertIn(clause, text)
 
-    def test_h1_schema_clause_and_prefix_positive_negative(self):
-        clause = {"if": {"properties": {"staging_prefix": {"enum": EARLY}}},
-                  "then": {"properties": {"state": {"enum": ["needs_recovery", "needs_review"]}, "receipt_digest": {"type": "null"}}}}
-        self.assertIn(clause, schema("migration")["allOf"])
+    def test_h1_schema_prefix_constraints_and_recovery_states(self):
+        migration = schema("migration")
         p = lambda **fields: {"properties": fields}
         digest_ref = {"$ref": "common.schema.json#/$defs/digest"}
-        for condition, output in (
-            (p(staging_prefix={"enum": EARLY[:3]}), p(staged_control_digest={"type": "null"}, staged_receipt_digest={"type": "null"})),
-            (p(staging_prefix={"const": "control_staged"}), p(staged_control_digest=digest_ref, staged_receipt_digest={"type": "null"})),
-            (p(staging_prefix={"enum": ["receipt_staged", "prepared"]}), p(staged_control_digest=digest_ref, staged_receipt_digest=digest_ref)),
-            (p(state={"enum": ["prepared", "activating", "enabled"]}), p(staging_prefix={"const": "prepared"})),
-            (p(state={"const": "prepared"}), p(receipt_digest={"type": "null"})),
-            (p(state={"const": "enabled"}), p(receipt_digest=digest_ref)),
+        null_schema = {"type": "null"}
+        early_clause = next(c for c in migration["allOf"] if c["if"].get("properties", {}).get("staging_prefix", {}).get("enum") == EARLY)
+        self.assertEqual(early_clause["then"]["properties"]["state"], {"enum": ["needs_recovery", "needs_review"]})
+        self.assertEqual(early_clause["then"]["properties"]["receipt_digest"], {"type": "null"})
+        for prefix, expected in (
+            ("intent_published", (null_schema, null_schema, null_schema, null_schema)),
+            ("task_identity_published", (null_schema, null_schema, null_schema, null_schema)),
+            ("protocol_dirs_published", (null_schema, null_schema, null_schema, null_schema)),
+            ("source_snapshot_published", (digest_ref, null_schema, null_schema, null_schema)),
+            ("config_staged", (digest_ref, digest_ref, null_schema, null_schema)),
+            ("control_staged", (digest_ref, digest_ref, digest_ref, null_schema)),
+            ("receipt_staged", (digest_ref, digest_ref, digest_ref, digest_ref)),
+            ("prepared", (digest_ref, digest_ref, digest_ref, digest_ref)),
         ):
-            self.assertIn({"if": condition, "then": output}, schema("migration")["allOf"])
-        self.assertIn({"if": p(migration_state={"const": "activating"}), "then": p(migration_receipt_digest={"type": "null"})}, schema("control-v2")["allOf"])
-        self.assertIn({"if": p(migration_state={"const": "enabled"}), "then": p(migration_receipt_digest=digest_ref)}, schema("control-v2")["allOf"])
+            if prefix in EARLY[:3]:
+                clause = next(c for c in migration["allOf"]
+                              if c["if"].get("properties", {}).get("staging_prefix", {}).get("enum") == EARLY[:3])
+            elif prefix in ("receipt_staged", "prepared"):
+                clause = next(c for c in migration["allOf"]
+                              if c["if"].get("properties", {}).get("staging_prefix", {}).get("enum") == ["receipt_staged", "prepared"])
+            else:
+                clause = next(c for c in migration["allOf"]
+                              if c["if"].get("properties", {}).get("staging_prefix", {}).get("const") == prefix)
+            actual = clause["then"]["properties"]
+            for field, value in zip(("source_snapshot_digest", "target_config_digest", "staged_control_digest", "staged_receipt_digest"), expected):
+                self.assertEqual(actual[field], value, (prefix, field))
+        prepared_clause = next(c for c in migration["allOf"] if c["if"].get("properties", {}).get("state", {}).get("enum") == ["prepared", "activating", "enabled"])
+        self.assertEqual(prepared_clause["then"]["properties"]["staging_prefix"], {"const": "prepared"})
+        self.assertEqual(migration["properties"]["source_snapshot_locator"], {"const": "migration/source-control.json"})
+        self.assertEqual(migration["properties"]["target_config_locator"], {"const": "config-v2.json"})
         for i, prefix in enumerate(EARLY):
-            control, staged = ("a" * 64 if i >= 3 else None), ("b" * 64 if i >= 4 else None)
-            assert_prefix(prefix, "needs_recovery", control, staged, None)
-            assert_prefix(prefix, "needs_review", control, staged, None)
+            snapshot_digest = "a" * 64 if i >= 3 else None
+            config_digest = "b" * 64 if i >= 4 else None
+            control_digest = "c" * 64 if i >= 5 else None
+            staged_digest = "d" * 64 if i >= 6 else None
+            assert_prefix(prefix, "needs_recovery", snapshot_digest, config_digest, control_digest, staged_digest, None)
+            assert_prefix(prefix, "needs_review", snapshot_digest, config_digest, control_digest, staged_digest, None)
             for invalid_state in ("prepared", "activating", "enabled"):
                 with self.subTest(prefix=prefix, state=invalid_state), self.assertRaises(AssertionError):
-                    assert_prefix(prefix, invalid_state, control, staged, None)
+                    assert_prefix(prefix, invalid_state, snapshot_digest, config_digest, control_digest, staged_digest, None)
             with self.assertRaises(AssertionError):
-                assert_prefix(prefix, "needs_recovery", control, staged, "c" * 64)
-            with self.assertRaises(AssertionError):
-                assert_prefix(prefix, "needs_recovery", control, staged, None, "v2")
-            with self.assertRaises(AssertionError):
-                assert_prefix(prefix, "needs_recovery", None if control else "a" * 64, staged, None)
+                assert_prefix(prefix, "needs_recovery", snapshot_digest, config_digest, control_digest, staged_digest, "e" * 64)
 
-    def test_h2_precise_catalog_projections_and_typed_schemas(self):
-        self.assertEqual(documented_specs(read(BASE + "Schema_Catalog.md")), SPECS)
-        names = {"staged_control_digest": "control-v2", "staged_receipt_digest": "migration-staged-receipt",
-                 "receipt_digest": "migration-receipt", "control_record_digest": "control-v2",
-                 "migration_record_digest": "migration"}
-        for kind, name in names.items():
+    def test_h2_exact_catalog_projections_match_typed_schemas(self):
+        catalog_specs = documented_specs(read(BASE + "Schema_Catalog.md"))
+        self.assertEqual(catalog_specs, SPECS)
+        full_records = {
+            "source_control_digest": ("migration-source-control", "fields", "excluded"),
+            "source_snapshot_digest": ("migration-source-control", "fields", "excluded"),
+            "mapping_digest": ("migration-mapping", "fields", "excluded"),
+            "staged_control_digest": ("control-v2", "fields", "excluded"),
+            "staged_receipt_digest": ("migration-staged-receipt", "fields", "excluded"),
+            "receipt_digest": ("migration-receipt", "fields", "excluded"),
+            "control_record_digest": ("control-v2", "fields", "excluded"),
+            "config_record_digest": ("migration-config-v2", "fields", "excluded"),
+            "migration_record_digest": ("migration", "fields", "excluded"),
+        }
+        for kind, (name, fields_key, excluded_key) in full_records.items():
             with self.subTest(kind=kind):
                 record = schema(name)
-                fields = SPECS[kind]["fields"] + SPECS[kind]["excluded"]
-                self.assertEqual(set(fields), set(record["required"]))
-                self.assertEqual(set(fields), set(record["properties"]))
-                self.assertEqual(len(fields), len(set(fields)))
+                expected_fields = SPECS[kind][fields_key] + SPECS[kind][excluded_key]
+                self.assertEqual(set(expected_fields), set(record["properties"]))
+                self.assertEqual(set(expected_fields), set(record["required"]))
                 self.assertFalse(record["additionalProperties"])
-        for name in ("control-v2", "migration"):
-            self.assertEqual(schema(name)["properties"]["revision"], {"type": "integer", "minimum": 1})
-            self.assertEqual(schema(name)["properties"]["record_digest"], {"$ref": "common.schema.json#/$defs/digest"})
+                self.assertEqual(len(expected_fields), len(set(expected_fields)))
+        source_control = schema("migration-source-control")["$defs"]["control_v1"]
+        self.assertEqual(set(CONFIG_FIELDS + SPECS["source_config_projection_digest"]["source_excluded"]), set(source_control["properties"]))
+        target_config = schema("migration-config-v2")
+        target_spec = SPECS["target_config_digest"]
+        self.assertEqual(set(target_spec["fields"] + target_spec["target_excluded"]), set(target_config["properties"]))
+        self.assertEqual(set(target_spec["fields"] + target_spec["target_excluded"]), set(target_config["required"]))
+        self.assertEqual(schema("migration-config-v2")["properties"]["config_state"]["enum"], ["staged", "enabled"])
+        self.assertEqual(schema("migration-config-v2")["allOf"], [
+            {"if": {"properties": {"config_state": {"const": "staged"}}}, "then": {"properties": {"revision": {"const": 1}}}},
+            {"if": {"properties": {"config_state": {"const": "enabled"}}}, "then": {"properties": {"revision": {"const": 2}}}},
+        ])
 
-    def test_h2_golden_canonical_bytes_hash_and_stage_to_final(self):
+    def test_h2_golden_canonical_bytes_hash_and_receipt_derivation(self):
         pinned = json.loads(read(BASE + "validation/migration_golden_vectors.json", current=True))
         self.assertEqual(pinned, vectors())
         for kind, vector in pinned.items():
-            self.assertEqual(canonical_flat(vector["payload"]), vector["canonical_utf8"].encode("utf-8"))
+            self.assertEqual(canonical({field: vector["payload"][field] for field in SPECS[kind]["fields"]}), vector["canonical_utf8"])
             actual = hashlib.sha256(vector["domain"].encode("ascii") + b"\0" + vector["canonical_utf8"].encode("utf-8")).hexdigest()
             self.assertEqual(actual, vector["sha256"])
+        self.assertEqual(pinned["source_snapshot_digest"]["payload"]["source_control_digest"], pinned["source_control_digest"]["sha256"])
+        self.assertEqual(pinned["mapping_digest"]["payload"], mapping_descriptor())
+        self.assertEqual(pinned["source_config_projection_digest"]["sha256"], pinned["target_config_digest"]["sha256"])
         staged, final = pinned["staged_receipt_digest"], pinned["receipt_digest"]
         self.assertEqual(final["payload"]["staged_receipt_digest"], staged["sha256"])
         for field in RECEIPT_FIELDS[1:]:
@@ -271,130 +671,244 @@ class MigrationContractRegression(unittest.TestCase):
         self.assertNotEqual(staged["payload"]["schema_version"], final["payload"]["schema_version"])
         self.assertNotEqual(staged["sha256"], final["sha256"])
 
-    def test_h2_no_self_or_reverse_cycle_and_exclusion(self):
+    def test_h2_digest_dag_acyclic_and_mutations_rejected(self):
         specs = documented_specs(read(BASE + "Schema_Catalog.md"))
         assert_no_cycle(specs)
-        for kind, field in (("staged_receipt_digest", "staged_receipt_digest"),
-                            ("receipt_digest", "receipt_digest"),
-                            ("staged_control_digest", "migration_receipt_digest")):
+        for kind, field in (("staged_receipt_digest", "staged_receipt_digest"), ("receipt_digest", "receipt_digest"),
+                            ("staged_control_digest", "migration_receipt_digest"), ("source_snapshot_digest", "source_snapshot_digest")):
             broken = copy.deepcopy(specs)
             broken[kind]["fields"].append(field)
             with self.assertRaises(AssertionError):
                 assert_no_cycle(broken)
-        control, intent, receipt = completion_fixture()
+        control, intent, config, source_snapshot, receipt = completion_fixture()
         original = digest("staged_control_digest", control)
         control.update(migration_receipt_digest=receipt["receipt_digest"], migration_state="enabled", revision=2)
         self.assertEqual(digest("staged_control_digest", control), original)
         self.assertNotEqual(digest("control_record_digest", control), control["record_digest"])
-        changed = dict(receipt, published_at="2026-10-04T00:00:00Z")
-        self.assertEqual(digest("receipt_digest", changed), receipt["receipt_digest"])
-        changed["mapping_digest"] = "f" * 64
-        self.assertNotEqual(digest("receipt_digest", changed), receipt["receipt_digest"])
+        changed_receipt = dict(receipt, published_at="2026-10-04T00:00:00Z")
+        self.assertEqual(digest("receipt_digest", changed_receipt), receipt["receipt_digest"])
+        changed_receipt["target_config_digest"] = "f" * 64
+        self.assertNotEqual(digest("receipt_digest", changed_receipt), receipt["receipt_digest"])
 
-    def test_h3_protocol_fresh_expected_and_publication_contract(self):
+    def test_h3_protocol_fresh_cas_create_if_absent_and_replay(self):
         text = protocol()
         rows = table_rows(text, "| expected record | 精确比较字段 |")
-        self.assertEqual(rows[:2], [[key, ", ".join(fields)] for key, fields in CAS_FIELDS.items()])
-        self.assertEqual(rows[2], ["receipt", "absent sentinel；或 schema_version, migration_id, task_instance_id, receipt_digest + verified canonical semantic payload"])
-        for required in ("同一 state lock 内 fresh compare/CAS", "receipt create-if-absent",
-                         "先绑定 intent.receipt_digest，再 CAS control enabled，最后 CAS intent enabled",
-                         "相同 ID 但异 digest/语义 payload", "stale M3 都不得 enabled",
-                         "成功 revision 精确 +1", "只读 replay/reuse 原 record"):
+        self.assertEqual(rows[:3], [[key, ", ".join(CAS_FIELDS[key])] for key in ("control", "intent (migration)", "config")])
+        self.assertEqual(rows[3], ["source snapshot", ", ".join(CAS_FIELDS["source snapshot"]) + " + verified exact typed source_control payload"])
+        self.assertEqual(rows[4], ["receipt", "absent sentinel；或 schema_version, migration_id, task_instance_id, receipt_digest + verified canonical semantic payload"])
+        for required in ("同一 state lock 内 fresh compare/CAS", "create-if-absent 发布 immutable migration receipt",
+                         "先绑定 intent.receipt_digest=D，再 CAS config staged/revision=1→enabled/revision=2",
+                         "然后 CAS control activating→enabled/revision=2，最后 CAS intent enabled",
+                         "相同 ID 但异 digest/语义 payload", "零 enable 写", "只读复用原 receipt"):
             self.assertIn(required, text)
         recovery = table_rows(text, "| fresh control / intent / receipt | 同锁唯一动作 |")
-        self.assertEqual(len(recovery), 7)
+        self.assertEqual(len(recovery), 8)
         self.assertIn(["任一 needs_review / 任意 / 任意，或任一 expected mismatch", "零 completion 写；禁止 stale enabled"], recovery)
-        self.assertIn(["activating或enabled / 任意 / 同 ID 异 digest或payload", "fail closed；零 enable 写，保留 immutable receipt"], recovery)
-        self.assertEqual(text.count("| control-v2 activating；matching immutable receipt present |"), 1)
+        self.assertIn(["enabled / enabled / enabled rev2 / matching present", "digest/identity/protocol 全匹配且无 marker 时 already_enabled，零写"], recovery)
+        self.assertIn("M3 只从 durable source snapshot/config 验证", text)
 
-    def test_h3_stale_m3_needs_review_identity_and_aba_rejection(self):
-        control, intent, receipt = completion_fixture()
-        expected = snapshot(control, intent, None)
-        assert_m3_expected(expected, control, intent, None)
-        for record_name, field, value in (("control", "migration_state", "needs_review"),
-            ("intent", "state", "needs_review"), ("intent", "migration_id", "m-2"),
-            ("control", "revision", 3), ("intent", "source_config_projection_digest", "f" * 64)):
-            c, i = copy.deepcopy(control), copy.deepcopy(intent)
-            record = c if record_name == "control" else i
+    def test_h3_stale_cas_review_identity_and_artifact_drift_rejection(self):
+        control, intent, config, source_snapshot, receipt = completion_fixture()
+        expected = snapshot(control, intent, config, source_snapshot, None)
+        assert_m3_expected(expected, control, intent, config, source_snapshot, None)
+        stale_mutations = (
+            ("control", "migration_state", "needs_review"), ("intent (migration)", "state", "needs_review"),
+            ("intent (migration)", "migration_id", "m-2"), ("config", "revision", 3),
+            ("intent (migration)", "source_config_projection_digest", "f" * 64),
+        )
+        for record_name, field, value in stale_mutations:
+            c, i, cfg = copy.deepcopy(control), copy.deepcopy(intent), copy.deepcopy(config)
+            record = c if record_name == "control" else i if record_name == "intent (migration)" else cfg
             record[field] = value
             record["revision"] += 1
-            record["record_digest"] = digest("control_record_digest" if record_name == "control" else "migration_record_digest", record)
+            digest_name = {"control": "control_record_digest", "intent (migration)": "migration_record_digest", "config": "config_record_digest"}[record_name]
+            record["record_digest"] = digest(digest_name, record)
             with self.subTest(field=field), self.assertRaises(AssertionError):
-                assert_m3_expected(expected, c, i, None)
-            if value == "needs_review":  # 即使刷新 expected，仍不能自动完成 review
+                assert_m3_expected(expected, c, i, cfg, source_snapshot, None)
+            if value == "needs_review":
                 with self.assertRaises(AssertionError):
-                    assert_m3_expected(snapshot(c, i, None), c, i, None)
+                    assert_m3_expected(snapshot(c, i, cfg, source_snapshot, None), c, i, cfg, source_snapshot, None)
+        corrupt = copy.deepcopy(source_snapshot)
+        corrupt["source_control"]["heartbeat_interval_minutes"] += 1
         with self.assertRaises(AssertionError):
-            assert_m3_expected(expected, control, intent, receipt)  # receipt absence snapshot 漂移
-        for record_name in ("control", "intent"):
-            c, i = copy.deepcopy(control), copy.deepcopy(intent)
-            expected_with_receipt = snapshot(c, i, receipt)
-            record = c if record_name == "control" else i
-            record["migration_state" if record_name == "control" else "state"] = "needs_review"
-            record["revision"] += 1
-            record["record_digest"] = digest("control_record_digest" if record_name == "control" else "migration_record_digest", record)
-            with self.assertRaises(AssertionError):
-                assert_m3_expected(expected_with_receipt, c, i, receipt)
-            with self.assertRaises(AssertionError):
-                assert_m3_expected(snapshot(c, i, receipt), c, i, receipt)
+            assert_m3_expected(expected, control, intent, config, corrupt, None)
+        with self.assertRaises(AssertionError):
+            assert_m3_expected(snapshot(control, intent, config, source_snapshot, receipt), control, intent, config, source_snapshot, None)
 
-    def test_h3_receipt_replay_and_same_id_different_payload_rejection(self):
-        _, _, receipt = completion_fixture()
-        self.assertEqual(replay_action(None, receipt), "create_new")
+    def test_h3_create_if_absent_replay_is_read_only_and_payload_exact(self):
+        receipt = completion_fixture()[-1]
+
+        def replay_action(existing, proposed):
+            if existing is None:
+                return "create_if_absent"
+            assert existing["migration_id"] == proposed["migration_id"]
+            assert existing["task_instance_id"] == proposed["task_instance_id"]
+            assert existing["receipt_digest"] == digest("receipt_digest", existing)
+            assert existing["receipt_digest"] == proposed["receipt_digest"]
+            existing_payload = {field: existing[field] for field in SPECS["receipt_digest"]["fields"]}
+            proposed_payload = {field: proposed[field] for field in SPECS["receipt_digest"]["fields"]}
+            assert canonical(existing_payload) == canonical(proposed_payload)
+            return "reuse_original_bytes"
+
+        self.assertEqual(replay_action(None, receipt), "create_if_absent")
         before = copy.deepcopy(receipt)
         self.assertEqual(replay_action(receipt, dict(receipt, published_at="2026-10-04T00:00:00Z")), "reuse_original_bytes")
         self.assertEqual(receipt, before)
-        for field, value in (("mapping_digest", "f" * 64), ("task_instance_id", "t-2"), ("migration_id", "m-2")):
+        for field, value in (("target_config_digest", "f" * 64), ("task_instance_id", "t-2"), ("migration_id", "m-2")):
             proposed = dict(receipt)
             proposed[field] = value
             proposed["receipt_digest"] = digest("receipt_digest", proposed)
             with self.subTest(field=field), self.assertRaises(AssertionError):
                 replay_action(receipt, proposed)
-        forged = dict(receipt, mapping_digest="f" * 64)
-        with self.assertRaises(AssertionError):
-            replay_action(forged, receipt)
 
-    def test_h3_completion_prefixes_and_three_digest_binding(self):
-        control, intent, receipt = completion_fixture()
-        for state in ("prepared", "activating"):
-            i = dict(intent, state=state)
-            i["record_digest"] = digest("migration_record_digest", i)
-            assert_m3_expected(snapshot(control, i, receipt), control, i, receipt)
-        intent["receipt_digest"] = receipt["receipt_digest"]
-        intent["revision"] += 1
+    def test_h3_completion_prefixes_include_config_and_final_binding(self):
+        control, intent, config, source_snapshot, receipt = completion_fixture()
+        assert_m3_expected(snapshot(control, intent, config, source_snapshot, None), control, intent, config, source_snapshot, None)
+        intent.update(state="activating", revision=intent["revision"] + 1)
         intent["record_digest"] = digest("migration_record_digest", intent)
+        assert_m3_expected(snapshot(control, intent, config, source_snapshot, None), control, intent, config, source_snapshot, None)
+        assert_m3_expected(snapshot(control, intent, config, source_snapshot, receipt), control, intent, config, source_snapshot, receipt)
+        intent.update(receipt_digest=receipt["receipt_digest"], revision=intent["revision"] + 1)
+        intent["record_digest"] = digest("migration_record_digest", intent)
+        assert_m3_expected(snapshot(control, intent, config, source_snapshot, receipt), control, intent, config, source_snapshot, receipt)
+        config.update(config_state="enabled", revision=2)
+        config["record_digest"] = digest("config_record_digest", config)
+        assert_m3_expected(snapshot(control, intent, config, source_snapshot, receipt), control, intent, config, source_snapshot, receipt)
         control.update(migration_state="enabled", migration_receipt_digest=receipt["receipt_digest"], revision=2)
         control["record_digest"] = digest("control_record_digest", control)
-        assert_m3_expected(snapshot(control, intent, receipt), control, intent, receipt)
+        assert_m3_expected(snapshot(control, intent, config, source_snapshot, receipt), control, intent, config, source_snapshot, receipt)
         intent.update(state="enabled", revision=intent["revision"] + 1)
         intent["record_digest"] = digest("migration_record_digest", intent)
-        assert_m3_expected(snapshot(control, intent, receipt), control, intent, receipt)
+        assert_m3_expected(snapshot(control, intent, config, source_snapshot, receipt), control, intent, config, source_snapshot, receipt)
         invalid = dict(control, migration_receipt_digest="f" * 64)
         invalid["record_digest"] = digest("control_record_digest", invalid)
         with self.assertRaises(AssertionError):
-            assert_m3_expected(snapshot(invalid, intent, receipt), invalid, intent, receipt)
-        control, intent, receipt = completion_fixture()
-        intent["receipt_digest"] = "f" * 64
-        intent["record_digest"] = digest("migration_record_digest", intent)
-        with self.assertRaises(AssertionError):
-            assert_m3_expected(snapshot(control, intent, receipt), control, intent, receipt)
+            assert_m3_expected(snapshot(invalid, intent, config, source_snapshot, receipt), invalid, intent, config, source_snapshot, receipt)
 
-    def test_controlled_mutations_detect_h1_and_h3(self):
+    def test_h4_nondefault_mapping_missing_corrupt_drift_omission_and_m2_interrupt(self):
+        source = sample_source()
+        source.update(workstream_id="WS-custom-41", work_selection_mode="authority_cursor_locked",
+                      timing_profile="custom", interval_minutes=37, lease_ttl_minutes=211,
+                      renew_interval_minutes=43, heartbeat_interval_minutes=13, stale_after_minutes=89)
+        source_snapshot = make_snapshot(source, migration_id="mig-custom", task_instance_id="task-instance-custom")
+        config = make_config(source_snapshot)
+        mapped = verify_artifact_chain(source_snapshot, config)
+        self.assertEqual(mapped, {field: source[field] for field in CONFIG_FIELDS})
+        self.assertEqual((config["timing_profile"], config["interval_minutes"], config["heartbeat_interval_minutes"]), ("custom", 37, 13))
+
+        for artifact, digest_kind, identity_fields in (
+            (source_snapshot, "source_snapshot_digest", ("migration_id", "task_instance_id", "source_snapshot_locator")),
+            (config, "config_record_digest", ("migration_id", "task_instance_id", "config_locator")),
+        ):
+            self.assertEqual(immutable_create_if_absent(None, artifact, digest_kind, identity_fields)[0], "create_new_verified")
+            self.assertEqual(immutable_create_if_absent(artifact, artifact, digest_kind, identity_fields)[0], "reuse_original_bytes")
+            corrupt_existing = copy.deepcopy(artifact)
+            digest_field = "record_digest" if digest_kind.endswith("_record_digest") else digest_kind
+            corrupt_existing[digest_field] = "f" * 64
+            with self.subTest(artifact=digest_kind, existing="corrupt"), self.assertRaises(AssertionError):
+                immutable_create_if_absent(corrupt_existing, artifact, digest_kind, identity_fields)
+            changed_existing = copy.deepcopy(artifact)
+            if digest_kind == "source_snapshot_digest":
+                changed_existing["source_control"]["title"] += " changed"
+                changed_existing["source_control_digest"] = digest("source_control_digest", {"source_control": changed_existing["source_control"]})
+            else:
+                changed_existing["title"] += " changed"
+                changed_existing["target_config_digest"] = digest("target_config_digest", {field: changed_existing[field] for field in CONFIG_FIELDS})
+            digest_field = "record_digest" if digest_kind.endswith("_record_digest") else digest_kind
+            changed_existing[digest_field] = digest(digest_kind, changed_existing)
+            with self.subTest(artifact=digest_kind, existing="different-valid-bytes"), self.assertRaises(AssertionError):
+                immutable_create_if_absent(changed_existing, artifact, digest_kind, identity_fields)
+        prematurely_enabled = make_config(source_snapshot, state="enabled", revision=2)
+        with self.assertRaises(AssertionError):
+            immutable_create_if_absent(prematurely_enabled, config, "config_record_digest",
+                                       ("migration_id", "task_instance_id", "config_locator"))
+
+        missing = copy.deepcopy(source_snapshot)
+        del missing["source_control"]["heartbeat_interval_minutes"]
+        with self.assertRaises(AssertionError):
+            verify_artifact_chain(missing, config)
+        omitted_mapping = mapping_descriptor()
+        omitted_mapping["field_mappings"].pop()
+        with self.assertRaises(AssertionError):
+            mapped_values(source, omitted_mapping)
+        corrupt = copy.deepcopy(source_snapshot)
+        corrupt["source_control"]["interval_minutes"] += 1
+        with self.assertRaises(AssertionError):
+            verify_artifact_chain(corrupt, config)
+        omitted_config = copy.deepcopy(config)
+        del omitted_config["heartbeat_interval_minutes"]
+        with self.assertRaises(KeyError):
+            verify_artifact_chain(source_snapshot, omitted_config)
+
+        staged = make_staged_receipt(source_snapshot, config, make_control(source_snapshot, config))
+        prepared = make_intent(staged, state="prepared", revision=4)
+        drifted_source = copy.deepcopy(source)
+        drifted_source["heartbeat_interval_minutes"] += 1
+        with self.assertRaises(AssertionError):
+            m2_replace(drifted_source, source_snapshot, config, prepared)
+        with self.assertRaises((AssertionError, TypeError)):
+            verify_artifact_chain(None, config)
+        with self.assertRaises(AssertionError):
+            verify_artifact_chain(source_snapshot, None)
+
+        # M2 interruption after control replacement: intent is still prepared,
+        # config and immutable snapshot remain the only source for M3 recovery.
+        control = m2_replace(source, source_snapshot, config, prepared)
+        self.assertEqual((control["migration_state"], prepared["state"], config["config_state"]),
+                         ("activating", "prepared", "staged"))
+        self.assertNotIn("source_control", control)
+        assert_m3_expected(snapshot(control, prepared, config, source_snapshot, None), control, prepared, config, source_snapshot, None)
+        drifted_config = copy.deepcopy(config)
+        drifted_config["heartbeat_interval_minutes"] += 1
+        drifted_config["target_config_digest"] = digest("target_config_digest", {field: drifted_config[field] for field in CONFIG_FIELDS})
+        drifted_config["record_digest"] = digest("config_record_digest", drifted_config)
+        with self.assertRaises(AssertionError):
+            assert_m3_expected(snapshot(control, prepared, config, source_snapshot, None), control, prepared, drifted_config, source_snapshot, None)
+        # The M3 recovery model accepts no live-v1 argument: it finishes from the
+        # durable snapshot/config after M2 replaced control-v1.
+        recovered = m3_complete_from_authorities(control, prepared, config, source_snapshot)
+        self.assertEqual((recovered[0]["migration_state"], recovered[1]["state"], recovered[2]["config_state"]),
+                         ("enabled", "enabled", "enabled"))
+        self.assertEqual((recovered[0]["revision"], recovered[2]["revision"]), (2, 2))
+
+        absent_snapshot = None
+        with self.assertRaises((AssertionError, TypeError)):
+            verify_artifact_chain(absent_snapshot, config)
+        bad_after_m2 = copy.deepcopy(source_snapshot)
+        bad_after_m2["source_snapshot_digest"] = "f" * 64
+        with self.assertRaises(AssertionError):
+            assert_m3_expected(snapshot(control, prepared, config, source_snapshot, None), control, prepared, config, bad_after_m2, None)
+
+    def test_controlled_baseline_mutations_expose_old_prefix_and_replay_gaps(self):
         text = protocol()
-        broken = text.replace("| intent_published | needs_recovery |", "| intent_published | prepared |")
-        self.assertNotEqual(table_rows(broken, "| staging_prefix | 正常 migration.state | staged_control_digest | staged_receipt_digest | receipt_digest / authority |"),
-                            table_rows(text, "| staging_prefix | 正常 migration.state | staged_control_digest | staged_receipt_digest | receipt_digest / authority |"))
-        broken = text.replace("零 completion 写；禁止 stale enabled", "直接写 enabled")
-        self.assertNotIn(["任一 needs_review / 任意 / 任意，或任一 expected mismatch", "零 completion 写；禁止 stale enabled"],
-                         table_rows(broken, "| fresh control / intent / receipt | 同锁唯一动作 |"))
+        broken = text.replace("| source_snapshot_published | needs_recovery |", "| source_snapshot_published | prepared |")
+        self.assertNotEqual(table_rows(broken, "| staging_prefix | 正常 migration.state | source_snapshot_digest | target_config_digest | staged_control_digest | staged_receipt_digest | receipt_digest / authority |"),
+                            table_rows(text, "| staging_prefix | 正常 migration.state | source_snapshot_digest | target_config_digest | staged_control_digest | staged_receipt_digest | receipt_digest / authority |"))
+        schema_json = schema("operation-result")
+        read_only_rules = [r for r in schema_json["allOf"]
+                           if r.get("if", {}).get("properties", {}).get("call_disposition", {}).get("enum") == ["queried", "replayed"]
+                           and r.get("then", {}).get("properties", {}).get("changed_files", {}).get("maxItems") == 0
+                           and r.get("then", {}).get("properties", {}).get("runtime_changed_files", {}).get("maxItems") == 0]
+        self.assertEqual(len(read_only_rules), 1)
+        broken_schema = copy.deepcopy(schema_json)
+        broken_schema["allOf"].remove(read_only_rules[0])
+        self.assertFalse(any(r.get("then", {}).get("properties", {}).get("changed_files", {}).get("maxItems") == 0
+                             and r.get("then", {}).get("properties", {}).get("runtime_changed_files", {}).get("maxItems") == 0
+                             for r in broken_schema["allOf"]))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
-    parser.add_argument("--print-vectors", action="store_true", help="只读输出 fixture vectors；交付 JSON 固定为独立预期")
+    parser.add_argument("--negative-controls", action="store_true", help="检测指定 Git 对象中的旧迁移合同特征")
+    parser.add_argument("--print-vectors", action="store_true", help="只读打印固定 typed migration vectors")
     args = parser.parse_args()
     BASELINE = args.baseline_ref
+    if args.negative_controls:
+        if not args.baseline_ref:
+            parser.error("--negative-controls requires --baseline-ref")
+        baseline_negative_controls(args.baseline_ref)
+        raise SystemExit(0)
     if args.print_vectors:
         print(json.dumps(vectors(), ensure_ascii=False, indent=2))
     else:

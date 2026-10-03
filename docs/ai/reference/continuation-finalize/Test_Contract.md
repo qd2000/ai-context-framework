@@ -28,7 +28,7 @@
 
 | delta | acceptance case |
 |---|---|
-| Δ1 | migration 在 intent/task-instance/staged-control/activation/receipt/enabled 每点强杀；复用相同 identity |
+| Δ1 | migration 在 intent/task-instance/source-snapshot/config/control/receipt/M2 replacement/receipt-bind/config-enable/control-enable/intent-enable 每点强杀；复用相同 identity；M2 后仅从 durable source/config recovery |
 | Δ2 | 同 scope 并发 request；stale A 永不清 B guard |
 | Δ3 | receipt durable + guard clear 后崩溃；只恢复 cleanup/index/handoff，不重做业务 |
 | Δ4 | caller request durable write 前/后强杀；同 ID 改 digest conflict |
@@ -99,8 +99,10 @@
 - blocking preflight、state_busy、identity/auth/idempotency conflict：本轮 business_write_count=0；本轮新建 formal_operation_count=0，不代表历史 operation 不存在；present 时保留既有 operation identity。
 - candidate 已发布后 response-loss/retry：相同 request 只能观察/恢复同一个 operation_id；不得增加 formal_operation_count。
 - terminal receipt 已存在：业务 replay 的 business_write_count=0；同 digest 返回同 receipt identity，不同 digest fail closed。
+- `call_disposition=queried` 与 `replayed` 均要求 `changed_files=[]`、`runtime_changed_files=[]`；各自有完整正例及两个字段各自的写入反例，计划诊断字段不计作实际写入。
 - guard CAS stale：stale actor 的 business_write_count=0，successor guard_revision/identity 不变。
-- resolution 激活前：effective plan 仍为 original；激活后任意 retry/recovery 的 effective plan 只能为同 resolution_id/digest。
+- resolution 激活前（包括 `resolution_candidate`）：active/effective plan 仍为 original 且 `resolution_id=null`；只有 CAS 到 `resolution_prepared` 才激活 exact approved resolution id/digest。激活后任意 retry/recovery 的 effective plan 只能为同 resolution_id/digest。
+- `finalize_scope_id` 的 canonical projection 精确为 task_instance_id、lease_id、generation、固定 `kind=finalize-handoff`；必须通过 Schema Catalog/closure golden vector 的 domain+NUL+UTF-8 bytes 与 SHA-256 正反控。`operation_id` 维持独立投影，不引入该 kind。
 - 已激活 resolution 进入 needs_review：必须存在保持同一 resolution pointer 的确定性恢复出口。commit_started=false 仅可 fresh-revalidate 后回到 resolution_prepared；commit_started=true 仅可 fresh-revalidate 后回到 resolution_committing。revalidation 必须覆盖 exact guard CAS identity/revision、immutable intent→authority→plan→package 链、当前 authority/workspace/effect 与每个 target 的 resolution-current/approved-after 二态；任一 mismatch/unknown third state 留在 needs_review 且本轮 business_write_count=0。不得回退 original、重新进入 resolution_candidate、生成替代 resolution 或恢复 ordinary abort eligibility。
 - receipt durable 后 cleanup/index/handoff 恢复：business_write_count=0，且只能改变 cleanup/index/handoff 自身单调状态。
 - operation_lookup_incomplete、candidate_scan_limit_exceeded：不得返回 operation_not_found，exit=4，零业务写。
@@ -133,7 +135,9 @@
 
 ### Migration truth table
 
-- M1 五个 early prefix 正常 state=needs_recovery；逐前缀验证 artifact/nullable digest，拒绝 prepared/activating/enabled。needs_review 为阻断例，不自动推进。
+- M1 七个 early prefix 正常 state=needs_recovery；逐前缀验证 source snapshot/config/control/receipt artifact 与 nullable digest，拒绝早期 prefix 配 prepared/activating/enabled。source snapshot/config 使用固定 locator exclusive-create；不存在时 durable 发布并重读校验，已存在时只接受 identity、完整 canonical bytes 与全部 digest 精确匹配的只读复用，任何冲突零覆盖、零 prefix 推进。needs_review 为阻断例，不自动推进。
+- mapping-v1 必须无遗漏映射 v1 全部 17 个 semantic config fields；用 non-default workstream/timing/interval values 验证 source snapshot→staged config 的 typed round-trip 和同一 config-content digest。
+- M2 前仅 missing snapshot/config 可在当前 v1 source 与 intent 精确匹配时同 identity create-if-absent 重建；已存在但 corrupt、异 identity、drift、mapping omission 或 digest mismatch 必须 needs_review、零覆盖且 control 不替换。M2 control 替换后再中断，M3 不读 v1，仅以 snapshot/config 完成 recovery；缺失/损坏/漂移均不得 enable。
 - staged/final receipt 独立 domain/精确字段投影；验证 canonical bytes + SHA-256 golden vectors、stage→final 字段关系，拒绝 self-reference 与 control receipt 反向环。
 - v1 + prepared + staged complete：复用同 migration/task identity，重新执行 M2 fresh gate。
 - v1 + prepared + staged corrupt：needs_recovery；不得生成新 task_instance_id。
@@ -142,9 +146,9 @@
 - enabled + mismatch：needs_review；不得 downgrade、静默重建或宣称 already_enabled。
 - stale M3 snapshot 后另一 worker 将 control 或 intent 置 needs_review：fresh expected compare/CAS 失败，零 enable 写，不能吞掉新 revision。
 - existing migration receipt 同 ID/digest/payload：只读重用原 bytes/时间，不重跑 legacy migration；同 ID 异 digest/payload 或坏自报 digest：fail closed，零 enable 写。
-- receipt publish → intent bind → control enabled → intent enabled 每个 durable 前缀：依 Protocol §9.3 恢复；完成态三处 receipt digest 完全一致。
+- receipt publish → intent bind → config enabled → control enabled → intent enabled 每个 durable 前缀：依 Protocol §9.3 恢复；完成态 receipt/snapshot/config bindings 全一致，config/control/intent revision 精确推进。
 
-H1–H3 的有界 executable/static 验证及 finding→修复→测试记录见 [validation/Migration_Review_Resolution.md](validation/Migration_Review_Resolution.md)。它不证明实际 kill/Windows/legacy 行为，不替代独立复核或完整 Draft 2020-12 实例验证。
+H1–H4 的有界 executable/static 验证及 finding→修复→测试记录见 [validation/Migration_Review_Resolution.md](validation/Migration_Review_Resolution.md)。它不证明实际 kill/Windows/legacy 行为，不替代独立复核或完整 Draft 2020-12 实例验证。
 
 ### Authority authenticity
 

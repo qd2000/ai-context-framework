@@ -16,7 +16,7 @@ $LASTEXITCODE
 - 所有本目录 schema 的 JSON 解析、离线相对 `$ref`/JSON pointer、required/enums 去重与字段结构检查；对公共 schema 的存在性、调用新建计数、查询、非零状态、权限隔离和 reconciling 关键条件作固定结构断言。
 - 公共结果的固定**语义投影**正反例：既有 committed/aborted query/replay、本轮 false + 历史 present、exact absence/unknown、idempotency conflict、非零可解析 JSON、exit=0 review/recovery 无写权限、正常 handoff、reconciling 和 unexpected/70。投影不是完整 result 实例；它测试规范 oracle，不证明生产 wrapper 或事务行为。
 - 内存中重新引入 2/3 错误映射的 mutation 必须被断言拒绝。
-- public 复审 H1/H2：保留完整 recovery/error evidence，断言实际 schema routing 条款交集与非 4 错误 fail_closed 优先级；正常 busy 仍可 retry。受限 indeterminate/null + internal_error/70 表达本轮发布效果未知，保留已证明历史结果。复审记录见 [Public_Review_Resolution.md](Public_Review_Resolution.md)。当前正控 16 tests，包含 exit4 recover/review 规范限定的后续回归。
+- public 复审 H1/H2：保留完整 recovery/error evidence，断言实际 schema routing 条款交集与非 4 错误 fail_closed 优先级；正常 busy 仍可 retry。受限 indeterminate/null + internal_error/70 表达本轮发布效果未知，保留已证明历史结果。复审记录见 [Public_Review_Resolution.md](Public_Review_Resolution.md)。当前正控 18 tests，包含 exit4 recover/review、queried/replayed 零写与 resolution_candidate 原 plan/null resolution 的回归。
 
 新 H1/H2 的 focused baseline 负控使用 migration 已提交、public 尚未修复的 HEAD（避免把新增 migration schema 的不存在混入该负控）：
 
@@ -47,7 +47,7 @@ $LASTEXITCODE
 $LASTEXITCODE
 ```
 
-[schema-instances/](schema-instances/) 内每个 `*.cases.json` 都包含可审阅的完整 instance、明确 expected_valid 和针对具体约束的 rationale；harness 不改写 fixture。当前 25 个 concrete record schema 均须有正例和针对性反例，新增/缺失 schema 或 fixture 会失败。common 只作为共享 `$defs` 验证，由单独 adapter 引用真实定义，绝不作为 concrete record 计数。另有 prefixItems/items=false 的三项 dialect 探针。解析、编译、引用失败不算反例通过。覆盖矩阵、执行结果与限制见 [Schema_Instance_Evidence.md](Schema_Instance_Evidence.md)。
+[schema-instances/](schema-instances/) 内每个 `*.cases.json` 都包含可审阅的完整 instance、明确 expected_valid 和针对具体约束的 rationale；harness 不改写 fixture。当前 28 个 concrete record schema 均须有正例和针对性反例，新增/缺失 schema 或 fixture 会失败。common 只作为共享 `$defs` 验证，由单独 adapter 引用真实定义，绝不作为 concrete record 计数。另有 prefixItems/items=false 的三项 dialect 探针。解析、编译、引用失败不算反例通过。覆盖矩阵、执行结果与限制见 [Schema_Instance_Evidence.md](Schema_Instance_Evidence.md)。
 
 present no-op locator 修复起点为 `9684b68318ea4c4ca5e17fba92b24fff8eedbdfb`。同一 harness 从既有 `transaction-package/valid-preserve-present-optional` 在内存中确定性派生 original plan、resolution intent 和 final plan，保留 original present→present、相同 digest、null after locator；逐字段校验 original before/after 精确复制及 intent→plan 内容相同。另覆盖 original no-op 后 resolution 真正写入的合法形状；original 的 present-before/same-digest write 与 absent-before write、resolution 自身的 present 写入，缺失或 null locator/digest 都必须拒绝。复制 real original write 时丢 locator、final plan 补造 no-op locator 由跨记录断言拒绝，不能从 resolution disposition 推断 original disposition。原 schema 下先运行新增回归，恰好 intent/plan 两个合法 no-op 正例失败（exit=1）；修复后 156 个静态实例 + 40 个派生实例、5 个复制断言、3 个 dialect 探针通过（exit=0）。这些是有界合同证据，不验证记录的签名真实性或新增真实事务执行。
 
@@ -64,7 +64,11 @@ uv run python docs/ai/reference/continuation-finalize/validation/closure_contrac
 uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py --baseline-ref 037fe213f219d3f4af1dd00e6e9d54762f1a485e
 ```
 
-当前正控预期 11 tests / exit=0；037fe21 历史只读负控覆盖原九项缺陷，后续新增断言也会失败，不 checkout、不删除 WIP。23 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 25 concrete schemas + common defs / 196 instances + 5 copy assertions + 3 probes；不替代其余跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
+当前正控预期 13 tests / exit=0；037fe21 历史只读负控覆盖原九项缺陷，后续新增断言也会失败，不 checkout、不删除 WIP。23 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 28 concrete schemas + common defs / 219 instances + 5 copy assertions + 3 probes；不替代其余跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
+
+## Migration config authority recovery
+
+`migration_contract_regression.py` 固定 v1 typed source snapshot、17-field versioned mapping、task-local `migration/source-control.json` 与 `config-v2.json` authority、M2 replacement interruption 和 M3 从 snapshot/config 的恢复；非默认配置以及缺失、损坏、drift、mapping/config omission 均有正反例。当前正控预期 11 tests / exit=0。针对固定基线 `81999cdd50acdde7cf02e3492b9a8bbafd0460c0` 的 `--negative-controls` 检查应以 exit=0 报告检测到旧 migration contracts；它直接读取指定 Git object，检验旧 schema/Protocol 特征，不因 baseline 缺少新增文件而失败。当前合同证据不声称真实文件系统 create-if-absent/CAS、Windows 中断或 legacy binary 行为已经实现。
 
 仅后续 guard 激活/cleanup 投影的 eca72cab 负控：
 

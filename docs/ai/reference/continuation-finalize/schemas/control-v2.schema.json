@@ -10,6 +10,10 @@
     "task_instance_id",
     "migration_state",
     "migration_id",
+    "source_snapshot_digest",
+    "source_snapshot_locator",
+    "target_config_digest",
+    "target_config_locator",
     "migration_receipt_digest",
     "revision",
     "record_digest",
@@ -24,7 +28,11 @@
     "migration_state": {
       "enum": ["activating", "enabled", "needs_recovery", "needs_review"]
     },
-    "migration_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "migration_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "source_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "source_snapshot_locator": {"const": "migration/source-control.json"},
+    "target_config_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "target_config_locator": {"const": "config-v2.json"},
     "migration_receipt_digest": {
       "anyOf": [
         {"$ref": "common.schema.json#/$defs/digest"},
@@ -36,11 +44,15 @@
   "allOf": [
     {
       "if": {"properties": {"migration_state": {"const": "activating"}}},
+      "then": {"properties": {"revision": {"const": 1}}}
+    },
+    {
+      "if": {"properties": {"migration_state": {"const": "activating"}}},
       "then": {"properties": {"migration_receipt_digest": {"type": "null"}}}
     },
     {
       "if": {"properties": {"migration_state": {"const": "enabled"}}},
-      "then": {"properties": {"migration_receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}}}
+      "then": {"properties": {"migration_receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}, "revision": {"const": 2}}}
     }
   ]
 }

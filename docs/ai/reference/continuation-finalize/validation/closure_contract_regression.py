@@ -123,7 +123,8 @@ def request_envelope(value, request_spec):
     assert base64.b64decode(value["canonical_request_bytes_b64"], validate=True) == canonical(payload).encode("utf-8")
     assert value["request_digest"] == digest(request_spec, payload)
     scope = {k: payload[k] for k in ("task_instance_id", "lease_id", "generation")}
-    operation = dict(scope, client_request_id=payload["client_request_id"])
+    scope["kind"] = "finalize-handoff"
+    operation = {k: payload[k] for k in ("task_instance_id", "lease_id", "generation", "client_request_id")}
     assert value["finalize_scope_id"] == hashlib.sha256(b"acf.finalize.scope.v1\0" + canonical(scope).encode()).hexdigest()
     assert value["operation_id"] == hashlib.sha256(b"acf.finalize.operation.v1\0" + canonical(operation).encode()).hexdigest()
 
@@ -336,10 +337,43 @@ class ClosureRegression(unittest.TestCase):
         self.assertEqual(rule["then"], {"properties": {"active_plan_kind": {"const": "original"}, "resolution_id": {"type": "null"}}})
         resolution = next(r for r in guard["allOf"] if r["if"] == {"properties": {"state": {"enum": ["resolution_prepared", "resolution_committing"]}}})
         self.assertEqual(resolution["then"]["properties"]["active_plan_kind"], {"const": "resolution"})
+        guard_cases = json.loads(read(BASE + "validation/schema-instances/transaction-guard.cases.json", True))["cases"]
+        candidate = next(c for c in guard_cases if c["name"] == "resolution_candidate-original")
+        self.assertTrue(candidate["expected_valid"])
+        self.assertEqual((candidate["instance"]["active_plan_kind"], candidate["instance"]["resolution_id"]), ("original", None))
+        rejected_candidate = next(c for c in guard_cases if c["name"] == "resolution_candidate-resolution-rejected")
+        self.assertFalse(rejected_candidate["expected_valid"])
+        self.assertEqual(rejected_candidate["instance"]["active_plan_kind"], "resolution")
+        self.assertIsNotNone(rejected_candidate["instance"]["resolution_id"])
         query = next((r for r in schema("operation-result")["allOf"]
-                      if r["if"] == {"properties": {"call_disposition": {"const": "queried"}}}), None)
-        self.assertIsNotNone(query, "review: queried accepts writes")
+                      if r["if"] == {"properties": {"call_disposition": {"enum": ["queried", "replayed"]}}, "required": ["call_disposition"]}), None)
+        self.assertIsNotNone(query, "review: queried or replayed accepts writes")
         self.assertEqual(query["then"], {"properties": {"changed_files": {"maxItems": 0}, "runtime_changed_files": {"maxItems": 0}}})
+        result_cases = json.loads(read(BASE + "validation/schema-instances/operation-result.cases.json", True))["cases"]
+        case_map = {c["name"]: c for c in result_cases}
+        for name, disposition in (("valid", "queried"), ("valid-replayed-read-only", "replayed")):
+            self.assertTrue(case_map[name]["expected_valid"])
+            self.assertEqual(case_map[name]["instance"]["call_disposition"], disposition)
+            self.assertEqual(case_map[name]["instance"]["changed_files"], [])
+            self.assertEqual(case_map[name]["instance"]["runtime_changed_files"], [])
+        for name, disposition, field in (
+            ("queried-with-changed-file-rejected", "queried", "changed_files"),
+            ("queried-with-runtime-change-rejected", "queried", "runtime_changed_files"),
+            ("replayed-with-changed-file-rejected", "replayed", "changed_files"),
+            ("replayed-with-runtime-change-rejected", "replayed", "runtime_changed_files"),
+        ):
+            self.assertFalse(case_map[name]["expected_valid"])
+            self.assertEqual(case_map[name]["instance"]["call_disposition"], disposition)
+            self.assertTrue(case_map[name]["instance"][field])
+
+    def test_13_finalize_scope_fixed_kind_projection(self):
+        catalog = read(BASE + "Schema_Catalog.md")
+        self.assertIn('canonical({task_instance_id,lease_id,generation,kind="finalize-handoff"})', catalog)
+        self.assertNotIn('canonical({task_instance_id,lease_id,generation}))', catalog)
+        envelope = fixture("caller-request")
+        request_envelope(envelope, specs()["request_digest"])
+        golden = json.loads(read(BASE + "validation/closure_golden_vectors.json", True))
+        self.assertEqual(golden["canonical_result_digest"]["record"]["finalize_scope_id"], envelope["finalize_scope_id"])
 
     def test_11_exact_cleanup_seed_projection_and_golden_consistency(self):
         ss = specs()
@@ -445,10 +479,28 @@ class ClosureRegression(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
+    parser.add_argument("--negative-controls", action="store_true", help="验证指定 Git 对象仍含已修复旧合同；只读 git show")
     parser.add_argument("--followup-only", action="store_true", help="只运行 guard/cleanup 后续审查断言，适合 eca72cab 负控")
     args = parser.parse_args()
     BASELINE = args.baseline_ref
     print("Fixed contract closure evidence; NOT runtime/Schema validator/signature verification", flush=True)
+    if args.negative_controls:
+        if not args.baseline_ref:
+            parser.error("--negative-controls requires --baseline-ref")
+        catalog = read(BASE + "Schema_Catalog.md")
+        old_scope = '| finalize_scope_id | SHA-256(acf.finalize.scope.v1 NUL canonical({task_instance_id,lease_id,generation}))'
+        assert old_scope in catalog, "baseline no longer contains the targeted old finalize_scope_id formula"
+        operation = schema("operation-result")
+        old_query = {"if": {"properties": {"call_disposition": {"const": "queried"}}},
+                     "then": {"properties": {"changed_files": {"maxItems": 0}, "runtime_changed_files": {"maxItems": 0}}}}
+        assert old_query in operation.get("allOf", []), "baseline lacks the targeted legacy queried-only no-write clause"
+        assert not any(r.get("if", {}).get("properties", {}).get("call_disposition", {}).get("enum") == ["queried", "replayed"]
+                       and r.get("then", {}).get("properties", {}).get("changed_files", {}).get("maxItems") == 0
+                       and r.get("then", {}).get("properties", {}).get("runtime_changed_files", {}).get("maxItems") == 0
+                       for r in operation.get("allOf", [])), "baseline unexpectedly covers queried/replayed no-write"
+        print("DETECTED legacy finalize_scope_id projection without fixed kind")
+        print("DETECTED legacy queried-only no-write schema clause; replay was uncovered")
+        raise SystemExit(0)
     suite = (unittest.TestSuite(ClosureRegression(name) for name in
              ("test_10_guard_activation_state_constraints", "test_11_exact_cleanup_seed_projection_and_golden_consistency",
               "test_12_activated_resolution_review_recovery_reachability"))

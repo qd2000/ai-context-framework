@@ -13,9 +13,13 @@
         "migration_state": "enabled",
         "migration_id": "mig-1",
         "migration_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "revision": 1,
+        "revision": 2,
         "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_locator": "config-v2.json"
       }
     },
     {
@@ -29,9 +33,13 @@
         "migration_state": "enabled",
         "migration_id": "mig-1",
         "migration_receipt_digest": null,
-        "revision": 1,
+        "revision": 2,
         "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_locator": "config-v2.json"
       }
     },
     {
@@ -47,7 +55,11 @@
         "migration_receipt_digest": null,
         "revision": 1,
         "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_locator": "config-v2.json"
       }
     },
     {
@@ -63,7 +75,11 @@
         "migration_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "revision": 1,
         "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "source_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_snapshot_locator": "migration/source-control.json",
+        "target_config_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "target_config_locator": "config-v2.json"
       }
     }
   ]

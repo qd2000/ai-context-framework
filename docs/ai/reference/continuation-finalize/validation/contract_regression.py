@@ -118,6 +118,7 @@ def fixture(code=None):
         "transaction": {"requires_recovery": False, "guard_state": "none"},
         "authorization": {"state": "unavailable", "credential_authenticated": False,
                           "write_authority_granted": False},
+        "changed_files": [], "runtime_changed_files": [],
         "cleanup": {"state": "not_required", "revision": 0, "warning": None, "index_state": "not_required", "handoff_state": "not_required", "reservation_state": "not_required"},
         "next_actions": [],
     }
@@ -143,6 +144,8 @@ def assert_projection(value):
     call, existence = value["call_disposition"], value["operation_existence"]
     op, history = value["operation"], value["historical_result"]
     assert call in ("started", "resumed", "replayed", "queried", "preflight_rejected", "conflict", "indeterminate")
+    if call in ("queried", "replayed"):
+        assert value["changed_files"] == [] and value["runtime_changed_files"] == []
     if call == "indeterminate":
         assert value["formal_operation_created"] is None
         assert code == "internal_error" and exit_code == 70 and route == "fail_closed"
@@ -155,6 +158,10 @@ def assert_projection(value):
     if existence == "present":
         assert op["operation_id"] and op["operation_state"] != "none"
         assert op["active_plan_kind"] in ("original", "resolution") and op["active_plan_digest"]
+        if op["operation_state"] == "resolution_candidate":
+            assert op["active_plan_kind"] == "original" and op["resolution_id"] is None
+        if value["transaction"]["guard_state"] == "resolution_candidate":
+            assert op["active_plan_kind"] == "original" and op["resolution_id"] is None
     else:
         assert op["operation_state"] == "none"
         assert all(op[k] is None for k in ("active_plan_kind", "active_plan_digest", "resolution_id"))
@@ -436,7 +443,7 @@ class ContractRegression(unittest.TestCase):
             value["operation_existence"] = "present"
             value["operation"].update(active_plan_kind="original", active_plan_digest="a" * 64)
             value["operation"]["operation_state"] = state
-            if state.startswith("resolution_"):
+            if state.startswith("resolution_") and state != "resolution_candidate":
                 value["operation"].update(active_plan_kind="resolution", resolution_id="resolution-1")
             value["routing"] = "recover"
             cases.append(value)
@@ -570,6 +577,31 @@ class ContractRegression(unittest.TestCase):
         busy = fixture("state_busy")
         assert_projection(busy)
         self.assertEqual(mapping_intersection(schema, "state_busy", False), {"retry_same_request"})
+
+    def test_query_and_replay_are_strictly_read_only(self):
+        for call in ("queried", "replayed"):
+            value = complete_evidence(historical(terminal="committed", call=call))
+            assert_projection(value)
+            for field in ("changed_files", "runtime_changed_files"):
+                invalid = copy.deepcopy(value)
+                invalid[field] = ["state.json"]
+                with self.subTest(call=call, field=field), self.assertRaises(AssertionError):
+                    assert_projection(invalid)
+
+    def test_resolution_candidate_oracle_keeps_original_pointer(self):
+        value = fixture()
+        value.update(call_disposition="queried", operation_existence="present", exit_code=4, ok=False,
+                     review_required=True, routing="review")
+        value["operation"].update(operation_id="op-1", operation_state="resolution_candidate",
+                                   active_plan_kind="original", active_plan_digest="a" * 64, resolution_id=None)
+        value["transaction"].update(guard_state="resolution_candidate", requires_recovery=True,
+                                     guard_operation_id="op-1", guard_revision=1)
+        value = complete_evidence(value)
+        assert_projection(value)
+        invalid = copy.deepcopy(value)
+        invalid["operation"].update(active_plan_kind="resolution", resolution_id="resolution-1")
+        with self.assertRaises(AssertionError):
+            assert_projection(invalid)
 
     def test_indeterminate_unknown_publish_schema_and_examples(self):
         schema = result_schema()

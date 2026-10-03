@@ -26,6 +26,10 @@
 | effect contract | acf.finalize.effect-contract.v1 |
 | effect snapshot | acf.finalize.effect-snapshot.v1 |
 | control v2 | acf.finalize.control-v2.v1 |
+| migration source-control snapshot | acf.finalize.migration-source-control.v1 / acf.finalize.migration-source-snapshot.v1 |
+| migration config content | acf.finalize.migration-config-content.v1 |
+| migration mapping descriptor | acf.finalize.migration-mapping.v1 |
+| config-v2 record | acf.finalize.config-v2.v1 |
 | workspace fingerprint | acf.finalize.workspace-fingerprint.v1 |
 | resolution | acf.finalize.resolution.v1 |
 | resolution plan | acf.finalize.resolution-plan.v1 |
@@ -46,6 +50,9 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 |---|---|---|
 | shared types | schemas/common.schema.json | ID、digest、state 枚举 |
 | control v2 | schemas/control-v2.schema.json | protocol/migration enablement；必须与 v1 不兼容 |
+| migration source-control snapshot | schemas/migration-source-control.schema.json | typed immutable v1 configuration snapshot at migration/source-control.json；v2 recovery never rereads replaced v1 control |
+| v2 migration config | schemas/migration-config-v2.schema.json | config-v2.json durable configuration authority；staged revision 1, enabled revision 2 |
+| v1→v2 mapping | schemas/migration-mapping.schema.json | immutable mapping version 1；每个 v1 semantic config field exactly maps to v2 |
 | caller request | schemas/caller-request.schema.json | caller-first durable request/locator |
 | original plan | schemas/original-plan.schema.json | immutable original business write plan |
 | transaction package | schemas/transaction-package.schema.json | immutable formal candidate identity + complete classified target manifest + plan/effect/workspace refs |
@@ -72,7 +79,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 
 | digest | projection |
 |---|---|
-| finalize_scope_id | SHA-256(acf.finalize.scope.v1 NUL canonical({task_instance_id,lease_id,generation}))，输出小写 64-hex |
+| finalize_scope_id | SHA-256(acf.finalize.scope.v1 NUL canonical({task_instance_id,lease_id,generation,kind="finalize-handoff"}))，输出小写 64-hex |
 | operation_id | SHA-256(acf.finalize.operation.v1 NUL canonical({task_instance_id,lease_id,generation,client_request_id}))，输出小写 64-hex |
 | request_digest | 下述 Closure 精确 request-payload 投影；envelope.payload 与 decoded canonical_request_bytes_b64 必须逐字节一致 |
 | original_plan_digest | original-plan 中除 plan_digest、published_at 外全部字段 |
@@ -97,55 +104,89 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 
 实现必须逐字节通过以下最小向量：
 
-1. domain 为 acf.finalize.scope.v1；payload 为 {"generation":7,"lease_id":"lease-1","task_instance_id":"task-1"}。canonical bytes 是该 UTF-8 文本，domain ASCII 与 payload 之间只有一个 NUL。
+1. domain 为 acf.finalize.scope.v1；唯一 projection fields 为 task_instance_id, lease_id, generation, kind，kind 固定为 finalize-handoff；payload 为 {"generation":7,"kind":"finalize-handoff","lease_id":"lease-1","task_instance_id":"task-1"}。canonical bytes 是该 UTF-8 文本，domain ASCII 与 payload 之间只有一个 NUL。
 2. 字符串含 é 时必须输出 UTF-8 c3 a9，不得输出 Unicode escape；U+000A 必须输出六字节 ASCII 形式的反斜杠-u-0-0-0-a。
-3. 上述 finalize-scope vector 的 SHA-256 必须为 f3a13164f96d8bccd5eef636827a5bfa376b3f827363ffbcf5ed9c7dd8ce1181。
+3. 上述 finalize-scope vector 的 SHA-256 必须为 b3fa02bf4026db28aa38729e1b1fac7d5a145114c68e17d01f96b557fcadc48c；遗漏 kind 的旧向量必须拒绝。
 4. operation vector：domain=acf.finalize.operation.v1，payload={"client_request_id":"req-1","generation":7,"lease_id":"lease-1","task_instance_id":"task-1"}，SHA-256 必须为 41c7275e1c173d6bf11d36821a94912e740ba855395ab1acb0ab6dec2b851e5a。
 5. Test Contract 必须逐字节断言 domain+NUL+canonical bytes 与这些 digest；任何实现不得依赖默认 JSON encoder 的可变选项。
 
 ### Migration digest projections
 
-以下是唯一精确字段清单。每个 digest = SHA-256(domain ASCII || NUL || canonical(fields projection))，小写 64-hex。fields 之外字段均不参与该 digest；excluded 明列相关 record 中的所有其余字段。Schema required/properties 必须与 fields+excluded 对齐。阶段 control 是 typed control-v2 artifact，M2 发布前不属于 authority。
+以下是唯一精确字段清单。每个 digest = SHA-256(domain ASCII || NUL || canonical(fields projection))，小写 64-hex。完整 record digest 的 fields/excluded 与 Schema required/properties 对齐；配置内容 projection 只取 typed v1/v2 record 明列的 semantic config fields，source/target 侧被排除的 envelope fields 分别列出。阶段 control/config 都是 typed durable artifacts；M2 前 config 仅 staged，M2 后 control v2 持有它们的稳定 locator 与 digest。
 
 <!-- MIGRATION:DIGEST-PROJECTIONS:START -->
 ```json
 {
+  "source_control_digest": {
+    "domain": "acf.finalize.migration-source-control.v1",
+    "fields": ["source_control"],
+    "excluded": ["schema_version", "migration_id", "task_instance_id", "source_control_schema_version", "source_snapshot_locator", "source_control_digest", "source_snapshot_digest"]
+  },
+  "source_snapshot_digest": {
+    "domain": "acf.finalize.migration-source-snapshot.v1",
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_schema_version", "source_snapshot_locator", "source_control_digest", "source_control"],
+    "excluded": ["source_snapshot_digest"]
+  },
+  "source_config_projection_digest": {
+    "domain": "acf.finalize.migration-config-content.v1",
+    "fields": ["task_id", "title", "objective", "workspace_root", "expected_branch", "bootstrap_head", "workstream_id", "work_selection_mode", "timing_profile", "interval_minutes", "lease_ttl_minutes", "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy", "created_at", "updated_at"],
+    "source_record": "migration-source-control.schema.json#/$defs/control_v1",
+    "source_excluded": ["schema_version"]
+  },
+  "mapping_digest": {
+    "domain": "acf.finalize.migration-mapping.v1",
+    "fields": ["schema_version", "mapping_version", "source_schema_version", "target_schema_version", "field_mappings", "bound_fields", "target_constants", "excluded_source_fields"],
+    "excluded": []
+  },
+  "target_config_digest": {
+    "domain": "acf.finalize.migration-config-content.v1",
+    "fields": ["task_id", "title", "objective", "workspace_root", "expected_branch", "bootstrap_head", "workstream_id", "work_selection_mode", "timing_profile", "interval_minutes", "lease_ttl_minutes", "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy", "created_at", "updated_at"],
+    "target_record": "migration-config-v2.schema.json",
+    "target_excluded": ["schema_version", "migration_id", "task_instance_id", "source_snapshot_digest", "source_snapshot_locator", "source_control_digest", "source_config_projection_digest", "mapping_version", "mapping_digest", "config_state", "revision", "config_locator", "target_config_digest", "record_digest"]
+  },
   "staged_control_digest": {
     "domain": "acf.finalize.migration-staged-control.v1",
-    "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_id"],
+    "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_id", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator"],
     "excluded": ["migration_state", "migration_receipt_digest", "revision", "record_digest", "updated_at"]
   },
   "staged_receipt_digest": {
     "domain": "acf.finalize.migration-staged-receipt.v1",
-    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest"],
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator", "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest"],
     "excluded": ["staged_receipt_digest", "published_at"]
   },
   "receipt_digest": {
     "domain": "acf.finalize.migration-receipt.v1",
-    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest", "staged_receipt_digest"],
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator", "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest", "staged_receipt_digest"],
     "excluded": ["receipt_digest", "published_at"]
   },
   "control_record_digest": {
     "domain": "acf.finalize.control-v2.v1",
-    "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_state", "migration_id", "migration_receipt_digest", "revision"],
+    "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_state", "migration_id", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator", "migration_receipt_digest", "revision"],
     "excluded": ["record_digest", "updated_at"]
+  },
+  "config_record_digest": {
+    "domain": "acf.finalize.config-v2.v1",
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_snapshot_digest", "source_snapshot_locator", "source_control_digest", "source_config_projection_digest", "mapping_version", "mapping_digest", "config_state", "revision", "config_locator", "target_config_digest", "task_id", "title", "objective", "workspace_root", "expected_branch", "bootstrap_head", "workstream_id", "work_selection_mode", "timing_profile", "interval_minutes", "lease_ttl_minutes", "renew_interval_minutes", "heartbeat_interval_minutes", "stale_after_minutes", "history_policy", "created_at", "updated_at"],
+    "excluded": ["record_digest"]
   },
   "migration_record_digest": {
     "domain": "acf.finalize.migration.v1",
-    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "target_protocol_version", "revision", "state", "staging_prefix", "staged_control_digest", "staged_receipt_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest", "legacy_binary_manifest_locator", "receipt_digest"],
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "target_protocol_version", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator", "revision", "state", "staging_prefix", "staged_control_digest", "staged_receipt_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest", "legacy_binary_manifest_locator", "receipt_digest"],
     "excluded": ["record_digest", "updated_at"]
   }
 }
 ```
 <!-- MIGRATION:DIGEST-PROJECTIONS:END -->
 
-final receipt 从已验证 staged receipt 派生：复制除 staged schema_version、staged_receipt_digest、published_at 外的全部 typed 字段；将 schema_version 改为 acf.continuation.migration-receipt.v1，加入验证后的 staged_receipt_digest，计算最终 receipt_digest，再冻结首次 publish 的 published_at。final receipt 没有 state/revision/control.record_digest/intent.record_digest，也没有 final control 的 migration_receipt_digest。
+mapping v1 将 control-v1 中除 schema_version 外的 17 个 semantic config 字段逐字段映射到 config-v2 同名字段；额外绑定 migration/task identity、snapshot digest/locator、source digests 与 mapping version/digest。mapping descriptor 的完整 canonical bytes 计算 mapping_digest。config content digest 在 source 和 target 上使用同一 domain+字段次序，任何缺失、额外或不同字段均在 M2 前进入 needs_review。
+
+source-control artifact 固定位于 task-local `migration/source-control.json`；v2 config authority 固定位于 `config-v2.json`。control-v2、migration intent、staged/final receipt 必须交叉绑定这两个 locator 与 digest。final receipt 从已验证 staged receipt 派生：复制除 staged schema_version、staged_receipt_digest、published_at 外的全部 typed 字段；将 schema_version 改为 acf.continuation.migration-receipt.v1，加入验证后的 staged_receipt_digest，计算最终 receipt_digest，再冻结首次 publish 的 published_at。final receipt 没有 state/revision/control.record_digest/intent.record_digest，也没有 final control 的 migration_receipt_digest。
 
 staged_control_digest 只绑定版本、protocol 和 migration/task identity；activation 前仍 MUST 按 Protocol 验证完整 staged control 结构、activating/null receipt 初值及 source/config/mapping/legacy gates，不能仅凭此小投影认为安全。运行时 control.record_digest 覆盖其 mutable state、receipt binding 和 revision，与 staged_control_digest 的用途不同。
 
-依赖 DAG 为 staged_control_digest → staged_receipt_digest → receipt_digest → control_record_digest / migration_record_digest；final receipt 同时直接绑定 staged_control_digest。mutable record digest 不反向进入 staged/final 投影；control-v2.migration_receipt_digest、migration.receipt_digest 在完成态都等于 actual final receipt.receipt_digest。物理 locator、时间、自身 digest 的排除不授权改变 immutable record；matching existing receipt 必须只读重用原 bytes/时间。
+依赖 DAG 为 source_control_digest → source_snapshot_digest → staged_control_digest → staged_receipt_digest → receipt_digest → control_record_digest / config_record_digest / migration_record_digest；mapping_digest 与 source/target config content digest 为独立叶节点，被 staged/final receipt 与 mutable authority 绑定。mutable record digest 不反向进入 staged/final 投影；control-v2.migration_receipt_digest、migration.receipt_digest 在完成态都等于 actual final receipt.receipt_digest。locator/time/self digest 的排除不授权改变 immutable record；matching existing receipt 必须只读重用原 bytes/时间。
 
-真实 canonical UTF-8 bytes（无 BOM/结尾换行）与 domain-separated SHA-256 golden vectors 固定在 [validation/migration_golden_vectors.json](validation/migration_golden_vectors.json)，依次包含 staged control、staged receipt、final receipt；[migration_contract_regression.py](validation/migration_contract_regression.py) 逐字节验证并检查 stage→final 关系及反向依赖 mutation。向量是固定 ASCII string/integer 投影，不提供任意对象 canonical encoder。
+真实 canonical UTF-8 bytes（无 BOM/结尾换行）与 domain-separated SHA-256 golden vectors 固定在 [validation/migration_golden_vectors.json](validation/migration_golden_vectors.json)，包含 typed source, snapshot, mapping, target config, staged control, staged receipt, final receipt；[migration_contract_regression.py](validation/migration_contract_regression.py) 逐字节验证并检查 source→snapshot→staged→final 关系及反向依赖 mutation。向量固定 typed object/array projection，并冻结递归 key sorting 与 UTF-8 编码规则。
 
 ## Required Cross-Record Invariants
 
@@ -170,6 +211,10 @@ staged_control_digest 只绑定版本、protocol 和 migration/task identity；a
 17. cleanup top-level completed/warning 只有在 index 与 handoff obligation 都已 terminal/not_required 时成立；否则 heavy-blob GC eligibility=false。
 18. Effect Gate 必须同时验证 typed effect-contract 与 effect-snapshot；仅有 digest 不能推导 Effect Gate 通过。
 19. task-level reservation-ledger 是 capacity authority；held_total_bytes 必须等于 ledger 中 held/operation_owned/reclaimable entry 的有效 reservation bytes 合计，所有成功 CAS revision 精确 +1。
+20. finalize_scope_id projection 固定包含 `kind=finalize-handoff`；task/lease/generation 相同但 kind 不同的操作不得共享 scope authority。
+21. `resolution_candidate` 尚未激活 authority；guard 的 active_plan_kind 必须仍是 original 且 resolution_id=null，只有 CAS 到 resolution_prepared 才切换 pointer。
+22. operation-result 的 queried 与 replayed 都是 read-only：changed_files/runtime_changed_files 必须为空；计划动作列表不是实际写入。
+23. migration source snapshot、source config projection、mapping-v1、staged config、control-v2、intent 与 receipts 的 identity/digest/17 个 mapped values 必须 cross-validate。snapshot/config 在 M2 replacement 前 durable；M3 在 v1 control 被替换后只信 durable snapshot/config，不得读取 v2 当 v1 重映射。
 
 ## Field Classification
 

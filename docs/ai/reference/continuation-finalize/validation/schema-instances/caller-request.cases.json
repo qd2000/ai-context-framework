@@ -26,7 +26,7 @@
         },
         "request_digest": "1a7196aa0deb996e5e08e69ffdbbc0559e7d8c05857c58a0de021cffe7674481",
         "canonical_request_bytes_b64": "eyJjbGllbnRfcmVxdWVzdF9pZCI6InJlcS0xIiwiZXhwZWN0ZWRfaGVhZCI6IjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEiLCJnZW5lcmF0aW9uIjo3LCJsZWFzZV9pZCI6ImxlYXNlLTEiLCJtb2RlIjoiaGFuZG9mZiIsIm5leHRfYWN0aW9uIjpudWxsLCJzY2hlbWFfdmVyc2lvbiI6ImFjZi5jb250aW51YXRpb24ucmVxdWVzdC1wYXlsb2FkLnYxIiwic3RhZ2UiOm51bGwsInRhcmdldF9kaXNwb3NpdGlvbiI6InJlbGVhc2VfdG9fcmVjb25jaWxpbmciLCJ0YXNrX2lkIjoidGFzay0xIiwidGFza19pbnN0YW5jZV9pZCI6InRhc2stMSIsInZlcmlmaWNhdGlvbiI6WyJib3VuZGVkLWV2aWRlbmNlIl19",
-        "finalize_scope_id": "f3a13164f96d8bccd5eef636827a5bfa376b3f827363ffbcf5ed9c7dd8ce1181",
+        "finalize_scope_id": "b3fa02bf4026db28aa38729e1b1fac7d5a145114c68e17d01f96b557fcadc48c",
         "operation_id": "41c7275e1c173d6bf11d36821a94912e740ba855395ab1acb0ab6dec2b851e5a",
         "request_file_locator": "continuation/requests/req-1.json",
         "persisted_at": "2026-10-03T09:00:00Z"

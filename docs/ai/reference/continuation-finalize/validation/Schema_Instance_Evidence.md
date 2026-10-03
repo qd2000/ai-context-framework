@@ -79,3 +79,11 @@ fixtures 中的 digest/signature/base64 为固定结构值；schema-valid 不等
 ## eca72cab 后的有限复审补证
 
 当前 harness 为25 concrete schemas + common shared defs、156 instances、3 probes。新增64项完整静态实例分别覆盖 guard original/resolution 激活、query no-write/incomplete、migration 各 staging digest/null、control activating、aborted resolution receipt、三种 resolution mode、present-before 缺 digest/blob 和 original-plan delete-after。分组及具体 case 名在 [Gate_Review_Followup.md](Gate_Review_Followup.md)。cleanup seed→receipt→observation 有固定 canonical bytes/SHA-256 链（其他未纳入本链的 digest 仍是结构占位值）；不宣称事务或签名执行有效。
+
+## Fixed-head migration persistence follow-up
+
+2026-10-03，基于 WS027 固定起点 `81999cdd50acdde7cf02e3492b9a8bbafd0460c0` 的候选文档与 fixtures 完成复验。本节当前计数 supersedes 前述历史总数：PowerShell 7.6.4 `Test-Json` 通过 28 concrete schemas、shared common definitions、219 instances、5 个 preserve/write copy assertions 与 3 个 dialect probes（exit=0）。新增 typed source-control snapshot、config-v2 authority 和 mapping-v1 分别有 3、4、2 个 instance cases；扩展后的 migration schema 有 31 个 cases。
+
+同轮 migration contract regression 为 11 tests PASS / exit=0，closure regression 为 13 tests PASS / exit=0，public regression 为 18 tests PASS / exit=0。两个 fixed-head negative controls 都直接读取 `git show 81999cdd...:<existing path>`：migration 检出旧 scope projection、缺少 snapshot/config bindings 与旧 M1/M2 发布顺序；closure 检出缺少 fixed scope kind 与 queried-only no-write 条款。它们均 PASS / exit=0，且不是因 baseline 缺少新增文件而触发。
+
+这些是设计合同、golden vectors、schema instances 与静态 oracle 证据；不证明真实 create-if-absent/CAS、强杀恢复、Windows durability、legacy binary fence 或 Phase B/C runtime 行为。

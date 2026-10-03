@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "migration-mapping.schema.json",
+  "title": "ACF immutable versioned v1-to-v2 configuration mapping descriptor",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "mapping_version", "source_schema_version", "target_schema_version", "field_mappings", "bound_fields", "target_constants", "excluded_source_fields"],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.migration-mapping.v1"},
+    "mapping_version": {"const": 1},
+    "source_schema_version": {"const": "acf.continuation.control.v1"},
+    "target_schema_version": {"const": "acf.continuation.config.v2"},
+    "field_mappings": {"const": [{"source":"task_id","target":"task_id"},{"source":"title","target":"title"},{"source":"objective","target":"objective"},{"source":"workspace_root","target":"workspace_root"},{"source":"expected_branch","target":"expected_branch"},{"source":"bootstrap_head","target":"bootstrap_head"},{"source":"workstream_id","target":"workstream_id"},{"source":"work_selection_mode","target":"work_selection_mode"},{"source":"timing_profile","target":"timing_profile"},{"source":"interval_minutes","target":"interval_minutes"},{"source":"lease_ttl_minutes","target":"lease_ttl_minutes"},{"source":"renew_interval_minutes","target":"renew_interval_minutes"},{"source":"heartbeat_interval_minutes","target":"heartbeat_interval_minutes"},{"source":"stale_after_minutes","target":"stale_after_minutes"},{"source":"history_policy","target":"history_policy"},{"source":"created_at","target":"created_at"},{"source":"updated_at","target":"updated_at"}]},
+    "bound_fields": {"const": ["migration_id", "task_instance_id", "source_snapshot_digest", "source_snapshot_locator", "source_control_digest", "source_config_projection_digest", "mapping_version", "mapping_digest"]},
+    "target_constants": {"const": {"config_locator": "config-v2.json", "config_state": "staged", "revision": 1}},
+    "excluded_source_fields": {"const": ["schema_version"]}
+  }
+}
