@@ -34,7 +34,7 @@
 
 | ID | 标题 | 状态 | 摘要 | 需要确认的问题 |
 |---|---|---|---|---|
-| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | Gate B0 正式合同候选已落盘；本轮补足公共 exit/JSON/wrapper 兼容合同及有界 regression，具体映射唯一引用 Protocol §12；独立 Reviewer PASS 前不得视为冻结通过或进入 Phase B/C。 | 17 项完整合同与独立 Gate review 仍待验收；有界 regression 不替代完整 Schema/运行时证明。 |
+| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | 公共 exit/JSON/wrapper 有界修复后，补足 migration H1–H3 staging、无环 receipt 投影和同锁 M3 CAS/replay 合同；唯一行为见 Protocol §9/§12，修复记录见 continuation-finalize/validation/Migration_Review_Resolution.md。 | 本轮 static migration 修复待独立复核；完整 Gate 裁决与后续 Schema/运行时证明不由有界 regression 替代，禁止据此进入 Phase B/C。 |
 
 ---
 

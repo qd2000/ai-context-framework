@@ -136,15 +136,26 @@ recovery progress 不依赖 OS lock FIFO：只要 task 存在 guard 或 unresolv
 
 ## 9. Migration v1→v2
 
-States：none→prepared→activating→enabled，异常进入 needs_recovery|needs_review。
+States：none（无 intent，不是持久 state）→needs_recovery（正常未完成 staging）→prepared→activating→enabled；needs_review 是证据冲突/不可证明的阻断状态。needs_recovery 既可表示正常早期前缀，也可表示异常后可恢复的同 identity staging，不新增 preparing。
 
 M0：state lock 内 fresh gate：无 active lease/transaction/unresolved effect，workspace/storage/legacy gate 通过。
 
-M1：v1 尚有效时按固定前缀 durable 发布：intent_published → task_identity_published → protocol_dirs_published → control_staged → receipt_staged → prepared。每个前缀复用同一 task_instance_id/migration_id，并记录 source_control_digest、source_control_schema_version、source_config_projection_digest 和 legacy_writer_matrix_digest。
+M1：v1 尚有效时按固定前缀 durable 发布：intent_published → task_identity_published → protocol_dirs_published → control_staged → receipt_staged → prepared。五个早期前缀正常 state 均为 needs_recovery；只有 staging artifact 全部验证后 state=prepared/staging_prefix=prepared。每个前缀复用同一 task_instance_id/migration_id，并记录 source_control_digest、source_control_schema_version、source_config_projection_digest 和 legacy_writer_matrix_digest。needs_review 可保留任一最后已验证前缀，但不得自动推进。
 
-M2：同一个 state lock 临界区内重新读取当前 v1 source control/config projection，必须与 M1 记录完全一致；若 v1 configure 在 prepared 后合法改变配置，进入 needs_review，不得用旧 staged control 覆盖。随后再次检查 no-active-lease/no-unresolved-transaction、legacy writer matrix 与已启动 subprocess barrier，并原子 replace control-v2 state=activating。这是唯一 v2 activation/downgrade fence。
+| staging_prefix | 正常 migration.state | staged_control_digest | staged_receipt_digest | receipt_digest / authority |
+|---|---|---|---|---|
+| intent_published | needs_recovery | null | null | null；v1 |
+| task_identity_published | needs_recovery | null | null | null；v1 |
+| protocol_dirs_published | needs_recovery | null | null | null；v1 |
+| control_staged | needs_recovery | verified digest | null | null；v1 |
+| receipt_staged | needs_recovery | verified digest | verified digest | null；v1 |
+| prepared | prepared | verified digest | verified digest | null；v1 |
 
-M3：验证 protocol 结构，发布 immutable migration receipt，control/state=enabled。
+前缀只代表 durable marker 之前已完成并重读验证的 artifact。无 marker 的临时文件不提升前缀。任一 early prefix 配 prepared/activating/enabled 均非法；early prefix 配 needs_review 只作阻断记录。恢复必须 fresh 比较当前 v1 source/config 与 intent，验证每个前缀所需 artifact 的 typed identity/digest；不能仅凭 state=needs_recovery 盲目执行。所有前缀更新同 state lock 下 CAS intent 的 migration_id/task_instance_id/state/staging_prefix/revision/record_digest，成功 revision 精确 +1，重算 record_digest；不重建身份。
+
+M2：同一个 state lock 临界区内重新读取当前 v1 source control/config projection，必须与 M1 记录完全一致；若 v1 configure 在 prepared 后合法改变配置，进入 needs_review，不得用旧 staged control 覆盖。随后再次检查 no-active-lease/no-unresolved-transaction、legacy writer matrix 与已启动 subprocess barrier，并原子 replace control-v2 state=activating、migration_receipt_digest=null、revision=1（record_digest 已验证）。这是唯一 v2 activation/downgrade fence。随后同锁 CAS intent prepared→activating、revision+1；在二者之间 kill 的 control activating + intent prepared 是同 identity M3 的可恢复发布前缀，不得重新执行 legacy mapping。
+
+M3：使用下述同一 state lock 内 fresh compare/CAS，验证 protocol/staged artifact，create-if-absent 发布 immutable migration receipt，先绑定 intent.receipt_digest，再 CAS control enabled，最后 CAS intent enabled。每个 record update revision 精确 +1 并重算 record_digest。receipt 后/intent binding 后/control enabled 后的每个 kill 前缀均按 §9.3 恢复；不允许用锁外旧 snapshot 无条件写 enabled。
 
 already_enabled 仅在 control enabled + matching task instance + complete protocol + matching receipt + no recovery marker 全部满足时返回。任何半迁移复用同一 identity；未知第三态进入 review。
 
@@ -155,12 +166,12 @@ Legacy matrix MUST 覆盖 claim/recover/checkpoint/release/heartbeat/renew/progr
 | durable observation | required interpretation / action |
 |---|---|
 | v1 control；无 migration intent | none；允许从 M0 开始 |
-| v1 control；仅 intent/task identity/protocol dir/control staged/receipt staged 任一前缀 | 复用同一 migration_id/task_instance_id，从最后 durable 前缀继续；不得生成第二 identity |
+| v1 control；仅 intent/task identity/protocol dir/control staged/receipt staged 任一前缀 | 正常 state=needs_recovery；按 M1 矩阵验证最后前缀，从同 migration_id/task_instance_id 继续；needs_review 不自动推进 |
 | v1 control；prepared intent；staged control/receipt 完整 | prepared；复用同一 migration_id/task_instance_id，重做 M2 fresh gate |
 | v1 control；prepared intent；staged artifact 缺失/坏 digest | needs_recovery；只允许修复同 identity staging，不生成新 task_instance_id |
-| control-v2 activating；migration receipt absent | activating；v2 writer 仍 fail closed，只允许同 identity 完成 M3 或进入 review |
-| control-v2 activating；matching immutable receipt present | activating-completable；验证全部 protocol artifact 后原子标 enabled |
-| control-v2 enabled；matching receipt + task_instance + protocol complete | enabled / already_enabled |
+| control-v2 activating；migration receipt absent | intent prepared/activating 且同 identity；v2 writer 仍 fail closed，只允许 §9.3 同锁 M3 或进入 review |
+| control-v2 activating；matching immutable receipt present | activating-completable；按 §9.3 fresh compare/CAS，只读重用 receipt，不重跑 legacy migration |
+| control-v2 enabled；matching receipt + task_instance + protocol complete | intent activating 为最后 completion prefix，只允许补完 intent enabled；两者 enabled 且 digest 一致才 already_enabled |
 | control-v2 enabled；receipt/task_instance/protocol 任一不匹配 | needs_review；禁止 downgrade 或静默重建 |
 | v1/v2 artifact 同时存在且无法证明唯一 authority | needs_review；零 mutation |
 
@@ -182,6 +193,34 @@ prepared 或任一 staging 前缀恢复时，只要当前 v1 source_control_dige
 | owner migration | unknown control schema → fail closed；不得把 v2 改写回 v1 |
 
 Gate B0 compatibility boundary 固定为：发布前仍受支持的全部 v1 writer 版本 + 当前开发 candidate。每个版本都必须逐 entrypoint 运行 actual binary matrix；仅源码阅读不能声明 legacy fence PASS。control schema/version 检查必须发生在同一 state-lock mutation 临界区、任何 refresh/heartbeat/progress/effect/workspace 写之前。
+
+### 9.3 M3 fresh compare/CAS、receipt replay 与无环发布
+
+M3 expected snapshot 必须包含下表字段；record_digest 必须由实际 record 的 Catalog projection 重算，不能相信所存字符串。caller 锁外 snapshot 只作 expected，取得 state lock 后重新读取 control、intent、exact receipt path、staged artifacts、protocol evidence；任一 expected mismatch 在任何 receipt publish/enable 写前零写拒绝（按既有 public-result 的 identity_conflict/transaction_guard_changed 等明确类别报告），保留现有 needs_review，禁止刷新旧 expected 后静默强制 enabled。
+
+| expected record | 精确比较字段 |
+|---|---|
+| control | schema_version, protocol_version, migration_id, task_instance_id, migration_state, migration_receipt_digest, revision, record_digest |
+| intent (migration) | schema_version, migration_id, task_instance_id, state, staging_prefix, receipt_digest, revision, record_digest |
+| receipt | absent sentinel；或 schema_version, migration_id, task_instance_id, receipt_digest + verified canonical semantic payload |
+
+record_digest 同时覆盖 source/config/mapping/staging/legacy bindings 等其余 record 字段；每次 durable update 必须 revision+1，禁止 ABA。control 或 intent 已被另一 worker 置 needs_review 时，不论 receipt 是否 present，stale M3 都不得 enabled。进入 completion 前必须确认两者 identity 一致、intent.staging_prefix=prepared、所有 typed artifact/digest 和原 source/config/mapping/legacy evidence 一致；v2 已 activation 时按 durable source snapshot 验证，绝不把 v2 control 当新的 v1 source 重跑 mapping。
+
+Receipt 由 migration-staged-receipt.schema.json 的 verified payload 派生，按 Catalog 精确投影/domain 计算最终 receipt_digest；staged_receipt_digest 与最终 receipt_digest 是不同对象。final receipt create-if-absent：不存在则 create-new + durable verify；已存在且同 migration_id/task_instance_id、同重算 digest、同 canonical semantic payload则只读 replay/reuse 原 record（含原 published_at），不得 replace、重算新 timestamp 或重跑 legacy migration。相同 ID 但异 digest/语义 payload、坏自报 digest或异 identity均 fail closed，零 enable 写，保留原 receipt/evidence。只检查 ID 或未重算的 digest 不足以 replay。
+
+| fresh control / intent / receipt | 同锁唯一动作 |
+|---|---|
+| activating / prepared / absent | CAS intent activating，验证并 create-if-absent receipt；继续以下 completion 顺序 |
+| activating / activating / absent | 验证并 create-if-absent receipt；不重跑 legacy mapping |
+| activating / prepared或activating / matching present | 只读复用 receipt；prepared 先 CAS activating；绑定 intent.receipt_digest=D，CAS control enabled + migration_receipt_digest=D，CAS intent enabled |
+| enabled / activating / matching present | 验证 control.migration_receipt_digest=intent.receipt_digest=D；只补 intent enabled |
+| enabled / enabled / matching present | digest/identity/protocol 全匹配且无 marker 时 already_enabled，零写 |
+| 任一 needs_review / 任意 / 任意，或任一 expected mismatch | 零 completion 写；禁止 stale enabled |
+| activating或enabled / 任意 / 同 ID 异 digest或payload | fail closed；零 enable 写，保留 immutable receipt |
+
+intent.receipt_digest=D 的绑定在 control enabled 前 durable；其后 control-v2.migration_receipt_digest、migration.receipt_digest、actual final receipt.receipt_digest 必须完全一致。发布中 control activating 的 digest 可仍为 null，intent 已绑定 D 的前缀可恢复；不因此宣称 enabled。所有更新仍在同 state lock 中按每一步 fresh record digest/revision CAS；重读失败或未知第三态不得推进。已完成本次 own update 后 expected 只能更新为已 durable 重读验证的 own record，不能吞掉外部变化。
+
+依赖顺序固定为 staged control projection → staged receipt → final receipt → intent receipt binding → control enabled → intent enabled。staged control projection 明确排除 migration_receipt_digest；staged receipt 不含自己的 digest/final receipt digest；final receipt projection 不含自己的 digest/可变 control 或 intent record_digest，因此没有反向环。具体字段与 golden bytes/hash 见 Schema Catalog 和 validation/migration_contract_regression.py。
 
 ## 10. Workspace Fingerprint
 

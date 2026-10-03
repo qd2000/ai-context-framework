@@ -11,11 +11,15 @@
     "migration_state",
     "migration_id",
     "migration_receipt_digest",
+    "revision",
+    "record_digest",
     "updated_at"
   ],
   "properties": {
     "schema_version": {"const": "acf.continuation.control.v2"},
     "protocol_version": {"const": 2},
+    "revision": {"type": "integer", "minimum": 1},
+    "record_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "task_instance_id": {"$ref": "common.schema.json#/$defs/identity"},
     "migration_state": {
       "enum": ["activating", "enabled", "needs_recovery", "needs_review"]
@@ -30,6 +34,10 @@
     "updated_at": {"$ref": "common.schema.json#/$defs/timestamp"}
   },
   "allOf": [
+    {
+      "if": {"properties": {"migration_state": {"const": "activating"}}},
+      "then": {"properties": {"migration_receipt_digest": {"type": "null"}}}
+    },
     {
       "if": {"properties": {"migration_state": {"const": "enabled"}}},
       "then": {"properties": {"migration_receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}}}

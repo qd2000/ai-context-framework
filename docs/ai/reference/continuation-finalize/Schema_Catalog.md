@@ -25,7 +25,10 @@
 | resolution plan | acf.finalize.resolution-plan.v1 |
 | resolution authority | acf.finalize.resolution-authority.v1 |
 | authority evidence | acf.finalize.authority-evidence.v1 |
-| migration | acf.finalize.migration.v1 |
+| migration mutable record | acf.finalize.migration.v1 |
+| migration staged control projection | acf.finalize.migration-staged-control.v1 |
+| migration staged receipt | acf.finalize.migration-staged-receipt.v1 |
+| migration final receipt | acf.finalize.migration-receipt.v1 |
 | storage reservation | acf.finalize.reservation.v1 |
 | reservation ledger | acf.finalize.reservation-ledger.v1 |
 
@@ -44,7 +47,9 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | terminal receipt | schemas/terminal-receipt.schema.json | immutable historical terminal authority |
 | public result | schemas/operation-result.schema.json | CLI/wrapper contract；error/exit/routing 唯一权威见 Protocol §12 |
 | receipt index | schemas/receipt-index.schema.json | rebuildable lookup cache；不是历史 authority |
-| migration | schemas/migration.schema.json | v1→v2 durable migration state/receipt identity |
+| migration | schemas/migration.schema.json | v1→v2 mutable intent/state；revision/record_digest 用于 CAS；不是 final receipt |
+| migration staged receipt | schemas/migration-staged-receipt.schema.json | M1 immutable staging artifact；不证明 migration enabled |
+| migration final receipt | schemas/migration-receipt.schema.json | M3 create-if-absent immutable receipt；绑定 staged payload，独立 domain |
 | resolution plan | schemas/resolution-plan.schema.json | exact approved resolution target dispositions / blobs |
 | resolution authority | schemas/resolution-authority.schema.json | externally verifiable authorization binding；digest 本身不等于 authenticity |
 | authority evidence | schemas/authority-evidence.schema.json | trust-root/key/policy/revocation snapshot；只保存非秘密 verification material |
@@ -78,7 +83,8 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | effect_contract_digest | effect-contract 中除 contract_digest 外全部字段 |
 | effect_snapshot_digest | effect-snapshot 中除 snapshot_digest、sampled_at 外全部字段 |
 | cleanup_intent_digest | operation/task-instance/lease/generation/epoch + exact old owner/runner identity+digest + handoff obligation/payload digest+locator；明确排除 terminal_receipt_digest、state/revision/warning/ack/updated_at，因此与 receipt_digest 无环 |
-| migration receipt digest | migration_id/task_instance/source-control/source-config/mapping_version/mapping_digest/staged-control/staged-receipt/legacy-matrix/legacy-binary-manifest/target-protocol 终态投影 |
+| migration staged_control_digest / staged_receipt_digest / final receipt_digest | 下述 Migration digest projections 的精确 fields/domain；禁止把 staged receipt 当 final receipt |
+| control-v2.record_digest / migration.record_digest | 下述 mutable record projections；用于 fresh CAS，不参与 immutable receipt identity |
 | reservation ledger digest | reservation-ledger 中除 ledger_digest、updated_at 外全部字段 |
 
 ### Golden vectors
@@ -90,6 +96,50 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 3. 上述 finalize-scope vector 的 SHA-256 必须为 f3a13164f96d8bccd5eef636827a5bfa376b3f827363ffbcf5ed9c7dd8ce1181。
 4. operation vector：domain=acf.finalize.operation.v1，payload={"client_request_id":"req-1","generation":7,"lease_id":"lease-1","task_instance_id":"task-1"}，SHA-256 必须为 41c7275e1c173d6bf11d36821a94912e740ba855395ab1acb0ab6dec2b851e5a。
 5. Test Contract 必须逐字节断言 domain+NUL+canonical bytes 与这些 digest；任何实现不得依赖默认 JSON encoder 的可变选项。
+
+### Migration digest projections
+
+以下是唯一精确字段清单。每个 digest = SHA-256(domain ASCII || NUL || canonical(fields projection))，小写 64-hex。fields 之外字段均不参与该 digest；excluded 明列相关 record 中的所有其余字段。Schema required/properties 必须与 fields+excluded 对齐。阶段 control 是 typed control-v2 artifact，M2 发布前不属于 authority。
+
+<!-- MIGRATION:DIGEST-PROJECTIONS:START -->
+```json
+{
+  "staged_control_digest": {
+    "domain": "acf.finalize.migration-staged-control.v1",
+    "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_id"],
+    "excluded": ["migration_state", "migration_receipt_digest", "revision", "record_digest", "updated_at"]
+  },
+  "staged_receipt_digest": {
+    "domain": "acf.finalize.migration-staged-receipt.v1",
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest"],
+    "excluded": ["staged_receipt_digest", "published_at"]
+  },
+  "receipt_digest": {
+    "domain": "acf.finalize.migration-receipt.v1",
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest", "staged_receipt_digest"],
+    "excluded": ["receipt_digest", "published_at"]
+  },
+  "control_record_digest": {
+    "domain": "acf.finalize.control-v2.v1",
+    "fields": ["schema_version", "protocol_version", "task_instance_id", "migration_state", "migration_id", "migration_receipt_digest", "revision"],
+    "excluded": ["record_digest", "updated_at"]
+  },
+  "migration_record_digest": {
+    "domain": "acf.finalize.migration.v1",
+    "fields": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "target_protocol_version", "revision", "state", "staging_prefix", "staged_control_digest", "staged_receipt_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest", "legacy_binary_manifest_locator", "receipt_digest"],
+    "excluded": ["record_digest", "updated_at"]
+  }
+}
+```
+<!-- MIGRATION:DIGEST-PROJECTIONS:END -->
+
+final receipt 从已验证 staged receipt 派生：复制除 staged schema_version、staged_receipt_digest、published_at 外的全部 typed 字段；将 schema_version 改为 acf.continuation.migration-receipt.v1，加入验证后的 staged_receipt_digest，计算最终 receipt_digest，再冻结首次 publish 的 published_at。final receipt 没有 state/revision/control.record_digest/intent.record_digest，也没有 final control 的 migration_receipt_digest。
+
+staged_control_digest 只绑定版本、protocol 和 migration/task identity；activation 前仍 MUST 按 Protocol 验证完整 staged control 结构、activating/null receipt 初值及 source/config/mapping/legacy gates，不能仅凭此小投影认为安全。运行时 control.record_digest 覆盖其 mutable state、receipt binding 和 revision，与 staged_control_digest 的用途不同。
+
+依赖 DAG 为 staged_control_digest → staged_receipt_digest → receipt_digest → control_record_digest / migration_record_digest；final receipt 同时直接绑定 staged_control_digest。mutable record digest 不反向进入 staged/final 投影；control-v2.migration_receipt_digest、migration.receipt_digest 在完成态都等于 actual final receipt.receipt_digest。物理 locator、时间、自身 digest 的排除不授权改变 immutable record；matching existing receipt 必须只读重用原 bytes/时间。
+
+真实 canonical UTF-8 bytes（无 BOM/结尾换行）与 domain-separated SHA-256 golden vectors 固定在 [validation/migration_golden_vectors.json](validation/migration_golden_vectors.json)，依次包含 staged control、staged receipt、final receipt；[migration_contract_regression.py](validation/migration_contract_regression.py) 逐字节验证并检查 stage→final 关系及反向依赖 mutation。向量是固定 ASCII string/integer 投影，不提供任意对象 canonical encoder。
 
 ## Required Cross-Record Invariants
 

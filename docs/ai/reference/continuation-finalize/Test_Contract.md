@@ -130,11 +130,18 @@
 
 ### Migration truth table
 
+- M1 五个 early prefix 正常 state=needs_recovery；逐前缀验证 artifact/nullable digest，拒绝 prepared/activating/enabled。needs_review 为阻断例，不自动推进。
+- staged/final receipt 独立 domain/精确字段投影；验证 canonical bytes + SHA-256 golden vectors、stage→final 字段关系，拒绝 self-reference 与 control receipt 反向环。
 - v1 + prepared + staged complete：复用同 migration/task identity，重新执行 M2 fresh gate。
 - v1 + prepared + staged corrupt：needs_recovery；不得生成新 task_instance_id。
 - activating + no receipt：只允许同 identity M3 recovery 或 review，v2 business writer 仍禁止。
 - activating + matching receipt：验证结构后 enabled；不得重跑 legacy migration。
 - enabled + mismatch：needs_review；不得 downgrade、静默重建或宣称 already_enabled。
+- stale M3 snapshot 后另一 worker 将 control 或 intent 置 needs_review：fresh expected compare/CAS 失败，零 enable 写，不能吞掉新 revision。
+- existing migration receipt 同 ID/digest/payload：只读重用原 bytes/时间，不重跑 legacy migration；同 ID 异 digest/payload 或坏自报 digest：fail closed，零 enable 写。
+- receipt publish → intent bind → control enabled → intent enabled 每个 durable 前缀：依 Protocol §9.3 恢复；完成态三处 receipt digest 完全一致。
+
+H1–H3 的有界 executable/static 验证及 finding→修复→测试记录见 [validation/Migration_Review_Resolution.md](validation/Migration_Review_Resolution.md)。它不证明实际 kill/Windows/legacy 行为，不替代独立复核或完整 Draft 2020-12 实例验证。
 
 ### Authority authenticity
 

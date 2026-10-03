@@ -1,0 +1,52 @@
+{
+  "staged_control_digest": {
+    "domain": "acf.finalize.migration-staged-control.v1",
+    "payload": {
+      "schema_version": "acf.continuation.control.v2",
+      "protocol_version": 2,
+      "migration_id": "m-1",
+      "task_instance_id": "t-1"
+    },
+    "canonical_utf8": "{\"migration_id\":\"m-1\",\"protocol_version\":2,\"schema_version\":\"acf.continuation.control.v2\",\"task_instance_id\":\"t-1\"}",
+    "sha256": "ddae7da7a22985ff533fcd2f078bd250bafb0c54e3d1b53476ae2470978f921f"
+  },
+  "staged_receipt_digest": {
+    "domain": "acf.finalize.migration-staged-receipt.v1",
+    "payload": {
+      "schema_version": "acf.continuation.migration-staged-receipt.v1",
+      "migration_id": "m-1",
+      "task_instance_id": "t-1",
+      "source_control_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source_control_schema_version": "acf.continuation.control.v1",
+      "source_config_projection_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "mapping_version": 1,
+      "mapping_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+      "target_protocol_version": 2,
+      "staged_control_digest": "ddae7da7a22985ff533fcd2f078bd250bafb0c54e3d1b53476ae2470978f921f",
+      "legacy_writer_matrix_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+      "legacy_binary_manifest_digest": "5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"3333333333333333333333333333333333333333333333333333333333333333\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"schema_version\":\"acf.continuation.migration-staged-receipt.v1\",\"source_config_projection_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"source_control_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"staged_control_digest\":\"ddae7da7a22985ff533fcd2f078bd250bafb0c54e3d1b53476ae2470978f921f\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
+    "sha256": "86bf487c80458ed79fa16089c366691a10f31bb7281d5dcc1baeebddee0636a7"
+  },
+  "receipt_digest": {
+    "domain": "acf.finalize.migration-receipt.v1",
+    "payload": {
+      "schema_version": "acf.continuation.migration-receipt.v1",
+      "migration_id": "m-1",
+      "task_instance_id": "t-1",
+      "source_control_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "source_control_schema_version": "acf.continuation.control.v1",
+      "source_config_projection_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "mapping_version": 1,
+      "mapping_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+      "target_protocol_version": 2,
+      "staged_control_digest": "ddae7da7a22985ff533fcd2f078bd250bafb0c54e3d1b53476ae2470978f921f",
+      "legacy_writer_matrix_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+      "legacy_binary_manifest_digest": "5555555555555555555555555555555555555555555555555555555555555555",
+      "staged_receipt_digest": "86bf487c80458ed79fa16089c366691a10f31bb7281d5dcc1baeebddee0636a7"
+    },
+    "canonical_utf8": "{\"legacy_binary_manifest_digest\":\"5555555555555555555555555555555555555555555555555555555555555555\",\"legacy_writer_matrix_digest\":\"4444444444444444444444444444444444444444444444444444444444444444\",\"mapping_digest\":\"3333333333333333333333333333333333333333333333333333333333333333\",\"mapping_version\":1,\"migration_id\":\"m-1\",\"schema_version\":\"acf.continuation.migration-receipt.v1\",\"source_config_projection_digest\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"source_control_digest\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"source_control_schema_version\":\"acf.continuation.control.v1\",\"staged_control_digest\":\"ddae7da7a22985ff533fcd2f078bd250bafb0c54e3d1b53476ae2470978f921f\",\"staged_receipt_digest\":\"86bf487c80458ed79fa16089c366691a10f31bb7281d5dcc1baeebddee0636a7\",\"target_protocol_version\":2,\"task_instance_id\":\"t-1\"}",
+    "sha256": "06be335c0e6d85ac67b0811bcc109ebf65e1546584cd2ece86b647468d1ea035"
+  }
+}

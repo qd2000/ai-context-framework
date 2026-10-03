@@ -14,6 +14,8 @@
     "mapping_version",
     "mapping_digest",
     "target_protocol_version",
+    "revision",
+    "record_digest",
     "state",
     "staging_prefix",
     "staged_control_digest",
@@ -34,6 +36,8 @@
     "mapping_version": {"const": 1},
     "mapping_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "target_protocol_version": {"const": 2},
+    "revision": {"type": "integer", "minimum": 1},
+    "record_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "state": {"enum": ["prepared", "activating", "enabled", "needs_recovery", "needs_review"]},
     "staging_prefix": {"enum": ["intent_published", "task_identity_published", "protocol_dirs_published", "control_staged", "receipt_staged", "prepared"]},
     "staged_control_digest": {
@@ -60,6 +64,14 @@
     "updated_at": {"$ref": "common.schema.json#/$defs/timestamp"}
   },
   "allOf": [
+    {
+      "if": {"properties": {"state": {"const": "prepared"}}},
+      "then": {"properties": {"receipt_digest": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"staging_prefix": {"enum": ["intent_published", "task_identity_published", "protocol_dirs_published", "control_staged", "receipt_staged"]}}},
+      "then": {"properties": {"state": {"enum": ["needs_recovery", "needs_review"]}, "receipt_digest": {"type": "null"}}}
+    },
     {
       "if": {
         "properties": {
