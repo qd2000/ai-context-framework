@@ -1,0 +1,35 @@
+# WS027 公共合同有界回归
+
+范围仅为 Test Contract topic 7 / Δ6 的公共 JSON、exit、wrapper 合同修复。权威映射为 [Protocol §12](../Protocol_State_Machine.md#12-public-result--exit-contract)；政策见 [ADR-0008 §10](../../../decisions/ADR-0008.md)。ADR 保持 Proposed，本包不宣告 Gate B0 通过，不授权 Phase B/C。
+
+在 WS027 checkout 根目录，用原生 PowerShell 执行：
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/contract_regression.py
+$LASTEXITCODE
+```
+
+正常退出码为 0。脚本 stdlib-only、只读合同与包源码，不导入运行时、不接触 ACF ledger、不写 fixture，也不新增依赖。显式覆盖：
+
+- AST 读取实际旧 EXIT_CHECK_FAILED/INPUT_ERROR/SAFETY_REFUSED/RUNTIME_ERROR 值与 ContinuationError/ContinuationBusy 的默认值；不执行这些类。
+- 独立预期逐项对比 Protocol 唯一错误表、Schema 条件、common error 枚举，并检查 ADR 兼容表，能捕获共同的 2/3 反转；23 个具体错误均有退出码及 routing 正反例。
+- 所有本目录 schema 的 JSON 解析、离线相对 `$ref`/JSON pointer、required/enums 去重与字段结构检查；对公共 schema 的存在性、调用新建计数、查询、非零状态、权限隔离和 reconciling 关键条件作固定结构断言。
+- 公共结果的固定**语义投影**正反例：既有 committed/aborted query/replay、本轮 false + 历史 present、exact absence/unknown、idempotency conflict、非零可解析 JSON、exit=0 review/recovery 无写权限、正常 handoff、reconciling 和 unexpected/70。投影不是完整 result 实例；它测试规范 oracle，不证明生产 wrapper 或事务行为。
+- 内存中重新引入 2/3 错误映射的 mutation 必须被断言拒绝。
+
+修复前历史负控（读取 Git 对象，不 checkout/reset）：
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/contract_regression.py --baseline-ref 311a7b06276ddb6f8c2ed574bfd01f6c62dedec6
+$LASTEXITCODE
+```
+
+负控预期退出码 1，至少 mapping/ADR/schema critical clauses 必须失败；其旧 state_busy=2、input 类=3 不能通过独立预期。新增字段在旧合同不存在也会导致结构失败，不能把负控失败全部归因于新增字段。
+
+完整交付检查还包括 `git diff --check`、`uv run acf check --strict --json` 与 WS027 的显式 `--files` guard；不要用裸 guard 代替文件集验收。
+
+## 已知剩余 Gate B0 验收边界与 handoff
+
+本脚本不是通用 JSON Schema 引擎，也不是完整 Draft 2020-12 实例验证器；当前项目未安装 jsonschema，本包不安装它、不声称完成完整实例验证。完整 schema 实例/跨 record、17 个 topic、45 个 plan counterexamples 和 Δ1–Δ13 的独立 Gate review 仍需后续有权验收者完成，本轮没有重新宽泛审查或裁定其他 topic。
+
+Windows P/R durability kill/reboot harness、actual legacy writer binary matrix、生产 wrapper 非零 JSON 消费、真正的 query/dispatch/transaction 及权限门禁行为仍是 Phase B/C 对已冻结合同的实现与证明责任。合同 regression 不能代替这些实现证据。下一步交给独立 Reviewer 验收本有界修复并汇入完整 Gate B0 评审；独立 Gate 通过及后续授权前不得开始 Phase B/C。

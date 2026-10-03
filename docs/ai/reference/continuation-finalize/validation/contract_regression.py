@@ -1,0 +1,421 @@
+"""有界公共合同回归；stdlib-only，非通用 Schema validator / Phase B 实现。
+
+只读工作树；--baseline-ref 用 git show 读取历史合同，不切换或修改 Git。
+语义例子是固定公共结果投影的规范 oracle，不测试尚未实现的 CLI/wrapper。
+"""
+
+import argparse
+import ast
+import copy
+import json
+from pathlib import Path
+import re
+import subprocess
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[5]
+BASE = "docs/ai/reference/continuation-finalize/"
+BASELINE = None
+
+# 独立预期，用于捕获文档/schema 的共同漂移（特别是旧 2/3 反转）。
+EXPECTED = {
+    "check_failed": (1, ("fail_closed",)),
+    "input_invalid": (2, ("fail_closed",)),
+    "request_invalid": (2, ("fail_closed",)),
+    "operation_not_found": (2, ("no_action",)),
+    "identity_conflict": (2, ("refresh_authority",)),
+    "idempotency_conflict": (2, ("fail_closed",)),
+    "resolution_plan_incomplete": (2, ("fail_closed",)),
+    "preflight_rejected": (3, ("no_action",)),
+    "state_busy": (3, ("retry_same_request",)),
+    "authorization_required": (3, ("refresh_authority",)),
+    "transaction_guard_changed": (3, ("refresh_authority",)),
+    "authority_evidence_invalid": (3, ("fail_closed",)),
+    "capability_store_unprotected": (3, ("fail_closed",)),
+    "storage_capacity_unknown": (3, ("fail_closed",)),
+    "operation_lookup_incomplete": (4, ("review",)),
+    "candidate_scan_limit_exceeded": (4, ("review",)),
+    "blocked_by_effect": (4, ("review",)),
+    "blocked_by_workspace": (4, ("review",)),
+    "transaction_restricted": (4, ("recover", "review")),
+    "durability_unsupported": (5, ("fail_closed",)),
+    "package_invalid": (5, ("fail_closed",)),
+    "transaction_corrupt": (5, ("fail_closed",)),
+    "internal_error": (70, ("fail_closed",)),
+}
+REVIEW_STATES = ["needs_recovery", "needs_workspace_review", "needs_review",
+                 "resolution_candidate", "resolution_prepared", "resolution_committing"]
+NO_AUTH_ROUTES = ["retry_same_request", "refresh_authority", "recover", "review",
+                  "reconcile", "fail_closed", "no_action"]
+
+
+def read(relative):
+    if BASELINE:
+        result = subprocess.run(["git.exe", "show", f"{BASELINE}:{relative}"],
+                                cwd=ROOT, capture_output=True, check=True)
+        return result.stdout.decode("utf-8")
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def result_schema():
+    return json.loads(read(BASE + "schemas/operation-result.schema.json"))
+
+
+def schema_error_map(schema):
+    """只提取已知 error_code 条件的 exit/routing，不执行 Schema。"""
+    found = {}
+    for clause in schema["allOf"]:
+        codes = clause.get("if", {}).get("properties", {}).get("error_code", {}).get("enum")
+        output = clause.get("then", {}).get("properties", {})
+        if not codes or "exit_code" not in output:
+            continue
+        routes = output.get("routing", {})
+        routes = tuple(routes.get("enum", [routes["const"]] if "const" in routes else []))
+        for code in codes:
+            if code in found:
+                raise AssertionError(f"duplicate mapping: {code}")
+            found[code] = (output["exit_code"]["const"], routes)
+    return found
+
+
+def protocol_error_map(text):
+    found = {}
+    for line in text.split("## 12. Public Result / Exit Contract", 1)[1].split("### 12.1", 1)[0].splitlines():
+        match = re.fullmatch(r"\| ([a-z_]+) \| (\d+) \| ([a-z_ /]+) \| .+ \|", line)
+        if match:
+            code, exit_code, routes = match.groups()
+            if code in found:
+                raise AssertionError(f"duplicate document mapping: {code}")
+            found[code] = (int(exit_code), tuple(routes.split(" / ")))
+    return found
+
+
+def fixture(code=None):
+    """固定语义投影，不是完整 operation-result 实例。"""
+    exit_code, routes = EXPECTED[code] if code else (0, ("no_action",))
+    return {
+        "error_code": code, "exit_code": exit_code, "ok": exit_code == 0,
+        "routing": routes[0], "call_disposition": "queried",
+        "formal_operation_created": False,
+        "operation_existence": "absent" if code == "operation_not_found" else "unknown",
+        "operation": {"operation_id": "deterministic-locator", "operation_state": "none",
+                      "active_plan_kind": None, "active_plan_digest": None, "resolution_id": None},
+        "historical_result": {"terminal_outcome": None, "business_committed": False,
+                              "domain_outcome": None, "receipt_digest": None},
+        "review_required": exit_code == 4,
+        "workspace_observation": {"review_required": False},
+        "transaction": {"requires_recovery": False, "guard_state": "none"},
+        "authorization": {"state": "unavailable", "credential_authenticated": False,
+                          "write_authority_granted": False},
+    }
+
+
+def assert_projection(value):
+    """仅断言 topic 7 明确列出的语义，不接受任意 Schema 或 Schema keyword。"""
+    code, exit_code, route = value["error_code"], value["exit_code"], value["routing"]
+    assert exit_code in (0, 1, 2, 3, 4, 5, 70)
+    assert value["ok"] == (exit_code == 0)
+    if code is None:
+        assert exit_code in (0, 4)
+    else:
+        expected_exit, routes = EXPECTED[code]
+        assert exit_code == expected_exit and route in routes
+    call, existence = value["call_disposition"], value["operation_existence"]
+    op, history = value["operation"], value["historical_result"]
+    assert call in ("started", "resumed", "replayed", "queried", "preflight_rejected", "conflict")
+    assert value["formal_operation_created"] == (call == "started")
+    assert existence in ("present", "absent", "unknown")
+    if call in ("started", "resumed", "replayed"):
+        assert existence == "present"
+    if existence == "present":
+        assert op["operation_id"] and op["operation_state"] != "none"
+        assert op["active_plan_kind"] in ("original", "resolution") and op["active_plan_digest"]
+    else:
+        assert op["operation_state"] == "none"
+        assert all(op[k] is None for k in ("active_plan_kind", "active_plan_digest", "resolution_id"))
+    if code == "operation_not_found":
+        assert call == "queried" and existence == "absent"
+    if code == "operation_lookup_incomplete":
+        assert call == "queried" and existence == "unknown"
+    terminal = history["terminal_outcome"]
+    assert terminal in (None, "committed", "aborted")
+    assert history["business_committed"] == (terminal == "committed")
+    if terminal:
+        assert existence == "present" and history["receipt_digest"]
+    else:
+        assert history["receipt_digest"] is None and history["domain_outcome"] is None
+    review = (value["review_required"] or value["workspace_observation"]["review_required"]
+              or value["transaction"]["requires_recovery"] or op["operation_state"] in REVIEW_STATES)
+    if exit_code == 4:
+        assert value["review_required"] or value["transaction"]["requires_recovery"]
+        assert route in ("recover", "review", "reconcile")
+    if review:
+        assert route in ("recover", "review", "reconcile", "fail_closed")
+    auth = value["authorization"]
+    if (review or exit_code != 0 or call in ("queried", "replayed")
+            or route in NO_AUTH_ROUTES or value["transaction"]["guard_state"] != "none"):
+        assert not auth["write_authority_granted"]
+    if auth["write_authority_granted"]:
+        assert auth["state"] == "normal" and auth["credential_authenticated"]
+    if call in ("queried", "replayed") and exit_code == 0 and not review:
+        assert route == "no_action"
+    if route == "retry_same_request":
+        assert code == "state_busy" and not value["formal_operation_created"]
+    if history["domain_outcome"] == "released_to_reconciling" and code is None:
+        assert exit_code == 4 and route == "reconcile" and value["review_required"]
+    if route == "normal_handoff":
+        assert call in ("started", "resumed") and exit_code == 0 and not review
+        assert history["terminal_outcome"] == "committed"
+        assert history["domain_outcome"] == "released_to_running_handoff"
+        assert value["transaction"]["guard_state"] == "none"
+
+
+def historical(terminal="committed", call="queried"):
+    value = fixture()
+    value.update(call_disposition=call, operation_existence="present")
+    value["operation"].update(operation_state=terminal, active_plan_kind="original",
+                              active_plan_digest="a" * 64)
+    value["historical_result"].update(terminal_outcome=terminal,
+        business_committed=terminal == "committed", receipt_digest="b" * 64,
+        domain_outcome="released_to_running_handoff" if terminal == "committed" else "owner_authorized_abort")
+    return value
+
+
+class ContractRegression(unittest.TestCase):
+    def test_actual_legacy_constants_and_exception_defaults(self):
+        tree = ast.parse(read("ai_context_framework/constants.py"))
+        constants = {node.targets[0].id: ast.literal_eval(node.value)
+                     for node in tree.body if isinstance(node, ast.Assign)
+                     and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("EXIT_")}
+        self.assertEqual(constants, {"EXIT_CHECK_FAILED": 1, "EXIT_INPUT_ERROR": 2,
+                                     "EXIT_SAFETY_REFUSED": 3, "EXIT_RUNTIME_ERROR": 70})
+        classes = {node.name: node for node in ast.parse(read("ai_context_framework/commands/continuation.py")).body
+                   if isinstance(node, ast.ClassDef)}
+        init = next(n for n in classes["ContinuationError"].body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
+        defaults = dict(zip((a.arg for a in init.args.kwonlyargs), init.args.kw_defaults))
+        self.assertEqual(ast.literal_eval(defaults["exit_code"]), 2)
+        busy_call = next(n for n in ast.walk(classes["ContinuationBusy"])
+                         if isinstance(n, ast.Call) and any(k.arg == "exit_code" for k in n.keywords))
+        self.assertEqual(ast.literal_eval(next(k.value for k in busy_call.keywords if k.arg == "exit_code")), 3)
+
+    def test_complete_error_exit_routing_mapping(self):
+        self.assertEqual(schema_error_map(result_schema()), EXPECTED)
+        self.assertEqual(protocol_error_map(read(BASE + "Protocol_State_Machine.md")), EXPECTED)
+        codes = json.loads(read(BASE + "schemas/common.schema.json"))["$defs"]["error_code"]["enum"]
+        self.assertEqual(len(codes), len(set(codes)))
+        self.assertEqual(set(codes), set(EXPECTED))
+
+    def test_input_and_busy_preserve_two_three_compatibility(self):
+        mapping = schema_error_map(result_schema())
+        # 历史负控必须在具体旧错误上失败，不能只因新枚举/字段缺失失败。
+        with self.subTest(error="state_busy"):
+            self.assertEqual(mapping["state_busy"][0], 3)
+        with self.subTest(error="resolution_plan_incomplete"):
+            self.assertEqual(mapping["resolution_plan_incomplete"][0], 2)
+        with self.subTest(error="internal_error"):
+            self.assertEqual(mapping["internal_error"][0], 70)
+
+    def test_adr_compatibility_and_single_authority(self):
+        adr = read("docs/ai/decisions/ADR-0008.md")
+        section = adr.split("### 10.", 1)[1].split("## 单一事实源", 1)[0]
+        rows = dict((int(k), v) for k, v in re.findall(r"\| (\d+) \| (.+) \|", section))
+        self.assertEqual(set(rows), {0, 1, 2, 3, 4, 5, 70})
+        self.assertIn("input", rows[2])
+        self.assertIn("state_busy", rows[3])
+        self.assertIn("unexpected", rows[70])
+        self.assertIn("Protocol_State_Machine.md#12-public-result--exit-contract", section)
+        self.assertNotIn("| error_code |", adr)
+        protocol = read(BASE + "Protocol_State_Machine.md")
+        self.assertEqual(protocol.count("| error_code | exit | routing |"), 1)
+        self.assertNotIn("| error/result class |", protocol)
+        self.assertIn("状态：Proposed", adr)
+
+    def test_schema_structure_and_offline_references(self):
+        schemas = {p.name: json.loads(read(BASE + "schemas/" + p.name))
+                   for p in (ROOT / BASE / "schemas").glob("*.schema.json")}
+        def visit(node):
+            if isinstance(node, dict):
+                if "$ref" in node:
+                    filename, _, pointer = node["$ref"].partition("#")
+                    self.assertNotIn("://", filename)
+                    target = schemas[filename] if filename else current
+                    for part in pointer.lstrip("/").split("/") if pointer else []:
+                        target = target[part.replace("~1", "/").replace("~0", "~")]
+                if "required" in node:
+                    self.assertEqual(len(node["required"]), len(set(node["required"])))
+                    if "properties" in node:
+                        self.assertTrue(set(node["required"]) <= set(node["properties"]))
+                if "enum" in node:
+                    values = [json.dumps(v, sort_keys=True) for v in node["enum"]]
+                    self.assertEqual(len(values), len(set(values)))
+                for child in node.values():
+                    visit(child)
+            elif isinstance(node, list):
+                for child in node:
+                    visit(child)
+        for name, current in schemas.items():
+            with self.subTest(schema=name):
+                self.assertEqual(current["$id"], name)
+                self.assertEqual(current["$schema"], "https://json-schema.org/draft/2020-12/schema")
+                visit(current)
+        schema = result_schema()
+        self.assertEqual(schema["properties"]["exit_code"]["enum"], [0, 1, 2, 3, 4, 5, 70])
+        self.assertIn("operation_existence", schema["required"])
+        self.assertEqual(schema["properties"]["operation_existence"]["enum"], ["present", "absent", "unknown"])
+        self.assertFalse(schema["additionalProperties"])
+
+    def test_schema_critical_clauses(self):
+        clauses = result_schema()["allOf"]
+        # 检查固定关键断言的实际 Schema 结构，不解释 arbitrary keywords。
+        def output(condition):
+            matches = [c["then"] for c in clauses if c["if"] == condition]
+            self.assertEqual(len(matches), 1, condition)
+            return matches[0]
+        p = lambda **fields: {"properties": fields}
+        self.assertEqual(output(p(operation_existence={"enum": ["absent", "unknown"]}))["properties"]["operation"]["properties"]["operation_state"], {"const": "none"})
+        self.assertNotIn("operation_id", output(p(operation_existence={"enum": ["absent", "unknown"]}))["properties"]["operation"]["properties"])
+        self.assertFalse(any(c["if"] == p(formal_operation_created={"const": False}) for c in clauses))
+        self.assertEqual(output(p(call_disposition={"const": "started"})), p(formal_operation_created={"const": True}, operation_existence={"const": "present"}))
+        self.assertEqual(output(p(call_disposition={"enum": ["resumed", "replayed", "queried", "preflight_rejected", "conflict"]})), p(formal_operation_created={"const": False}))
+        self.assertEqual(output(p(error_code={"enum": ["operation_not_found"]}))["properties"]["operation_existence"], {"const": "absent"})
+        self.assertEqual(output(p(error_code={"enum": ["operation_lookup_incomplete"]})), p(operation_existence={"const": "unknown"}, call_disposition={"const": "queried"}))
+        self.assertEqual(output(p(error_code={"type": "null"})), p(exit_code={"enum": [0, 4]}))
+        deny_condition = {"anyOf": [
+            p(exit_code={"enum": [1, 2, 3, 4, 5, 70]}),
+            p(call_disposition={"enum": ["queried", "replayed"]}),
+            p(routing={"enum": NO_AUTH_ROUTES}),
+            p(transaction=p(guard_state={"not": {"const": "none"}}))]}
+        self.assertEqual(output(deny_condition), p(authorization=p(write_authority_granted={"const": False})))
+        review_condition = {"anyOf": [p(review_required={"const": True}),
+            p(workspace_observation=p(review_required={"const": True})),
+            p(transaction=p(requires_recovery={"const": True})),
+            p(operation=p(operation_state={"enum": REVIEW_STATES}))]}
+        self.assertEqual(output(review_condition), p(routing={"enum": ["recover", "review", "reconcile", "fail_closed"]}, authorization=p(write_authority_granted={"const": False})))
+        committed = output(p(historical_result=p(terminal_outcome={"const": "committed"})))
+        self.assertEqual(committed["properties"]["historical_result"]["properties"]["business_committed"], {"const": True})
+        query_condition = p(call_disposition={"enum": ["queried", "replayed"]}, exit_code={"const": 0}, review_required={"const": False}, transaction=p(requires_recovery={"const": False}), workspace_observation=p(review_required={"const": False}), operation=p(operation_state={"enum": ["none", "candidate_published", "prepared", "committing", "committed", "aborted"]}))
+        self.assertEqual(output(query_condition), p(routing={"const": "no_action"}))
+        reconcile = output(p(error_code={"type": "null"}, historical_result=p(domain_outcome={"const": "released_to_reconciling"})))
+        self.assertEqual(reconcile, p(exit_code={"const": 4}, ok={"const": False}, routing={"const": "reconcile"}, review_required={"const": True}))
+        normal = output(p(routing={"const": "normal_handoff"}))["properties"]
+        self.assertEqual(normal["call_disposition"], {"enum": ["started", "resumed"]})
+        self.assertEqual(normal["transaction"]["properties"]["guard_state"], {"const": "none"})
+        present = output(p(operation_existence={"const": "present"}))["properties"]["operation"]["properties"]
+        self.assertEqual(present["operation_id"], {"$ref": "common.schema.json#/$defs/safe_identity"})
+        self.assertEqual(output(p(historical_result=p(terminal_outcome={"enum": ["committed", "aborted"]}))), p(operation_existence={"const": "present"}))
+        nonzero = output(p(exit_code={"enum": [1, 2, 3, 4, 5, 70]}))
+        self.assertEqual(nonzero, p(ok={"const": False}))
+        self.assertEqual(output(p(exit_code={"const": 4}))["properties"]["routing"], {"enum": ["recover", "review", "reconcile"]})
+        self.assertEqual(output(p(routing={"const": "retry_same_request"})), p(error_code={"const": "state_busy"}, formal_operation_created={"const": False}))
+
+    def test_positive_and_negative_error_routing(self):
+        for code, (exit_code, routes) in EXPECTED.items():
+            for route in routes:
+                value = fixture(code)
+                value["routing"] = route
+                with self.subTest(code=code, route=route):
+                    assert_projection(json.loads(json.dumps(value)))  # 非零 JSON 可解析
+                    for bad_exit in set((0, 1, 2, 3, 4, 5, 70)) - {exit_code}:
+                        invalid = copy.deepcopy(value)
+                        invalid["exit_code"] = bad_exit
+                        invalid["ok"] = bad_exit == 0
+                        with self.assertRaises(AssertionError):
+                            assert_projection(invalid)
+                    invalid = copy.deepcopy(value)
+                    invalid["routing"] = "normal_handoff"
+                    with self.assertRaises(AssertionError):
+                        assert_projection(invalid)
+
+    def test_query_replay_history_and_invocation_creation(self):
+        for terminal in ("committed", "aborted"):
+            for call in ("queried", "replayed"):
+                value = historical(terminal, call)
+                assert_projection(value)
+                for field, bad in (("formal_operation_created", True), ("routing", "retry_same_request"), ("operation_existence", "absent")):
+                    invalid = copy.deepcopy(value)
+                    invalid[field] = bad
+                    with self.assertRaises(AssertionError):
+                        assert_projection(invalid)
+        value = historical()
+        value.update(error_code="idempotency_conflict", exit_code=2, ok=False,
+                     routing="fail_closed", call_disposition="conflict")
+        assert_projection(value)  # 本轮零新建 + 既有 committed operation
+        value = fixture("operation_not_found")
+        value["routing"] = "retry_same_request"
+        with self.assertRaises(AssertionError):
+            assert_projection(value)
+        value = fixture("operation_lookup_incomplete")
+        value["operation_existence"] = "absent"
+        with self.assertRaises(AssertionError):
+            assert_projection(value)
+
+    def test_review_and_recovery_deny_authority_even_exit_zero(self):
+        cases = []
+        for flag in ("review_required", "workspace", "transaction"):
+            value = fixture()
+            value["routing"] = "review"
+            if flag == "review_required":
+                value[flag] = True
+            elif flag == "workspace":
+                value["workspace_observation"]["review_required"] = True
+            else:
+                value["transaction"]["requires_recovery"] = True
+            cases.append(value)
+        for state in REVIEW_STATES:
+            value = fixture()
+            value["operation_existence"] = "present"
+            value["operation"].update(active_plan_kind="original", active_plan_digest="a" * 64)
+            value["operation"]["operation_state"] = state
+            if state.startswith("resolution_"):
+                value["operation"].update(active_plan_kind="resolution", resolution_id="resolution-1")
+            value["routing"] = "recover"
+            cases.append(value)
+        for value in cases:
+            assert_projection(value)
+            invalid = copy.deepcopy(value)
+            invalid["authorization"].update(state="normal", credential_authenticated=True, write_authority_granted=True)
+            with self.assertRaises(AssertionError):
+                assert_projection(invalid)
+            invalid = copy.deepcopy(value)
+            invalid["routing"] = "normal_handoff"
+            with self.assertRaises(AssertionError):
+                assert_projection(invalid)
+
+    def test_normal_handoff_reconciling_and_unexpected(self):
+        value = historical(call="resumed")
+        value["routing"] = "normal_handoff"
+        assert_projection(value)
+        value["historical_result"]["domain_outcome"] = "released_to_reconciling"
+        value.update(exit_code=4, ok=False, routing="reconcile", review_required=True)
+        assert_projection(value)
+        invalid = copy.deepcopy(value)
+        invalid.update(exit_code=0, ok=True, routing="normal_handoff", review_required=False)
+        with self.assertRaises(AssertionError):
+            assert_projection(invalid)
+        value.update(error_code="internal_error", exit_code=70, routing="fail_closed")
+        assert_projection(value)  # unexpected 可与已证明历史提交并存，不回滚
+        invalid = copy.deepcopy(value)
+        invalid["exit_code"] = 5
+        with self.assertRaises(AssertionError):
+            assert_projection(invalid)
+
+    def test_regression_detects_old_two_three_inversion(self):
+        broken = copy.deepcopy(result_schema())
+        for clause in broken["allOf"]:
+            codes = clause.get("if", {}).get("properties", {}).get("error_code", {}).get("enum", [])
+            if "state_busy" in codes:
+                clause["then"]["properties"]["exit_code"] = {"const": 2}
+            if "input_invalid" in codes:
+                clause["then"]["properties"]["exit_code"] = {"const": 3}
+        with self.assertRaises(AssertionError):
+            self.assertEqual(schema_error_map(broken), EXPECTED)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline-ref", help="只读 git show；历史缺陷预期 exit=1")
+    args = parser.parse_args()
+    BASELINE = args.baseline_ref
+    print("Bounded contract regression; NOT full Draft 2020-12 instance validation / Phase B", flush=True)
+    unittest.main(argv=[__file__], verbosity=2)

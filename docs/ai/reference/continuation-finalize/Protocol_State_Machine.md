@@ -121,7 +121,7 @@ GC 在 cleanup 未 terminal、handoff pending、index publish 未完成或其恢
 
 ## 8. Locks / Liveness / Resource Budgets
 
-- task state lock 等待上限 5000 ms，monotonic deadline；timeout=state_busy，零写/零 operation。
+- task state lock 等待上限 5000 ms，monotonic deadline；timeout=state_busy，零写/零新 operation；不推断历史不存在。
 - state/index/cleanup durable locks 禁止嵌套；局部任务不能持低层 lock 反向获取 state lock。
 - active candidate scan 上限 64；第 65 个返回 candidate_scan_limit_exceeded，禁止退化为全历史扫描。
 - terminal heavy blob retention 604800 s；caller request retention 2592000 s。
@@ -217,27 +217,49 @@ Windows 无通用可依赖的 parent-directory fsync 语义，因此 P 声明只
 
 ## 12. Public Result / Exit Contract
 
-公共字段/枚举见 operation-result schema。固定 exit：0 success/query/replay；2 safe blocked/preflight/not-found；3 input/identity/auth/conflict；4 recovery/review required；5 transaction/durability internal failure。
+公共字段/枚举见 operation-result schema；兼容性类别见 ADR-0008 §10。下表是具体 error_code → exit/routing 的唯一权威表，schema 是机器表达，不另设分组结果表。旧 CLI 的 1=check、2=input、3=safety、70=unexpected 保持原样；4/5 仅用于明确识别的新 v2 transaction recovery/durability。unexpected exception 使用 internal_error/70，不归入 transaction_corrupt/5。
 
-合法 JSON 在非零退出仍是 authoritative API result。Wrapper 必须以 business_committed、domain_outcome、write_authority_granted、requires_recovery、review_required 分流。
+| error_code | exit | routing | 语义 / 后续条件 |
+|---|---:|---|---|
+| check_failed | 1 | fail_closed | 检查失败；修正检查缺陷后重新检查 |
+| input_invalid | 2 | fail_closed | 输入非法；修正输入，不盲目重发 |
+| request_invalid | 2 | fail_closed | canonical bytes / typed request 不一致；修正 caller record |
+| operation_not_found | 2 | no_action | 仅 exact authoritative absence；查询本身零写；不是 dispatch retry 授权 |
+| identity_conflict | 2 | refresh_authority | 重新核对 identity；刷新不是自动重发 |
+| idempotency_conflict | 2 | fail_closed | 同 ID 不同 digest；保留原 request，禁止变更 payload 后同 ID 重发 |
+| resolution_plan_incomplete | 2 | fail_closed | 修正完整 dispositions 后重新获得 exact plan authority |
+| preflight_rejected | 3 | no_action | 安全门禁拒绝；诊断并修复 blocker 后重做 fresh gates |
+| state_busy | 3 | retry_same_request | bounded wait 后只可重发相同 durable ID+digest；不授予普通写权限 |
+| authorization_required | 3 | refresh_authority | 必须正式获得/刷新 authority 并重新验证 |
+| transaction_guard_changed | 3 | refresh_authority | stale CAS 零业务写；重读 exact guard，禁止触碰 successor |
+| authority_evidence_invalid | 3 | fail_closed | evidence/trust/revocation 验证失败；禁止自行伪造 authority |
+| capability_store_unprotected | 3 | fail_closed | capability 保护不满足；安全拒绝，不属于内部事务失败 |
+| storage_capacity_unknown | 3 | fail_closed | 容量不能证明；安全拒绝，禁止盲目 reserve |
+| operation_lookup_incomplete | 4 | review | unknown/partial 不证明不存在；显式 diagnose/repair 后重查 |
+| candidate_scan_limit_exceeded | 4 | review | bounded scan 不完整；禁止扩大为全历史扫描或新建 attempt |
+| blocked_by_effect | 4 | review | 处理 effect responsibility；不绕过 Effect Gate |
+| blocked_by_workspace | 4 | review | 处理 workspace evidence / approved resolution |
+| transaction_restricted | 4 | recover / review | existing transaction freeze；只推进绑定该 operation 的 lane |
+| durability_unsupported | 5 | fail_closed | 明确识别的 v2 publish primitive / level 不支持 |
+| package_invalid | 5 | fail_closed | 已识别的 v2 durable package 损坏；保留 package/guard/evidence |
+| transaction_corrupt | 5 | fail_closed | 已识别的 v2 transaction invariant 失败；保留现场 |
+| internal_error | 70 | fail_closed | unexpected runtime exception；不推断零写或 terminal，不映射 5 |
 
-| error/result class | exit | mandatory routing |
-|---|---:|---|
-| terminal replay / clean query / completed success | 0 | 依据 JSON domain outcome；不得仅看 exit |
-| preflight_rejected / state_busy / exact operation_not_found | 2 | 零新 formal operation；caller 可按 request contract 决定 retry |
-| operation_lookup_incomplete / candidate_scan_limit_exceeded | 4 | requires_recovery/review；禁止伪装 not_found |
-| identity/auth/idempotency/guard-CAS conflict | 3 | 零业务写；必须刷新 authority/identity 后再决定 |
-| nonterminal needs_recovery / needs_workspace_review / needs_review | 4 | 进入 recover/review lane；可能 business_committed=true 时仍不得回滚业务 |
-| durability/package corruption/internal transaction invariant failure | 5 | fail closed；保留 evidence，禁止普通业务继续 |
+### 12.1 Invocation、存在性与历史结果
 
-关闭 error mapping：
+- formal_operation_created 只指本轮是否新建服务端 formal candidate。started 必须为 true；queried/replayed/resumed/preflight_rejected/conflict 必须为 false。本轮零新建不能证明 operation 历史不存在。
+- operation_existence=present 表示 authoritative candidate/guard/receipt 已存在，必须保留 operation_id/state/active plan；absent 仅在完整 authoritative exact lookup 证明不存在时使用；unknown 表示没有查明（包括 busy、partial/unknown lookup）。absent/unknown 的 operation_state=none、active plan/resolution 字段为空；operation_id 可保留 deterministic locator，不因此成为 existence 证据。
+- operation_not_found 要求 queried + absent；operation_lookup_incomplete 要求 queried + unknown。idempotency_conflict 不因本轮零新建而清空已有 operation，若已定位原 operation 则 present。
+- ok 只报告本轮调用完成情况：exit=0 时 true，其他 exit 时 false。historical_result.business_committed 只报告已有 immutable receipt 证明的业务提交；无 terminal receipt 时 false 表示未证明 committed，不能证明未发生部分写。queried/replayed 可 exit=0、ok=true，且历史 committed/aborted 分别为 true/false，绝不重做历史业务。
 
-| error_code | exit | wrapper rule |
-|---|---:|---|
-| null | 0 | 仍按 JSON domain/business/authorization 字段分流 |
-| preflight_rejected / state_busy / operation_not_found | 2 | 零新 formal operation；可按同 request contract retry |
-| identity_conflict / authorization_required / idempotency_conflict / transaction_guard_changed | 3 | 刷新 identity/authority；禁止业务 replay |
-| operation_lookup_incomplete / candidate_scan_limit_exceeded / blocked_by_effect / blocked_by_workspace | 4 | review/recovery lane；不得转译为 not_found |
-| storage_capacity_unknown / durability_unsupported / capability_store_unprotected / package_invalid / transaction_corrupt / internal_error | 5 | fail closed，保留 evidence |
+### 12.2 Wrapper precedence 与权限
 
-若未来增加 error_code，必须升级 public result schema/version；不得在 v1 中透传任意字符串。formal_operation_created=true 必须有 operation_id。authorization.state 为 historical_only/unavailable 时 write_authority_granted 必须 false；write_authority_granted=true 同时要求 credential_authenticated=true 与 authorization.state=normal。resolution_prepared/resolution_committing 必须 active_plan_kind=resolution 且 resolution_id 非空。terminal receipt/domain、own-guard/recovery 状态与 wrapper flags 的跨 record 一致性由本 Protocol 强制验证，即使 JSON Schema 无法表达“两个字段相等”也不得省略。
+Wrapper MUST 先解析合法 JSON（包括非零退出），核对 schema_version、实际 process exit 与 JSON exit_code；无 JSON、未知版本/枚举或二者不一致均 fail_closed。旧 JSON 不强套新 schema；future error_code 必须显式 versioned contract change。
+
+1. error_code 非空使用唯一表；exit=1/2/3/5/70 必须有对应 error_code。null 只允许 exit=0 或 4；exit=4 必须 review_required 或 requires_recovery，并路由 recover/review/reconcile。error_code=internal_error 不得被 wrapper 当可恢复的已识别 transaction error。
+2. requires_recovery、review_required、workspace_observation.review_required 或 needs_recovery/needs_workspace_review/needs_review/resolution lane 任一成立，write_authority_granted=false，禁止 normal_handoff/retry_same_request；严重错误的 fail_closed 优先，否则进入显式 recover/review lane（exit=0 的成功只读观察也适用）。无具体错误的 released_to_reconciling 固定 exit=4/routing=reconcile，并设置 review_required=true；有具体错误时按表优先（例如 unexpected/70/fail_closed），仍不得 normal handoff。已有历史提交不回滚。
+3. queried/replayed 只读历史结果永不授予普通写权限，clean query/replay 路由 no_action；残余 guard/cleanup/index/handoff responsibility 按前项分流。不得因为历史 released_to_running_handoff 就启动新的 normal handoff。
+4. normal_handoff 只用于本轮 started/resumed 完成的 released_to_running_handoff，exit=0、terminal committed、无 review/recovery、own guard absent 且所有 post-terminal responsibility 已 terminal。receipt 不授予下一轮写权限，仍需正式 claim/assert-owner。
+5. routing=retry_same_request 仅允许 state_busy 的 bounded same-request re-dispatch，不改变 ID/digest，不创建替代 request，不绕过 fresh authority/lookup/Effect/workspace/storage gates；查询 busy（call_disposition=queried）只重查。exact not-found 的 caller 如需首次 dispatch，必须另行在 state lock 内完整查重并通过所有 gates。idempotency_conflict、unknown/incomplete、query existing operation 不进入盲目 retry。
+
+任何非零 exit、queried/replayed、recover/review/reconcile/fail_closed/no_action/retry_same_request routing、transaction freeze 都不得授予普通写权限。write_authority_granted=true 仍要求 credential_authenticated=true、authorization.state=normal 和 fresh capability+lease+generation+无 freeze 的证明；refresh_authority 只是后续动作提示，不是权限。terminal receipt/domain、own-guard/recovery、存在性和 wrapper flags 的跨 record 一致性必须显式验证，不能因 schema 无法表达跨 record equality 而省略。

@@ -12,7 +12,7 @@
 | test_b0_04_guard_cas_and_freeze | 4 | 全量 CAS；revision +1；stale op 不碰 successor |
 | test_b0_05_request_persist_before_dispatch | 5 | dispatch 前 caller durable；同 ID 改 digest conflict |
 | test_b0_06_lookup_coverage_and_repair | 6 | direct locator 不依赖 index；partial/unknown 不得 not-found |
-| test_b0_07_result_exit_wrapper_matrix | 7 | schema + exit 0/2/3/4/5；非零 JSON 仍解析 |
+| test_b0_07_result_exit_wrapper_matrix | 7 | Protocol §12 唯一映射 + exit 0/1/2/3/4/5/70；非零 JSON 仍解析；有界可执行入口见 validation/README.md |
 | test_b0_08_workspace_fingerprint_components | 8 | HEAD/index/dirty/untracked/rename/symlink/stat/submodule 漂移均检测 |
 | test_b0_09_resolution_activation_and_replay | 9 | 激活前 original；激活后只 resolution；response-loss 同 identity |
 | test_b0_10_effect_gate_target_totality | 10 | proposed-state gate；所有 target disposition 完整才激活 |
@@ -96,7 +96,7 @@
 
 ### C.1 Universal count / identity assertions
 
-- blocking preflight、state_busy、identity/auth/idempotency conflict：business_write_count=0；formal_operation_count=0。
+- blocking preflight、state_busy、identity/auth/idempotency conflict：本轮 business_write_count=0；本轮新建 formal_operation_count=0，不代表历史 operation 不存在；present 时保留既有 operation identity。
 - candidate 已发布后 response-loss/retry：相同 request 只能观察/恢复同一个 operation_id；不得增加 formal_operation_count。
 - terminal receipt 已存在：业务 replay 的 business_write_count=0；同 digest 返回同 receipt identity，不同 digest fail closed。
 - guard CAS stale：stale actor 的 business_write_count=0，successor guard_revision/identity 不变。
@@ -145,6 +145,8 @@
 - 以上拒绝都发生在第一笔 resolution business write 前。
 
 ## E. Gate B0 Review Checklist
+
+本轮 topic 7 的 stdlib-only 有界回归见 [validation/README.md](validation/README.md)。它检查实际旧 constants/ContinuationError/Busy、ADR/Protocol/schema 映射、引用与明确的公共结果语义正反例；不是完整 Draft 2020-12 实例验证器、生产 wrapper 或 Phase B 实现。其通过不能替代下面的完整 Gate review。
 
 Fresh-context read-only Reviewer 只有在以下全部满足时可给出 PASS：
 

@@ -14,6 +14,7 @@
     "call_disposition",
     "routing",
     "formal_operation_created",
+    "operation_existence",
     "operation",
     "historical_result",
     "transaction",
@@ -37,7 +38,7 @@
         {"type": "null"}
       ]
     },
-    "exit_code": {"enum": [0, 2, 3, 4, 5]},
+    "exit_code": {"enum": [0, 1, 2, 3, 4, 5, 70]},
     "review_required": {"type": "boolean"},
     "call_disposition": {
       "enum": ["started", "resumed", "replayed", "queried", "preflight_rejected", "conflict"]
@@ -55,6 +56,7 @@
       ]
     },
     "formal_operation_created": {"type": "boolean"},
+    "operation_existence": {"enum": ["present", "absent", "unknown"]},
     "operation": {
       "type": "object",
       "additionalProperties": false,
@@ -218,12 +220,15 @@
   },
   "allOf": [
     {
-      "if": {"properties": {"formal_operation_created": {"const": false}}},
+      "if": {"properties": {"historical_result": {"properties": {"terminal_outcome": {"enum": ["committed", "aborted"]}}}}},
+      "then": {"properties": {"operation_existence": {"const": "present"}}}
+    },
+    {
+      "if": {"properties": {"operation_existence": {"enum": ["absent", "unknown"]}}},
       "then": {
         "properties": {
           "operation": {
             "properties": {
-              "operation_id": {"type": "null"},
               "operation_state": {"const": "none"},
               "active_plan_kind": {"type": "null"},
               "active_plan_digest": {"type": "null"},
@@ -234,7 +239,7 @@
       }
     },
     {
-      "if": {"properties": {"formal_operation_created": {"const": true}}},
+      "if": {"properties": {"operation_existence": {"const": "present"}}},
       "then": {
         "properties": {
           "operation": {
@@ -365,28 +370,65 @@
       "then": {"properties": {"ok": {"const": true}, "error_code": {"type": "null"}}}
     },
     {
-      "if": {"properties": {"exit_code": {"enum": [2, 3, 4, 5]}}},
+      "if": {"properties": {"exit_code": {"enum": [1, 2, 3, 4, 5, 70]}}},
       "then": {"properties": {"ok": {"const": false}}}
     },
     {
-      "if": {"properties": {"error_code": {"enum": ["preflight_rejected", "state_busy", "operation_not_found"]}}},
-      "then": {"properties": {"exit_code": {"const": 2}, "routing": {"const": "retry_same_request"}}}
+      "if": {"properties": {"error_code": {"enum": ["check_failed"]}}},
+      "then": {"properties": {"exit_code": {"const": 1}, "routing": {"const": "fail_closed"}}}
     },
     {
-      "if": {"properties": {"error_code": {"enum": ["identity_conflict", "authorization_required", "idempotency_conflict", "transaction_guard_changed", "resolution_plan_incomplete"]}}},
+      "if": {"properties": {"error_code": {"enum": ["input_invalid", "request_invalid", "idempotency_conflict", "resolution_plan_incomplete"]}}},
+      "then": {"properties": {"exit_code": {"const": 2}, "routing": {"const": "fail_closed"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["operation_not_found"]}}},
+      "then": {"properties": {"exit_code": {"const": 2}, "routing": {"const": "no_action"}, "call_disposition": {"const": "queried"}, "operation_existence": {"const": "absent"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["identity_conflict"]}}},
+      "then": {"properties": {"exit_code": {"const": 2}, "routing": {"const": "refresh_authority"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["preflight_rejected"]}}},
+      "then": {"properties": {"exit_code": {"const": 3}, "routing": {"const": "no_action"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["state_busy"]}}},
+      "then": {"properties": {"exit_code": {"const": 3}, "routing": {"const": "retry_same_request"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["authorization_required", "transaction_guard_changed"]}}},
       "then": {"properties": {"exit_code": {"const": 3}, "routing": {"const": "refresh_authority"}}}
     },
     {
-      "if": {"properties": {"error_code": {"enum": ["operation_lookup_incomplete", "candidate_scan_limit_exceeded", "blocked_by_effect", "blocked_by_workspace", "transaction_restricted"]}}},
-      "then": {"properties": {"exit_code": {"const": 4}}}
+      "if": {"properties": {"error_code": {"enum": ["authority_evidence_invalid", "capability_store_unprotected", "storage_capacity_unknown"]}}},
+      "then": {"properties": {"exit_code": {"const": 3}, "routing": {"const": "fail_closed"}}}
     },
     {
-      "if": {"properties": {"error_code": {"enum": ["storage_capacity_unknown", "durability_unsupported", "capability_store_unprotected", "authority_evidence_invalid", "package_invalid", "transaction_corrupt", "internal_error"]}}},
+      "if": {"properties": {"error_code": {"enum": ["operation_lookup_incomplete", "candidate_scan_limit_exceeded", "blocked_by_effect", "blocked_by_workspace"]}}},
+      "then": {"properties": {"exit_code": {"const": 4}, "routing": {"const": "review"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["transaction_restricted"]}}},
+      "then": {"properties": {"exit_code": {"const": 4}, "routing": {"enum": ["recover", "review"]}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["durability_unsupported", "package_invalid", "transaction_corrupt"]}}},
       "then": {"properties": {"exit_code": {"const": 5}, "routing": {"const": "fail_closed"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["internal_error"]}}},
+      "then": {"properties": {"exit_code": {"const": 70}, "routing": {"const": "fail_closed"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"type": "null"}}},
+      "then": {"properties": {"exit_code": {"enum": [0, 4]}}}
     },
     {
       "if": {"properties": {"exit_code": {"const": 4}}},
       "then": {
+        "properties": {"routing": {"enum": ["recover", "review", "reconcile"]}},
         "anyOf": [
           {"properties": {"review_required": {"const": true}}},
           {"properties": {"transaction": {"properties": {"requires_recovery": {"const": true}}}}}
@@ -396,6 +438,7 @@
     {
       "if": {
         "properties": {
+          "error_code": {"type": "null"},
           "historical_result": {
             "properties": {"domain_outcome": {"const": "released_to_reconciling"}}
           }
@@ -405,9 +448,60 @@
         "properties": {
           "exit_code": {"const": 4},
           "ok": {"const": false},
-          "routing": {"const": "reconcile"}
+          "routing": {"const": "reconcile"},
+          "review_required": {"const": true}
         }
       }
+    },
+    {
+      "if": {"properties": {"call_disposition": {"const": "started"}}},
+      "then": {"properties": {"formal_operation_created": {"const": true}, "operation_existence": {"const": "present"}}}
+    },
+    {
+      "if": {"properties": {"call_disposition": {"enum": ["resumed", "replayed", "queried", "preflight_rejected", "conflict"]}}},
+      "then": {"properties": {"formal_operation_created": {"const": false}}}
+    },
+    {
+      "if": {"properties": {"call_disposition": {"enum": ["resumed", "replayed"]}}},
+      "then": {"properties": {"operation_existence": {"const": "present"}}}
+    },
+    {
+      "if": {"properties": {"error_code": {"enum": ["operation_lookup_incomplete"]}}},
+      "then": {"properties": {"operation_existence": {"const": "unknown"}, "call_disposition": {"const": "queried"}}}
+    },
+    {
+      "if": {
+        "anyOf": [
+          {"properties": {"review_required": {"const": true}}},
+          {"properties": {"workspace_observation": {"properties": {"review_required": {"const": true}}}}},
+          {"properties": {"transaction": {"properties": {"requires_recovery": {"const": true}}}}},
+          {"properties": {"operation": {"properties": {"operation_state": {"enum": ["needs_recovery", "needs_workspace_review", "needs_review", "resolution_candidate", "resolution_prepared", "resolution_committing"]}}}}}
+        ]
+      },
+      "then": {"properties": {"routing": {"enum": ["recover", "review", "reconcile", "fail_closed"]}, "authorization": {"properties": {"write_authority_granted": {"const": false}}}}}
+    },
+    {
+      "if": {
+        "anyOf": [
+          {"properties": {"exit_code": {"enum": [1, 2, 3, 4, 5, 70]}}},
+          {"properties": {"call_disposition": {"enum": ["queried", "replayed"]}}},
+          {"properties": {"routing": {"enum": ["retry_same_request", "refresh_authority", "recover", "review", "reconcile", "fail_closed", "no_action"]}}},
+          {"properties": {"transaction": {"properties": {"guard_state": {"not": {"const": "none"}}}}}}
+        ]
+      },
+      "then": {"properties": {"authorization": {"properties": {"write_authority_granted": {"const": false}}}}}
+    },
+    {
+      "if": {"properties": {"call_disposition": {"enum": ["queried", "replayed"]}, "exit_code": {"const": 0}, "review_required": {"const": false}, "transaction": {"properties": {"requires_recovery": {"const": false}}}, "workspace_observation": {"properties": {"review_required": {"const": false}}}, "operation": {"properties": {"operation_state": {"enum": ["none", "candidate_published", "prepared", "committing", "committed", "aborted"]}}}}},
+      "then": {"properties": {"routing": {"const": "no_action"}}}
+    },
+    {
+      "if": {"properties": {"routing": {"const": "retry_same_request"}}},
+      "then": {"properties": {"error_code": {"const": "state_busy"}, "formal_operation_created": {"const": false}}}
+    },
+    {
+      "if": {"properties": {"routing": {"const": "normal_handoff"}}},
+      "then": {"properties": {"exit_code": {"const": 0}, "call_disposition": {"enum": ["started", "resumed"]}, "operation_existence": {"const": "present"}, "review_required": {"const": false}, "historical_result": {"properties": {"terminal_outcome": {"const": "committed"}, "domain_outcome": {"const": "released_to_running_handoff"}}}, "transaction": {"properties": {"requires_recovery": {"const": false}, "guard_state": {"const": "none"}}}, "workspace_observation": {"properties": {"review_required": {"const": false}}}}}
     }
   ]
 }

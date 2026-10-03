@@ -42,7 +42,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | transaction package | schemas/transaction-package.schema.json | immutable formal candidate identity + complete classified target manifest + plan/effect/workspace refs |
 | transaction guard | schemas/transaction-guard.schema.json | current task mutation gate + active plan pointer |
 | terminal receipt | schemas/terminal-receipt.schema.json | immutable historical terminal authority |
-| public result | schemas/operation-result.schema.json | CLI/wrapper contract |
+| public result | schemas/operation-result.schema.json | CLI/wrapper contract；error/exit/routing 唯一权威见 Protocol §12 |
 | receipt index | schemas/receipt-index.schema.json | rebuildable lookup cache；不是历史 authority |
 | migration | schemas/migration.schema.json | v1→v2 durable migration state/receipt identity |
 | resolution plan | schemas/resolution-plan.schema.json | exact approved resolution target dispositions / blobs |
@@ -102,7 +102,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 5. resolution activation 后 guard active plan 永不回退 original。
 6. cleanup identity 必须精确绑定原 operation/lease/generation，不能批量清 successor。
 7. raw credential、token、owner-context secret 禁止出现在 package/request/receipt/snapshot/log schema 字段。
-8. caller request 在 dispatch 前必须同时持久化 task_id、request locator 与 deterministic operation_id；formal operation 是否已经创建由服务端结果单独报告。
+8. caller request 在 dispatch 前必须同时持久化 task_id、request locator 与 deterministic operation_id；formal_operation_created 仅报告本轮新建，operation_existence=present/absent/unknown 独立报告 authoritative 存在性；queried/replayed/resumed 为 false 时仍可 present 并保留 operation。
 9. transaction package 的 targets 必须覆盖完整 original business write-set；任何 unknown/unsupported classification、unsafe path 或 target omission 都在 guard publish 前 fail closed。
 10. resolution authority 只有在 trust_root + verification_method + evidence_digest + credential binding 全部验证后才具有权限语义；authority_digest 只证明 canonical record identity，不证明 issuer authenticity。
 11. commit_started 一旦 durable 发布不可回退；任何由 committing 派生的 recovery state 均继承该事实，普通 abort 永久不再 eligible。
@@ -157,3 +157,5 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
 - Schema 版本升级必须显式 migration；不得 silently reinterpret 旧 payload。
 - control-v2 使用独立 schema_version=acf.continuation.control.v2，旧 binary 必须在任何 mutation 前拒绝未知 schema。
 - schemas 使用 JSON Schema 2020-12；相对 ref 必须可在离线 checkout 内解析。
+- Proposed 的 operation-result.v1 尚未发布；本修复补足候选字段和枚举，不重新解释旧 CLI JSON。退出码 1/2/3/70 保持兼容，4/5 仅用于 Protocol §12 明确识别的新 v2 recovery/durability；unexpected=internal_error/70。
+- validation/contract_regression.py 只做 stdlib-only 结构与明确语义检查，不提供完整 Draft 2020-12 实例验证；当前未安装 jsonschema，完整实例验证仍待后续专门验收。

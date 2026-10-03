@@ -91,6 +91,9 @@
     },
     "error_code": {
       "enum": [
+        "check_failed",
+        "input_invalid",
+        "request_invalid",
         "preflight_rejected",
         "state_busy",
         "operation_not_found",

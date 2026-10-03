@@ -34,7 +34,7 @@
 
 | ID | 标题 | 状态 | 摘要 | 需要确认的问题 |
 |---|---|---|---|---|
-| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | Gate B0 正式合同候选已落盘；fresh-context 独立 Reviewer PASS 前不得视为冻结通过，也不得进入 Phase B/C。 | 17 项合同、Schema/Protocol/Test Contract 与 deterministic counterexamples 是否全部闭合。 |
+| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Proposed | Gate B0 正式合同候选已落盘；本轮补足公共 exit/JSON/wrapper 兼容合同及有界 regression，具体映射唯一引用 Protocol §12；独立 Reviewer PASS 前不得视为冻结通过或进入 Phase B/C。 | 17 项完整合同与独立 Gate review 仍待验收；有界 regression 不替代完整 Schema/运行时证明。 |
 
 ---
 
