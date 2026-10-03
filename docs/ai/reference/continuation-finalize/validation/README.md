@@ -16,7 +16,7 @@ $LASTEXITCODE
 - 所有本目录 schema 的 JSON 解析、离线相对 `$ref`/JSON pointer、required/enums 去重与字段结构检查；对公共 schema 的存在性、调用新建计数、查询、非零状态、权限隔离和 reconciling 关键条件作固定结构断言。
 - 公共结果的固定**语义投影**正反例：既有 committed/aborted query/replay、本轮 false + 历史 present、exact absence/unknown、idempotency conflict、非零可解析 JSON、exit=0 review/recovery 无写权限、正常 handoff、reconciling 和 unexpected/70。投影不是完整 result 实例；它测试规范 oracle，不证明生产 wrapper 或事务行为。
 - 内存中重新引入 2/3 错误映射的 mutation 必须被断言拒绝。
-- public 复审 H1/H2：保留完整 recovery/error evidence，断言实际 schema routing 条款交集与非 4 错误 fail_closed 优先级；正常 busy 仍可 retry。受限 indeterminate/null + internal_error/70 表达本轮发布效果未知，保留已证明历史结果。复审记录见 [Public_Review_Resolution.md](Public_Review_Resolution.md)。当前正控 18 tests，包含 exit4 recover/review、queried/replayed 零写与 resolution_candidate 原 plan/null resolution 的回归。
+- public 复审 H1/H2：保留完整 recovery/error evidence，断言实际 schema routing 条款交集与非 4 错误 fail_closed 优先级；正常 busy 仍可 retry。受限 indeterminate/null + internal_error/70 表达本轮发布效果未知，保留已证明历史结果。复审记录见 [Public_Review_Resolution.md](Public_Review_Resolution.md)。当前正控 19 tests，另覆盖 historical/receipt terminal-only domain outcome。
 
 新 H1/H2 的 focused baseline 负控使用 migration 已提交、public 尚未修复的 HEAD（避免把新增 migration schema 的不存在混入该负控）：
 
@@ -64,7 +64,7 @@ uv run python docs/ai/reference/continuation-finalize/validation/closure_contrac
 uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py --baseline-ref 037fe213f219d3f4af1dd00e6e9d54762f1a485e
 ```
 
-当前正控预期 15 tests / exit=0；037fe21 历史只读负控覆盖原九项缺陷，后续新增断言也会失败，不 checkout、不删除 WIP。23 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 30 concrete schemas + common defs / 233 instances + 5 copy assertions + 3 probes；不替代其余跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
+当前正控预期 16 tests / exit=0；037fe21 历史只读负控覆盖原九项缺陷，eca72cab followup-only 负控捕获 guard/cleanup 两项，普通 abort transition assertion 检查新限制；不 checkout、不删除 WIP。23 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 30 concrete schemas + common defs / 241 instances + 5 copy assertions + 3 probes；不替代其余跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
 
 ## Migration config authority recovery
 

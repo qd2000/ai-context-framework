@@ -53,7 +53,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 
 | record | schema | authority / purpose |
 |---|---|---|
-| shared types | schemas/common.schema.json | ID、digest、state 枚举 |
+| shared types | schemas/common.schema.json | ID、digest、state 与分离的运行期/terminal domain-outcome 枚举 |
 | handoff checkpoint | schemas/checkpoint-payload.schema.json | complete typed checkpoint input；嵌入 request 而不是另行提交 |
 | guard publication | schemas/guard-publication.schema.json | candidate marker 的 never-published positive proof 与 guard lineage |
 | control v2 | schemas/control-v2.schema.json | protocol/migration enablement；必须与 v1 不兼容 |
@@ -79,6 +79,8 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | workspace fingerprint | schemas/workspace-fingerprint.schema.json | stable workspace sample components + fingerprint digest |
 | storage reservation | schemas/reservation.schema.json | durable preflight/operation-owned capacity reservation |
 | reservation ledger | schemas/reservation-ledger.schema.json | task-level capacity CAS authority / aggregate accounting |
+
+common.domain_outcome 可描述运行中的 blocker；terminal-receipt 与 operation-result.historical_result 只引用 common.terminal_domain_outcome，其精确集合为 released_to_running_handoff、released_to_reconciling、owner_authorized_abort、abandoned_before_guard、resolution_restored_original_before。blocked_by_effect、blocked_by_workspace 与 identity_drift 不是 terminal history。
 
 ## Digest Projections
 
@@ -186,7 +188,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 ```
 <!-- MIGRATION:DIGEST-PROJECTIONS:END -->
 
-mapping v1 将 control-v1 中恰好 17 个 semantic config 字段逐字段映射到 config-v2 同名字段；独立 runtime_field_mappings 将可选 source generation 原值映射至 control-v2.preserved_generation，source field 缺失时仅在 target 取显式常量 0，且不得改写原始 source snapshot。timing_profile 的 standard/long-running/custom/legacy 均按原值保存。额外绑定 migration/task identity、snapshot digest/locator、source digests 与 mapping version/digest。mapping descriptor 的完整 canonical bytes 计算 mapping_digest。config content digest 在 source 和 target 上使用同一 domain+字段次序，任何缺失、额外或不同字段均在 M2 前进入 needs_review。
+mapping v1 将 control-v1 中恰好 17 个 semantic config 字段逐字段映射到 config-v2 同名字段；独立 runtime_field_mappings 将可选 source generation 原值映射至 control-v2.preserved_generation，source field 缺失时仅在 target 取显式常量 0，且不得改写原始 source snapshot。timing_profile 的 standard/long-running/custom/legacy 均按原值保存，migration-config-v2.schema.json 四值均接受；legacy 正向 source→target fixture 固定于 migration-config-v2.cases.json。额外绑定 migration/task identity、snapshot digest/locator、source digests 与 mapping version/digest。mapping descriptor 的完整 canonical bytes 计算 mapping_digest。config content digest 在 source 和 target 上使用同一 domain+字段次序，任何缺失、额外或不同字段均在 M2 前进入 needs_review。
 
 source-control artifact 固定位于 task-local `migration/source-control.json`；v2 config authority 固定位于 `config-v2.json`。control-v2、migration intent、staged/final receipt 必须交叉绑定这两个 locator 与 digest。final receipt 从已验证 staged receipt 派生：复制除 staged schema_version、staged_receipt_digest、published_at 外的全部 typed 字段；将 schema_version 改为 acf.continuation.migration-receipt.v1，加入验证后的 staged_receipt_digest，计算最终 receipt_digest，再冻结首次 publish 的 published_at。final receipt 没有 state/revision/control.record_digest/intent.record_digest，也没有 final control 的 migration_receipt_digest。
 

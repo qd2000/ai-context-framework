@@ -28,7 +28,7 @@
     "bootstrap_head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
     "workstream_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
     "work_selection_mode": {"enum": ["mission_wide", "authority_cursor_locked"]},
-    "timing_profile": {"enum": ["standard", "long-running", "custom"]},
+    "timing_profile": {"enum": ["standard", "long-running", "custom", "legacy"]},
     "interval_minutes": {"type": "integer", "minimum": 1},
     "lease_ttl_minutes": {"type": "integer", "minimum": 1, "maximum": 1440},
     "renew_interval_minutes": {"type": "integer", "minimum": 1},

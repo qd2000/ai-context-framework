@@ -16,6 +16,7 @@
     "active_plan_kind",
     "terminal_outcome",
     "domain_outcome",
+    "terminal_domain_outcome",
     "transaction_integrity",
     "cleanup_state",
     "durability_level",
@@ -57,6 +58,9 @@
     },
     "domain_outcome": {
       "$ref": "../../schemas/common.schema.json#/$defs/domain_outcome"
+    },
+    "terminal_domain_outcome": {
+      "$ref": "../../schemas/common.schema.json#/$defs/terminal_domain_outcome"
     },
     "transaction_integrity": {
       "$ref": "../../schemas/common.schema.json#/$defs/transaction_integrity"

@@ -578,11 +578,27 @@ class ClosureRegression(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 consistent(pkg, receipt, dict(cleanup, **{field: value}))
 
+    def test_16_ordinary_abort_transition_edges(self):
+        text = read(BASE + "Protocol_State_Machine.md")
+        matrix = text.split("### 1.1 Frozen transition table", 1)[1].split("## 2. Guard CAS", 1)[0]
+        transitions = {}
+        for line in matrix.splitlines():
+            if not line.startswith("| ") or line.startswith("| from") or line.startswith("|---"):
+                continue
+            state, allowed = [cell.strip() for cell in line.strip("|").split("|", 1)]
+            transitions[state] = [item.strip() for item in allowed.split("、")]
+        self.assertIn("aborted*", transitions["prepared"])
+        self.assertIn("aborted*", transitions["candidate_published"])
+        self.assertIn("aborted**", transitions["resolution_committing"])
+        self.assertNotIn("aborted*", transitions["needs_recovery"], "P1: recovery state exposes ordinary abort")
+        self.assertNotIn("aborted*", transitions["needs_review"], "P1: review state exposes ordinary abort")
+
     def test_12_activated_resolution_review_recovery_reachability(self):
         text = read(BASE + "Protocol_State_Machine.md")
         review_row = next(line for line in text.splitlines() if line.startswith("| needs_review |"))
-        for state in ("resolution_candidate", "resolution_prepared", "resolution_committing", "aborted*"):
+        for state in ("resolution_candidate", "resolution_prepared", "resolution_committing"):
             self.assertIn(state, review_row)
+        self.assertNotIn("aborted*", review_row)
         required = (
             "active_plan_kind=resolution 时禁止进入 `resolution_candidate`",
             "`commit_started=false` 时可 `needs_review→resolution_prepared`",

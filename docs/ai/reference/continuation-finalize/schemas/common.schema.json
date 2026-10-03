@@ -96,6 +96,15 @@
         "identity_drift"
       ]
     },
+    "terminal_domain_outcome": {
+      "enum": [
+        "released_to_running_handoff",
+        "released_to_reconciling",
+        "owner_authorized_abort",
+        "abandoned_before_guard",
+        "resolution_restored_original_before"
+      ]
+    },
     "transaction_integrity": {
       "enum": [
         "not_applicable",

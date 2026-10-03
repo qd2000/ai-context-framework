@@ -22,7 +22,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -46,7 +47,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -70,7 +72,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -94,7 +97,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -118,7 +122,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -142,7 +147,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -166,7 +172,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -190,7 +197,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -214,7 +222,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -238,7 +247,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -262,7 +272,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -286,7 +297,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -310,7 +322,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -334,7 +347,8 @@
         "transaction_integrity": "undeclared",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -358,7 +372,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "undeclared",
         "durability_level": "P",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -382,7 +397,8 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "undeclared",
-        "error_code": "state_busy"
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
     },
     {
@@ -406,8 +422,34 @@
         "transaction_integrity": "all_before",
         "cleanup_state": "pending",
         "durability_level": "P",
-        "error_code": "undeclared"
+        "error_code": "undeclared",
+        "terminal_domain_outcome": "owner_authorized_abort"
       }
+    },
+    {
+      "name": "invalid-terminal_domain_outcome",
+      "expected_valid": false,
+      "rationale": "shared terminal-only domain enum must reject a live blocker outcome.",
+      "instance": {
+        "call_disposition": "queried",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "identity": "task-1",
+        "safe_identity": "task-1",
+        "safe_locator": "transactions/op-1/plan.json",
+        "logical_target": "state.json",
+        "timestamp": "2026-10-03T09:00:00Z",
+        "operation_state": "needs_recovery",
+        "guard_state": "prepared",
+        "active_plan_kind": "original",
+        "terminal_outcome": "committed",
+        "domain_outcome": "released_to_reconciling",
+        "transaction_integrity": "all_before",
+        "cleanup_state": "pending",
+        "durability_level": "P",
+        "error_code": "state_busy",
+        "terminal_domain_outcome": "blocked_by_effect"
+      },
+      "target": "terminal_domain_outcome"
     }
   ]
 }

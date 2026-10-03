@@ -668,6 +668,7 @@ class MigrationContractRegression(unittest.TestCase):
         target_spec = SPECS["target_config_digest"]
         self.assertEqual(set(target_spec["fields"] + target_spec["target_excluded"]), set(target_config["properties"]))
         self.assertEqual(set(target_spec["fields"] + target_spec["target_excluded"]), set(target_config["required"]))
+        self.assertEqual(target_config["properties"]["timing_profile"]["enum"], ["standard", "long-running", "custom", "legacy"])
         self.assertEqual(schema("migration-config-v2")["properties"]["config_state"]["enum"], ["staged", "enabled"])
         self.assertEqual(schema("migration-config-v2")["allOf"], [
             {"if": {"properties": {"config_state": {"const": "staged"}}}, "then": {"properties": {"revision": {"const": 1}}}},
@@ -829,6 +830,15 @@ class MigrationContractRegression(unittest.TestCase):
         legacy.pop("generation")
         legacy_snapshot = make_snapshot(legacy, migration_id="mig-legacy", task_instance_id="task-legacy")
         legacy_config = make_config(legacy_snapshot)
+        fixture_bundle = json.loads(read(BASE + "validation/schema-instances/migration-config-v2.cases.json", current=True))
+        mapped_case = next(case for case in fixture_bundle["cases"] if case["name"] == "valid-legacy-timing-profile-mapped-from-v1")
+        source_fixture, target_fixture = mapped_case["mapping_source_control"], mapped_case["instance"]
+        self.assertEqual(source_fixture["timing_profile"], "legacy")
+        self.assertEqual(mapped_values(source_fixture), {field: target_fixture[field] for field in CONFIG_FIELDS})
+        self.assertEqual(target_fixture["timing_profile"], "legacy")
+        self.assertEqual(digest("source_config_projection_digest", source_fixture), target_fixture["source_config_projection_digest"])
+        self.assertEqual(digest("target_config_digest", {field: target_fixture[field] for field in CONFIG_FIELDS}), target_fixture["target_config_digest"])
+        self.assertEqual(target_fixture["source_config_projection_digest"], target_fixture["target_config_digest"])
         legacy_control = make_control(legacy_snapshot, legacy_config)
         self.assertEqual(legacy_control["preserved_generation"], 0)
         self.assertNotIn("generation", legacy_snapshot["source_control"])

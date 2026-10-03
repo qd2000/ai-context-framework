@@ -17,16 +17,16 @@
 | candidate_published | prepared、aborted*、needs_review |
 | prepared | committing、aborted*、needs_recovery、needs_workspace_review、resolution_candidate、needs_review |
 | committing | committed、needs_recovery、needs_workspace_review、resolution_candidate、needs_review |
-| needs_recovery | committing、aborted*、needs_workspace_review、resolution_candidate、needs_review |
+| needs_recovery | committing、needs_workspace_review、resolution_candidate、needs_review |
 | needs_workspace_review | resolution_candidate、needs_review |
 | resolution_candidate | resolution_prepared、needs_review |
 | resolution_prepared | resolution_committing、needs_review |
 | resolution_committing | committed、aborted**、needs_review |
-| needs_review | resolution_candidate、resolution_prepared、resolution_committing、aborted* |
+| needs_review | resolution_candidate、resolution_prepared、resolution_committing |
 | committed | 无；terminal |
 | aborted | 无；terminal |
 
-* owner-authenticated ordinary aborted 只在 durable guard 明确 commit_started=false 时允许；任何从 commit_started=true 状态派生的 needs_recovery/needs_review 均禁止使用该边。candidate_published 的 guard 前 abandon 是另一条独立终态路径，必须满足本节的 durable not_attempted publication proof。
+* 表中 prepared→aborted* 仅是 owner-authenticated ordinary abort，且要求 durable guard 的 active_plan_kind=original、commit_started=false；candidate_published→aborted* 是独立的 guard 前 abandon，必须满足本节 durable not_attempted publication proof。needs_recovery 与 needs_review 没有 ordinary abort 边；只能先按上表恢复到 eligible transition，不能借 state label 代替其证明。
 
 ** resolution_committing→aborted 只表示已验证的 restore_original_before resolution 终态，必须 all-before、effective_plan_kind=resolution、resolution authority/plan digest 精确匹配；它不是普通 owner abort。
 
@@ -356,6 +356,7 @@ Windows 无通用可依赖的 parent-directory fsync 语义，因此 P 声明只
 - operation_not_found 要求 queried + absent；operation_lookup_incomplete 要求 queried + unknown。idempotency_conflict 不因本轮零新建而清空已有 operation，若已定位原 operation 则 present。
 - `call_disposition=queried` 与 `replayed` 都是严格只读 historical observations：`changed_files=[]` 且 `runtime_changed_files=[]`，成功与失败结果均如此；`planned_runtime_changes` 仅为诊断计划，不得投射为实际写入。replay 只重用 immutable receipt/原 bytes，不修复 index、清 guard、推进 cleanup 或重做业务。
 - ok 只报告本轮调用完成情况：exit=0 时 true，其他 exit 时 false。historical_result.business_committed 只报告已有 immutable receipt 证明的业务提交；无 terminal receipt 时 false 表示未证明 committed，不能证明未发生部分写。queried/replayed 可 exit=0、ok=true，且历史 committed/aborted 分别为 true/false，绝不重做历史业务。
+- terminal-receipt.domain_outcome 与 operation-result.historical_result.domain_outcome MUST 使用 common.terminal_domain_outcome。blocked_by_effect、blocked_by_workspace、identity_drift 是非终态 blocker/observation，只能表达在对应 live/error 字段，不得作为已完成历史结果或 terminal receipt。
 
 ### 12.2 Wrapper precedence 与权限
 

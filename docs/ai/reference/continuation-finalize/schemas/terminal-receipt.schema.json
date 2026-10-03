@@ -39,7 +39,7 @@
     "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "terminal_outcome": {"$ref": "common.schema.json#/$defs/terminal_outcome"},
     "business_committed": {"type": "boolean"},
-    "domain_outcome": {"$ref": "common.schema.json#/$defs/domain_outcome"},
+    "domain_outcome": {"$ref": "common.schema.json#/$defs/terminal_domain_outcome"},
     "original_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "effective_plan_kind": {"$ref": "common.schema.json#/$defs/active_plan_kind"},
     "effective_plan_digest": {"$ref": "common.schema.json#/$defs/digest"},

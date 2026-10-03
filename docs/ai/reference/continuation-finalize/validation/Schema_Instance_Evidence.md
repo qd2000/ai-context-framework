@@ -105,3 +105,9 @@ fixtures 中的 digest/signature/base64 为固定结构值；schema-valid 不等
 | `uv run acf workstream guard WS027 --files <31 explicit contract/schema/validation paths> --json` | 31 files all in scope；无 conflict、violation、out-of-scope 或 unattributed dirty file / exit=0 |
 
 这些结果验证 schema 具体实例、固定 digest vectors 与合同 oracle；不证明真实文件系统 CAS/create-if-absent、crash recovery、Windows durability、旧 binary 隔离或 Phase B/C runtime 实现。
+
+## f18d4e7 后三项 P1 收口
+
+基于 `f18d4e726daa965392798620b2de1d77a8278fb1` 的有界补充：migration-config-v2 把 source 的 `timing_profile=legacy` 原值作为正向映射夹具，并由 migration regression 核对17字段同名映射与 source/target config digest 相等；terminal receipt 与 public historical result 改为只接受五项 terminal_domain_outcome，分别加入 blocked_by_effect、blocked_by_workspace、identity_drift 反例；transition table 删除 needs_recovery→aborted* 和 needs_review→aborted*，closure regression 验证 prepared owner abort、candidate abandon 和 resolution_committing abort 的其他专用边仍在。common shared-def probe 与独立实例同步新增 enum。
+
+本轮 PowerShell 7 Test-Json 覆盖30 concrete schemas、common shared defs、241 instances、5 copy assertions、3 dialect probes；migration 11 tests、closure 16 tests、public 19 tests、strict ACF 与显式文件 guard 均需以本次执行结果为准。它们仍是静态合同/实例证据，不证明实际 migration、receipt publish/recovery 或 runtime transition 执行。

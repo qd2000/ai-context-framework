@@ -382,6 +382,21 @@ class ContractRegression(unittest.TestCase):
         self.assertEqual(output(p(exit_code={"const": 4}))["properties"]["routing"], {"enum": ["recover", "review", "reconcile"]})
         self.assertEqual(output(p(routing={"const": "retry_same_request"})), p(error_code={"const": "state_busy"}, formal_operation_created={"const": False}))
 
+    def test_terminal_receipt_domains_exclude_blockers(self):
+        common = json.loads(read(BASE + "schemas/common.schema.json"))
+        terminal = common["$defs"]["terminal_domain_outcome"]["enum"]
+        self.assertEqual(terminal, ["released_to_running_handoff", "released_to_reconciling",
+                                    "owner_authorized_abort", "abandoned_before_guard",
+                                    "resolution_restored_original_before"])
+        self.assertTrue({"blocked_by_effect", "blocked_by_workspace", "identity_drift"} <= set(common["$defs"]["domain_outcome"]["enum"]))
+        self.assertTrue(set(terminal).isdisjoint({"blocked_by_effect", "blocked_by_workspace", "identity_drift"}))
+        receipt = json.loads(read(BASE + "schemas/terminal-receipt.schema.json"))
+        result = result_schema()
+        self.assertEqual(receipt["properties"]["domain_outcome"], {"$ref": "common.schema.json#/$defs/terminal_domain_outcome"})
+        history_domain = result["properties"]["historical_result"]["properties"]["domain_outcome"]["anyOf"]
+        self.assertIn({"$ref": "common.schema.json#/$defs/terminal_domain_outcome"}, history_domain)
+        self.assertNotIn({"$ref": "common.schema.json#/$defs/domain_outcome"}, history_domain)
+
     def test_positive_and_negative_error_routing(self):
         for code, (exit_code, routes) in EXPECTED.items():
             for route in routes:

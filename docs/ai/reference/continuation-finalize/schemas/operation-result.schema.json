@@ -273,7 +273,7 @@
         "domain_outcome": {
           "anyOf": [
             {
-              "$ref": "common.schema.json#/$defs/domain_outcome"
+              "$ref": "common.schema.json#/$defs/terminal_domain_outcome"
             },
             {
               "type": "null"
