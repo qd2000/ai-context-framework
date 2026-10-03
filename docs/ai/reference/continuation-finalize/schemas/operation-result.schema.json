@@ -1699,6 +1699,25 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "call_disposition": {
+            "const": "queried"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "changed_files": {
+            "maxItems": 0
+          },
+          "runtime_changed_files": {
+            "maxItems": 0
+          }
+        }
+      }
     }
   ]
 }

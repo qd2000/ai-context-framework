@@ -22,6 +22,7 @@
 | terminal receipt | acf.finalize.receipt.v1 |
 | receipt index | acf.finalize.receipt-index.v1 |
 | cleanup | acf.finalize.cleanup.v1 |
+| cleanup intent | acf.finalize.cleanup-intent.v1 |
 | effect contract | acf.finalize.effect-contract.v1 |
 | effect snapshot | acf.finalize.effect-snapshot.v1 |
 | control v2 | acf.finalize.control-v2.v1 |
@@ -87,7 +88,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | authority_evidence_digest | authority-evidence 中除 evidence_digest 外全部字段 |
 | effect_contract_digest | effect-contract 中除 contract_digest 外全部字段 |
 | effect_snapshot_digest | effect-snapshot 中除 snapshot_digest、sampled_at 外全部字段 |
-| cleanup_intent_digest | operation/task-instance/lease/generation/epoch + exact old owner/runner identity+digest + handoff obligation/payload digest+locator；明确排除 terminal_receipt_digest、state/revision/warning/ack/updated_at，因此与 receipt_digest 无环 |
+| cleanup_intent_digest | 下述 Closure 精确 fields/domain/excluded；package seed 与 cleanup record 使用同一扁平投影，不包含 record schema_version 或 terminal receipt |
 | migration staged_control_digest / staged_receipt_digest / final receipt_digest | 下述 Migration digest projections 的精确 fields/domain；禁止把 staged receipt 当 final receipt |
 | control-v2.record_digest / migration.record_digest | 下述 mutable record projections；用于 fresh CAS，不参与 immutable receipt identity |
 | reservation ledger digest | reservation-ledger 中除 ledger_digest、updated_at 外全部字段 |
@@ -780,6 +781,35 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "stat_only",
       "sampled_at"
     ]
+  },
+  "cleanup_intent_digest": {
+    "domain": "acf.finalize.cleanup-intent.v1",
+    "source": "cleanup.schema.json",
+    "fields": [
+      "task_instance_id",
+      "operation_id",
+      "lease_id",
+      "generation",
+      "transaction_epoch",
+      "owner_context_id",
+      "owner_context_digest",
+      "runner_id",
+      "handoff_obligation_id",
+      "handoff_payload_digest",
+      "handoff_payload_locator"
+    ],
+    "excluded": [
+      "schema_version",
+      "terminal_receipt_digest",
+      "cleanup_intent_digest",
+      "handoff_ack_digest",
+      "cleanup_revision",
+      "state",
+      "index_state",
+      "handoff_state",
+      "warning",
+      "updated_at"
+    ]
   }
 }
 ```
@@ -796,3 +826,11 @@ workspace-components 的 entries_from 只换名为 entries；entry_fields 是每
 coverage_snapshot_digest entries 按 record_locator,entry_type,operation_id 排序，必须是同一 clean authority snapshot 所有 receipts/candidates/guard 记录及 digest 的 complete bounded range；不得只覆盖 receipts。ledger_digest 中 pending_transition.desired_reservation 按 typed record 全部字段编码；reservation_digest 不含任何 ledger digest，故无反向环。gc_manifest 按 safe_locator 排序且无重复；它只准引用 heavy blobs，不能删除 immutable summary/receipt/caller identity 或业务 target。
 
 固定 canonical bytes（含 domain+NUL 的十六进制）与 SHA-256 链见 validation/closure_golden_vectors.json；stdlib regression 只重算固定 typed fixture，不是 JSON Schema 引擎或 Phase B 实现。
+
+### Cleanup seed 与 observation 的同一 intent
+
+cleanup_intent_digest = SHA-256(`acf.finalize.cleanup-intent.v1` ASCII || NUL || canonical(Closure 中同名 fields))。精确11字段均须出现，null 保留；无字段别名、默认补值或包装层。前五字段从 immutable transaction-package 顶层取得，后六字段从其 cleanup_intent_source 取得；cleanup record 中直接读取同名11字段。owner_context_digest 是唯一 owner digest，runner 仅有 runner_id；不得虚构 runner_digest。
+
+`schema_version` 明确不参与 intent 投影：package 的 acf.continuation.transaction-package.v1 与 observation 的 acf.continuation.cleanup.v1 只负责各 record shape，必须分别验证，不能当作相同 payload schema。intent 编码版本仅由固定 domain cleanup-intent.v1 标识。package/receipt/self digest、所有其他顶层 package 字段及 cleanup 的 schema_version、terminal_receipt_digest、handoff_ack_digest、cleanup_revision、state、index_state、handoff_state、warning、updated_at 均排除；receipt 绑定 intent，而 intent 不反向绑定 receipt。
+
+固定 seed→receipt→cleanup canonical bytes/SHA-256 与闭环一致性证据见 [cleanup_seed_golden.json](validation/cleanup_seed_golden.json)，由 closure regression 独立重算；任一 identity/owner/handoff 字段改变必须改变 intent，observation progress/ack/receipt/schema version 改变不改变 intent，但后者仍受各自 schema 与跨 record identity 验证。

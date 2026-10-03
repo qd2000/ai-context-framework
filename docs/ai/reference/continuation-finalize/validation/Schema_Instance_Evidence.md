@@ -75,3 +75,7 @@ fixtures 中的 digest/signature/base64 为固定结构值；schema-valid 不等
 本轮在 037fe213f219d3f4af1dd00e6e9d54762f1a485e 后同步上述七项 finding 修复：当前 25 concrete schemas、92 instances（common 仍单独为 shared defs），加3 dialect probes；上方73项和27文件是首轮历史结果，不误作当前总数。新 concrete record 为 request-payload、resolution-intent、resolution-package、lookup-authority、workspace-components，均提交完整正例与针对性反例。含 optional present artifact 的 preserve_current/no-op 正例，避免与 after-image blob 条件错误相交。
 
 已有 fixtures 同步了六 business target tuple、mixed resolution/current-before、authority unsigned-intent binding、package after/disposition、pending authority/ledger、released reservation GC 条件、public guard|none 与 terminal cleanup。首次复跑拒绝了两个意外接受的反例，原因是 draft-2020-12 的同层 items 不应用于 prefixItems 已覆盖的元素；现在每个 prefix 显式引用完整 target schema，反例保持不变，实际 Test-Json 正反控均通过。Schema/Catalog/Protocol/fixture 的这轮变化与22个 vectors 单独在 [Gate_Review_Resolution.md](Gate_Review_Resolution.md) 对齐，仍不是 runtime 或整个 Gate PASS。
+
+## eca72cab 后的有限复审补证
+
+当前 harness 为25 concrete schemas + common shared defs、156 instances、3 probes。新增64项完整静态实例分别覆盖 guard original/resolution 激活、query no-write/incomplete、migration 各 staging digest/null、control activating、aborted resolution receipt、三种 resolution mode、present-before 缺 digest/blob 和 original-plan delete-after。分组及具体 case 名在 [Gate_Review_Followup.md](Gate_Review_Followup.md)。cleanup seed→receipt→observation 有固定 canonical bytes/SHA-256 链（其他未纳入本链的 digest 仍是结构占位值）；不宣称事务或签名执行有效。

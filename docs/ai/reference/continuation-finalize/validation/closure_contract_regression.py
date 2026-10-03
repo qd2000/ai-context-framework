@@ -328,6 +328,64 @@ class ClosureRegression(unittest.TestCase):
         present = next(c for c in target["allOf"] if c["if"]["properties"].get("after_state", {}).get("const") == "present")
         self.assertEqual(present["if"]["properties"]["disposition"], {"not": {"const": "preserve_current"}})
 
+    def test_10_guard_activation_state_constraints(self):
+        guard = schema("transaction-guard")
+        condition = {"properties": {"state": {"enum": ["prepared", "committing", "resolution_candidate"]}}}
+        rule = next((r for r in guard["allOf"] if r["if"] == condition), None)
+        self.assertIsNotNone(rule, "review: original-state guard permits early resolution activation")
+        self.assertEqual(rule["then"], {"properties": {"active_plan_kind": {"const": "original"}, "resolution_id": {"type": "null"}}})
+        resolution = next(r for r in guard["allOf"] if r["if"] == {"properties": {"state": {"enum": ["resolution_prepared", "resolution_committing"]}}})
+        self.assertEqual(resolution["then"]["properties"]["active_plan_kind"], {"const": "resolution"})
+        query = next((r for r in schema("operation-result")["allOf"]
+                      if r["if"] == {"properties": {"call_disposition": {"const": "queried"}}}), None)
+        self.assertIsNotNone(query, "review: queried accepts writes")
+        self.assertEqual(query["then"], {"properties": {"changed_files": {"maxItems": 0}, "runtime_changed_files": {"maxItems": 0}}})
+
+    def test_11_exact_cleanup_seed_projection_and_golden_consistency(self):
+        ss = specs()
+        self.assertIn("cleanup_intent_digest", ss, "review: cleanup intent has no exact canonical projection")
+        spec = ss["cleanup_intent_digest"]
+        fields = ["task_instance_id", "operation_id", "lease_id", "generation", "transaction_epoch",
+                  "owner_context_id", "owner_context_digest", "runner_id", "handoff_obligation_id",
+                  "handoff_payload_digest", "handoff_payload_locator"]
+        self.assertEqual(spec["domain"], "acf.finalize.cleanup-intent.v1")
+        self.assertEqual(spec["fields"], fields)
+        self.assertIn("schema_version", spec["excluded"])
+        self.assertIn("terminal_receipt_digest", spec["excluded"])
+        self.assertIn("cleanup_intent_digest", spec["excluded"])
+        golden = json.loads(read(BASE + "validation/cleanup_seed_golden.json", True))
+        pkg, receipt, cleanup = (golden[k] for k in ("package", "receipt", "cleanup"))
+        seed = {k: pkg[k] for k in fields[:5]}
+        seed.update({k: pkg["cleanup_intent_source"][k] for k in fields[5:]})
+        self.assertEqual(seed, projection(spec, cleanup))
+        self.assertEqual(wire(spec, seed).hex(), golden["intent_wire_hex"])
+        self.assertEqual(digest(spec, seed), golden["intent_sha256"])
+        for actual in (pkg["cleanup_intent_source"]["cleanup_intent_digest"], receipt["cleanup_intent_digest"], cleanup["cleanup_intent_digest"]):
+            self.assertEqual(actual, golden["intent_sha256"])
+        for field in fields:
+            changed = dict(seed, **{field: 8 if field == "generation" else "changed"})
+            self.assertNotEqual(digest(spec, changed), golden["intent_sha256"], field)
+            self.assertNotEqual(projection(spec, changed), projection(spec, cleanup), field)
+        for field in spec["excluded"]:
+            self.assertEqual(digest(spec, dict(cleanup, **{field: "changed"})), golden["intent_sha256"], field)
+        self.assertEqual(receipt["canonical_result_digest"], digest(ss["canonical_result_digest"], receipt))
+        receipt_spec = dict(domain="acf.finalize.receipt.v1", fields=[k for k in receipt if k not in ("receipt_digest", "published_at")])
+        self.assertEqual(receipt["receipt_digest"], digest(receipt_spec, receipt))
+        self.assertEqual(cleanup["terminal_receipt_digest"], receipt["receipt_digest"])
+        package_spec = dict(domain="acf.finalize.package.v1", fields=[k for k in pkg if k not in ("package_digest", "published_at")])
+        self.assertEqual(pkg["package_digest"], digest(package_spec, pkg))
+        self.assertNotEqual(digest(receipt_spec, dict(receipt, cleanup_intent_digest="0" * 64)), receipt["receipt_digest"])
+        def consistent(p, r, observation):
+            source = {k: p[k] for k in fields[:5]}
+            source.update({k: p["cleanup_intent_source"][k] for k in fields[5:]})
+            assert source == projection(spec, observation)
+            assert digest(spec, source) == p["cleanup_intent_source"]["cleanup_intent_digest"] == r["cleanup_intent_digest"] == observation["cleanup_intent_digest"]
+            assert observation["terminal_receipt_digest"] == r["receipt_digest"] == digest(receipt_spec, r)
+        consistent(pkg, receipt, cleanup)
+        for field, value in (("generation", 8), ("cleanup_intent_digest", "0" * 64), ("terminal_receipt_digest", "0" * 64)):
+            with self.assertRaises(AssertionError):
+                consistent(pkg, receipt, dict(cleanup, **{field: value}))
+
     def test_9_golden_bytes_hashes_partition_and_cycle_rejection(self):
         ss = specs()
         vectors = json.loads(read(BASE + "validation/closure_golden_vectors.json", True))
@@ -358,7 +416,12 @@ class ClosureRegression(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-ref")
-    BASELINE = parser.parse_args().baseline_ref
+    parser.add_argument("--followup-only", action="store_true", help="只运行 guard/cleanup 后续审查断言，适合 eca72cab 负控")
+    args = parser.parse_args()
+    BASELINE = args.baseline_ref
     print("Fixed contract closure evidence; NOT runtime/Schema validator/signature verification", flush=True)
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(ClosureRegression))
+    suite = (unittest.TestSuite(ClosureRegression(name) for name in
+             ("test_10_guard_activation_state_constraints", "test_11_exact_cleanup_seed_projection_and_golden_consistency"))
+             if args.followup_only else unittest.defaultTestLoader.loadTestsFromTestCase(ClosureRegression))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(0 if result.wasSuccessful() else 1)

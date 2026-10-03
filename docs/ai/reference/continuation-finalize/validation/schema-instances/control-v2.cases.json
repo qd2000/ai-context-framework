@@ -33,6 +33,38 @@
         "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "updated_at": "2026-10-03T09:00:00Z"
       }
+    },
+    {
+      "name": "activating-before-receipt",
+      "expected_valid": true,
+      "rationale": "activating control 尚不绑定 final receipt。",
+      "instance": {
+        "schema_version": "acf.continuation.control.v2",
+        "protocol_version": 2,
+        "task_instance_id": "task-1",
+        "migration_state": "activating",
+        "migration_id": "mig-1",
+        "migration_receipt_digest": null,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "activating-with-final-receipt",
+      "expected_valid": false,
+      "rationale": "单字段反例：activating receipt digest 必须 null。",
+      "instance": {
+        "schema_version": "acf.continuation.control.v2",
+        "protocol_version": 2,
+        "task_instance_id": "task-1",
+        "migration_state": "activating",
+        "migration_id": "mig-1",
+        "migration_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
     }
   ]
 }

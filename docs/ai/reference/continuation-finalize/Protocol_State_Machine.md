@@ -40,6 +40,8 @@ operation_id、transaction_epoch、guard_revision、state、active_plan_kind、a
 
 匹配失败返回 transaction_guard_changed 且零写。成功更新 revision MUST 恰好 +1。历史 receipt/replay、stale worker、旧 resolution、延迟 cleanup MUST NOT 清理或修改 successor guard。
 
+prepared、committing、resolution_candidate 必须 active_plan_kind=original、resolution_id=null；resolution_candidate 的候选尚未激活。只有 CAS 到 resolution_prepared 才切换 resolution pointer；resolution_prepared/resolution_committing 必须 active_plan_kind=resolution 且有 resolution_id。needs_recovery/needs_workspace_review/needs_review 继续保留已激活 pointer，不回退。此约束同时限制 §1.1 的状态边：已激活 resolution 的 guard 不得进入 prepared、committing 或 resolution_candidate；例如 needs_review→resolution_candidate 只适用于 original pointer，不能借此回退已激活的 resolution。
+
 guard record 只允许 common.guard_state 中的非终态；candidate_published 发生在 guard 建立之前，committed/aborted 只存在于 terminal receipt，绝不写入 guard.state。每次 guard publish/revision 都必须计算并 reopen 验证 guard_digest。commit_started 是跨 revision 单调位：一旦 true，任何后续 needs_recovery / needs_workspace_review / needs_review / resolution_* guard 都必须保持 true，直到 own guard 被清除。
 
 ## 3. Original Publication Order
@@ -47,7 +49,7 @@ guard record 只允许 common.guard_state 中的非终态；candidate_published 
 1. 锁外 exact direct lookup，仅优化。
 2. 取得 state lock；再次 direct lookup + digest compare。
 3. owner/auth/lease/generation/HEAD、Effect、workspace、classification、storage、legacy gate 全部 preflight。
-4. 写完整 candidate package，达到声明 durability，并计算/reopen 验证 package_digest。package.targets MUST 与 original plan 的完整 business write-set 按 logical_target 一一对应且无重复；只有 classification=canonical_state 且 path_safety=allowlisted 的 business target 可进入 guard publish。owner_context、external_effect、unsupported 或任何遗漏 target 都 fail closed。package 同时持久化 cleanup_intent_source：旧 owner/runner identity、handoff obligation、replayable payload locator/digest 与 cleanup_intent_digest；该 digest 明确不包含 terminal receipt digest。
+4. 写完整 candidate package，达到声明 durability，并计算/reopen 验证 package_digest。package.targets MUST 与 original plan 的完整 business write-set 按 logical_target 一一对应且无重复；只有 classification=canonical_state 且 path_safety=allowlisted 的 business target 可进入 guard publish。owner_context、external_effect、unsupported 或任何遗漏 target 都 fail closed。package 同时持久化 cleanup_intent_source：旧 owner/runner identity、handoff obligation、replayable payload locator/digest 与 cleanup_intent_digest；该 digest 的精确11字段、schema-version 排除、固定 domain 与 seed 扁平化规则唯一引用 Schema_Catalog 的 Cleanup seed 与 observation 投影；明确不包含 terminal receipt digest。
 5. 原子 publish candidate。
 6. publish guard=prepared, active plan=original；普通 mutation freeze。
 7. 重验 canonical all-before + workspace fingerprint。

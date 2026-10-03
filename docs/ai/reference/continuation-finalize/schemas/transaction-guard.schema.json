@@ -219,6 +219,29 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "prepared",
+              "committing",
+              "resolution_candidate"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "active_plan_kind": {
+            "const": "original"
+          },
+          "resolution_id": {
+            "type": "null"
+          }
+        }
+      }
     }
   ]
 }

@@ -62,4 +62,12 @@ uv run python docs/ai/reference/continuation-finalize/validation/closure_contrac
 uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py --baseline-ref 037fe213f219d3f4af1dd00e6e9d54762f1a485e
 ```
 
-正控预期 9 tests / exit=0；历史只读负控预期 9 个具体缺陷失败 / exit=1，不 checkout、不删除 WIP。22 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 25 concrete schemas + common defs / 92 instances + 3 probes；不替代跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
+当前正控预期 11 tests / exit=0；037fe21 历史只读负控覆盖原九项缺陷，后续新增断言也会失败，不 checkout、不删除 WIP。23 个精确投影的固定 canonical wire bytes/hash 见 closure_golden_vectors.json；签名载荷向量不包含真实私钥，也不声称验证示例 signature 的真实性。finding 映射与边界见 [Gate_Review_Resolution.md](Gate_Review_Resolution.md)。实例 harness 当前 25 concrete schemas + common defs / 156 instances + 3 probes；不替代跨 record/实际 kill/recovery/Windows 或整个 Gate 裁决。
+
+仅后续 guard 激活/cleanup 投影的 eca72cab 负控：
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/closure_contract_regression.py --followup-only --baseline-ref eca72cabdb108ebb836906633fda650e6c9c43a5
+```
+
+预期两项具体旧合同断言失败 / exit=1，非 missing-file error。固定 seed→cleanup bytes/hash 见 [cleanup_seed_golden.json](cleanup_seed_golden.json)。本轮响应与实例覆盖索引见 [Gate_Review_Followup.md](Gate_Review_Followup.md)。
