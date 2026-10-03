@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "guard-publication.schema.json",
   "title": "ACF immutable-lineage guard publication record v1",
-  "description": "published_guard_revision/digest bind the initial durable guard-history/1/<published_guard_digest>.json, never the advanced current guard. Content-addressed proposals may coexist at one revision; only the live guard digest/previous_guard_digest chain identifies consumed history. Protocol section 1.2 verifies marker, package, initial snapshot and consumed revision hash chain.",
+  "description": "published_guard_revision/digest bind the initial durable guard-history/1/<published_guard_digest>.json, never the advanced current guard. Content-addressed proposals may coexist at one revision; only the live guard digest/previous_guard_digest chain identifies consumed history. Protocol section 1.2 verifies marker, package, initial snapshot and consumed revision hash chain. cancelled/2 is the externally authorized initial-create fence under Protocol 3.2; it is not never-published proof.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,7 +16,8 @@
     "revision",
     "published_guard_revision",
     "published_guard_digest",
-    "updated_at"
+    "updated_at",
+    "initial_guard_cancellation"
   ],
   "properties": {
     "schema_version": {"const": "acf.continuation.guard-publication.v1"},
@@ -25,11 +26,12 @@
     "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
     "package_digest": {"$ref": "common.schema.json#/$defs/digest"},
     "record_digest": {"$ref": "common.schema.json#/$defs/digest"},
-    "state": {"enum": ["not_attempted", "publish_intent", "published"]},
+    "state": {"enum": ["not_attempted", "publish_intent", "published", "cancelled"]},
     "revision": {"type": "integer", "minimum": 0, "maximum": 2},
     "published_guard_revision": {"anyOf": [{"const": 1}, {"type": "null"}]},
     "published_guard_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
-    "updated_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+    "updated_at": {"$ref": "common.schema.json#/$defs/timestamp"},
+    "initial_guard_cancellation": {"anyOf": [{"$ref": "lookup-authority.schema.json#/$defs/cancellation_pointer"}, {"type": "null"}]}
   },
   "allOf": [
     {
@@ -43,6 +45,11 @@
     {
       "if": {"properties": {"state": {"const": "published"}}},
       "then": {"properties": {"revision": {"const": 2}, "published_guard_revision": {"const": 1}, "published_guard_digest": {"$ref": "common.schema.json#/$defs/digest"}}}
+    },
+    {
+      "if": {"properties": {"state": {"const": "cancelled"}}},
+      "then": {"properties": {"revision": {"const": 2}, "published_guard_revision": {"type": "null"}, "published_guard_digest": {"type": "null"}, "initial_guard_cancellation": {"type": "object"}}},
+      "else": {"properties": {"initial_guard_cancellation": {"type": "null"}}}
     }
   ]
 }

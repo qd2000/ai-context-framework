@@ -1,5 +1,14 @@
 # WS027 公共合同有界回归
 
+当前两项 final P1 修复从 `1d87e6e2e1435b619730260e9fa91842dcdbcecb` 开始；权威为 Protocol §3.2 与 Schema Catalog 的 typed evidence projections。精确 changed files/退出码/边界见 [Final_P1_Evidence.md](Final_P1_Evidence.md)。新增外部取消 approval/fence/terminal 路径与 snapshot/measurement 底层复算固定向量，ADR 保持 Proposed，无 Phase B/C runtime。当前 36 concrete schemas、335 instances、5 copy assertions、3 dialect probes；P1 19（内含 final 6族）、closure 18（内含完整 P1）、public 19、migration 12。
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --final-p1-only
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --final-p1-only --baseline-ref 1d87e6e2e1435b619730260e9fa91842dcdbcecb
+```
+
+预期依次 exit=0、1；负控只读取旧 Protocol/catalog/既有 schemas，两个 existing-contract subtest 分别检测无外部取消终结边、无两项 typed digest 投影，不能以新增文件缺失冒充失败。fixed golden vectors 不在测试时重生成；native Test-Json 对完整 leaf/parent 正例验证结构，Python oracle 在原生结构正例上验证跨记录与实际 content witness 的底层 binding。
+
 当前 74ed612 whole-Gate P1 pending cancellation 修复见 [Pending_Guard_Cancellation_Evidence.md](Pending_Guard_Cancellation_Evidence.md)，行为唯一权威为 Protocol §6.1.1。后续 task-instance-wide request-ID binding 补充直接复用既有 caller-request envelope/schema：稳定 locator `continuation/requests/<client_request_id>.json` 在 operation lookup 前查重，跨 lease/generation 同 ID 改 digest 固定 conflict。34 concrete schemas / 294 instances / 5 copy assertions / 3 probes，P1 14 tests，migration 11、closure 18（test_18 含完整 P1 suite）、public 19。下方之前轮次是历史证据。
 
 ```powershell

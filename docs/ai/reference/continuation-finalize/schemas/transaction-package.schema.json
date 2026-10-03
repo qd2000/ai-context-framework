@@ -32,7 +32,8 @@
     "storage_reservation_bytes",
     "cleanup_intent_source",
     "guard_publication_locator",
-    "published_at"
+    "published_at",
+    "prepared_workspace_snapshot_locator"
   ],
   "properties": {
     "schema_version": {
@@ -326,9 +327,14 @@
         }
       }
     },
-    "guard_publication_locator": {"const": "guard-publication.json"},
+    "guard_publication_locator": {
+      "const": "guard-publication.json"
+    },
     "published_at": {
       "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "prepared_workspace_snapshot_locator": {
+      "const": "prepared-workspace-components.json"
     }
   },
   "$defs": {

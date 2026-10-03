@@ -336,6 +336,25 @@ def audit_valid(receipt, records, package_digest, original_authority_digest):
 
 
 class P1Regression(unittest.TestCase):
+    def test_final_p1_existing_contract_authority(self):
+        # Baseline reads only records that already exist at 1d87e6e2; no missing-file negative control.
+        protocol=c.read(c.BASE+'Protocol_State_Machine.md')
+        with self.subTest(p1='initial-publication-owner-invalid'):
+            self.assertTrue('I2（不可逆取消 fence / approval consumption）' in protocol,
+                          'P1: publish_intent/1 + absent guard + invalid owner lacks externally authorized terminal path')
+            self.assertIn('cancelled',c.schema('guard-publication')['properties']['state']['enum'])
+        with self.subTest(p1='typed-evidence-digests'):
+            ss=c.specs()
+            self.assertTrue('prepared_workspace_snapshot_digest' in ss,'P1: prepared snapshot digest has no typed projection/domain')
+            self.assertTrue('measurement_digest' in ss,'P1: capacity measurement digest has no typed projection/domain')
+            self.assertIn('measurement_locator',c.schema('reservation-ledger')['required'])
+
+    def test_final_p1_deterministic_bottom_up_and_crash_vectors(self):
+        import final_p1_regression as final
+        for name in unittest.defaultTestLoader.getTestCaseNames(final.FinalP1Regression):
+            with self.subTest(case=name):
+                getattr(final.FinalP1Regression(name),name)()
+
     def test_first_guard_publish_intent_has_bounded_recovery(self):
         protocol = c.read(c.BASE+'Protocol_State_Machine.md')
         test_contract = c.read(c.BASE+'Test_Contract.md')
@@ -861,6 +880,7 @@ if __name__=='__main__':
     p.add_argument('--followup-only', action='store_true', help='Only content-addressed proposal contract cases')
     p.add_argument('--cancellation-only', action='store_true', help='Pending guard cancellation cases; fixed baseline checks existing contract only')
     p.add_argument('--request-binding-only', action='store_true', help='Task-instance-wide client_request_id binding case')
+    p.add_argument('--final-p1-only', action='store_true', help='Two final P1s; fixed baseline checks existing contract only')
     args=p.parse_args();c.BASELINE=args.baseline_ref
     if args.negative_controls:
         if not args.baseline_ref: p.error('--negative-controls requires --baseline-ref')
@@ -869,7 +889,11 @@ if __name__=='__main__':
         followup = ('test_content_addressed_proposal_contract',
                     'test_interrupted_original_proposal_does_not_poison_recovery',
                     'test_interrupted_reauthorization_a_then_b_consumed_audit')
-        if args.request_binding_only:
+        if args.final_p1_only:
+            names=('test_final_p1_existing_contract_authority',) if args.baseline_ref else (
+                'test_final_p1_existing_contract_authority','test_final_p1_deterministic_bottom_up_and_crash_vectors')
+            suite=unittest.TestSuite(P1Regression(n) for n in names)
+        elif args.request_binding_only:
             suite = unittest.TestSuite(P1Regression(n) for n in ('test_task_instance_request_id_binding_across_scopes',))
         elif args.cancellation_only:
             names = ('test_pending_guard_cancellation_contract',) if args.baseline_ref else (

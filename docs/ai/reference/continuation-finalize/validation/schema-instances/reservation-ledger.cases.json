@@ -30,7 +30,8 @@
         "ledger_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "updated_at": "2026-10-03T09:00:00Z",
         "accounting_state": "clean",
-        "pending_transition": null
+        "pending_transition": null,
+        "measurement_locator": "storage-measurements/measurement-1.json"
       }
     },
     {
@@ -61,7 +62,71 @@
         "ledger_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "updated_at": "2026-10-03T09:00:00Z",
         "accounting_state": "publishing",
+        "pending_transition": null,
+        "measurement_locator": "storage-measurements/measurement-1.json"
+      }
+    },
+    {
+      "name": "missing-typed-evidence-locator",
+      "expected_valid": false,
+      "rationale": "首次发布取消的精确结构约束。",
+      "instance": {
+        "schema_version": "acf.continuation.reservation-ledger.v1",
+        "task_instance_id": "task-1",
+        "ledger_revision": 1,
+        "measured_free_bytes": 8192,
+        "measurement_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "held_total_bytes": 1024,
+        "entries": [
+          {
+            "reservation_id": "reservation-1",
+            "reservation_revision": 1,
+            "state": "held",
+            "reserved_bytes": 1024,
+            "resolution_extra_bytes": 0,
+            "reservation_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "operation_id": null,
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7
+          }
+        ],
+        "ledger_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "accounting_state": "clean",
         "pending_transition": null
+      }
+    },
+    {
+      "name": "unsafe-typed-evidence-locator",
+      "expected_valid": false,
+      "rationale": "首次发布取消的精确结构约束。",
+      "instance": {
+        "schema_version": "acf.continuation.reservation-ledger.v1",
+        "task_instance_id": "task-1",
+        "ledger_revision": 1,
+        "measured_free_bytes": 8192,
+        "measurement_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "held_total_bytes": 1024,
+        "entries": [
+          {
+            "reservation_id": "reservation-1",
+            "reservation_revision": 1,
+            "state": "held",
+            "reserved_bytes": 1024,
+            "resolution_extra_bytes": 0,
+            "reservation_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "operation_id": null,
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7
+          }
+        ],
+        "ledger_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "accounting_state": "clean",
+        "pending_transition": null,
+        "measurement_locator": "../wrong.json"
       }
     }
   ]

@@ -1,0 +1,151 @@
+{
+  "schema": "storage-measurement.schema.json",
+  "cases": [
+    {
+      "name": "valid-complete",
+      "expected_valid": true,
+      "rationale": "完整 typed evidence 正例。",
+      "instance": {
+        "schema_version": "acf.continuation.storage-measurement.v1",
+        "task_instance_id": "task-1",
+        "measurement_id": "measurement-1",
+        "source_ledger_revision": 0,
+        "storage_root_locator": "continuation",
+        "volume_identity": "volume-ntfs-1",
+        "filesystem": "NTFS",
+        "sampler_version": 1,
+        "measurement_method": "GetDiskFreeSpaceExW",
+        "total_bytes": 1073741824,
+        "volume_free_bytes": 536870912,
+        "caller_available_bytes": 268435456,
+        "measured_at": "2026-10-04T04:00:00Z",
+        "measurement_digest": "79a7187e384ee3d299d1a892822f663e19f2ccbe7d03afba0046279167646069"
+      }
+    },
+    {
+      "name": "missing-volume",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.storage-measurement.v1",
+        "task_instance_id": "task-1",
+        "measurement_id": "measurement-1",
+        "source_ledger_revision": 0,
+        "storage_root_locator": "continuation",
+        "filesystem": "NTFS",
+        "sampler_version": 1,
+        "measurement_method": "GetDiskFreeSpaceExW",
+        "total_bytes": 1073741824,
+        "volume_free_bytes": 536870912,
+        "caller_available_bytes": 268435456,
+        "measured_at": "2026-10-04T04:00:00Z",
+        "measurement_digest": "79a7187e384ee3d299d1a892822f663e19f2ccbe7d03afba0046279167646069"
+      }
+    },
+    {
+      "name": "negative-capacity",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.storage-measurement.v1",
+        "task_instance_id": "task-1",
+        "measurement_id": "measurement-1",
+        "source_ledger_revision": 0,
+        "storage_root_locator": "continuation",
+        "volume_identity": "volume-ntfs-1",
+        "filesystem": "NTFS",
+        "sampler_version": 1,
+        "measurement_method": "GetDiskFreeSpaceExW",
+        "total_bytes": 1073741824,
+        "volume_free_bytes": 536870912,
+        "caller_available_bytes": -1,
+        "measured_at": "2026-10-04T04:00:00Z",
+        "measurement_digest": "79a7187e384ee3d299d1a892822f663e19f2ccbe7d03afba0046279167646069"
+      }
+    },
+    {
+      "name": "unversioned-sampler",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.storage-measurement.v1",
+        "task_instance_id": "task-1",
+        "measurement_id": "measurement-1",
+        "source_ledger_revision": 0,
+        "storage_root_locator": "continuation",
+        "volume_identity": "volume-ntfs-1",
+        "filesystem": "NTFS",
+        "sampler_version": 2,
+        "measurement_method": "GetDiskFreeSpaceExW",
+        "total_bytes": 1073741824,
+        "volume_free_bytes": 536870912,
+        "caller_available_bytes": 268435456,
+        "measured_at": "2026-10-04T04:00:00Z",
+        "measurement_digest": "79a7187e384ee3d299d1a892822f663e19f2ccbe7d03afba0046279167646069"
+      }
+    },
+    {
+      "name": "unsafe-root",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.storage-measurement.v1",
+        "task_instance_id": "task-1",
+        "measurement_id": "measurement-1",
+        "source_ledger_revision": 0,
+        "storage_root_locator": "../continuation",
+        "volume_identity": "volume-ntfs-1",
+        "filesystem": "NTFS",
+        "sampler_version": 1,
+        "measurement_method": "GetDiskFreeSpaceExW",
+        "total_bytes": 1073741824,
+        "volume_free_bytes": 536870912,
+        "caller_available_bytes": 268435456,
+        "measured_at": "2026-10-04T04:00:00Z",
+        "measurement_digest": "79a7187e384ee3d299d1a892822f663e19f2ccbe7d03afba0046279167646069"
+      }
+    },
+    {
+      "name": "float-capacity",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.storage-measurement.v1",
+        "task_instance_id": "task-1",
+        "measurement_id": "measurement-1",
+        "source_ledger_revision": 0,
+        "storage_root_locator": "continuation",
+        "volume_identity": "volume-ntfs-1",
+        "filesystem": "NTFS",
+        "sampler_version": 1,
+        "measurement_method": "GetDiskFreeSpaceExW",
+        "total_bytes": 1.5,
+        "volume_free_bytes": 536870912,
+        "caller_available_bytes": 268435456,
+        "measured_at": "2026-10-04T04:00:00Z",
+        "measurement_digest": "79a7187e384ee3d299d1a892822f663e19f2ccbe7d03afba0046279167646069"
+      }
+    },
+    {
+      "name": "missing-time",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.storage-measurement.v1",
+        "task_instance_id": "task-1",
+        "measurement_id": "measurement-1",
+        "source_ledger_revision": 0,
+        "storage_root_locator": "continuation",
+        "volume_identity": "volume-ntfs-1",
+        "filesystem": "NTFS",
+        "sampler_version": 1,
+        "measurement_method": "GetDiskFreeSpaceExW",
+        "total_bytes": 1073741824,
+        "volume_free_bytes": 536870912,
+        "caller_available_bytes": 268435456,
+        "measurement_digest": "79a7187e384ee3d299d1a892822f663e19f2ccbe7d03afba0046279167646069"
+      }
+    }
+  ],
+  "kind": "concrete_record"
+}

@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "initial-guard-cancellation.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "approval_id",
+    "task_instance_id",
+    "operation_id",
+    "transaction_epoch",
+    "lease_id",
+    "generation",
+    "package_digest",
+    "source_publication_digest",
+    "source_lookup_authority",
+    "initial_guard",
+    "all_before_targets",
+    "workspace_fingerprint",
+    "effect_snapshot_digest",
+    "action",
+    "owner_invalid_reason",
+    "issuer",
+    "verification_key_id",
+    "authority_evidence",
+    "valid_from",
+    "expires_at",
+    "signature_algorithm",
+    "signature_b64",
+    "cancellation_digest",
+    "published_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.initial-guard-cancellation.v1"
+    },
+    "approval_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "transaction_epoch": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "lease_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "package_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "source_publication_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "source_lookup_authority": {
+      "$ref": "lookup-authority.schema.json"
+    },
+    "initial_guard": {
+      "$ref": "transaction-guard.schema.json"
+    },
+    "all_before_targets": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ordinal",
+          "logical_target",
+          "before_state",
+          "before_digest"
+        ],
+        "properties": {
+          "ordinal": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "logical_target": {
+            "$ref": "common.schema.json#/$defs/logical_target"
+          },
+          "before_state": {
+            "enum": [
+              "present",
+              "absent"
+            ]
+          },
+          "before_digest": {
+            "anyOf": [
+              {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "before_state": {
+                  "const": "present"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "before_digest": {
+                  "$ref": "common.schema.json#/$defs/digest"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "before_digest": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "workspace_fingerprint": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "effect_snapshot_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "action": {
+      "const": "cancel_initial_guard_publication"
+    },
+    "owner_invalid_reason": {
+      "enum": [
+        "capability_expired",
+        "capability_revoked",
+        "credential_epoch_changed",
+        "lease_invalid"
+      ]
+    },
+    "issuer": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "verification_key_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "authority_evidence": {
+      "$ref": "authority-evidence.schema.json"
+    },
+    "valid_from": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "expires_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "signature_algorithm": {
+      "const": "Ed25519"
+    },
+    "signature_b64": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cancellation_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "published_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  },
+  "allOf": [
+    {
+      "properties": {
+        "initial_guard": {
+          "properties": {
+            "state": {
+              "const": "prepared"
+            },
+            "active_plan_kind": {
+              "const": "original"
+            },
+            "resolution_id": {
+              "type": "null"
+            },
+            "guard_revision": {
+              "const": 1
+            },
+            "commit_started": {
+              "const": false
+            },
+            "commit_started_at": {
+              "type": "null"
+            },
+            "previous_guard_digest": {
+              "type": "null"
+            },
+            "consumed_reauthorization_digest": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

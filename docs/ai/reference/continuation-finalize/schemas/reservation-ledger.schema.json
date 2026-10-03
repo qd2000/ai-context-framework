@@ -15,7 +15,8 @@
     "ledger_digest",
     "updated_at",
     "accounting_state",
-    "pending_transition"
+    "pending_transition",
+    "measurement_locator"
   ],
   "properties": {
     "schema_version": {
@@ -151,6 +152,10 @@
           "type": "null"
         }
       ]
+    },
+    "measurement_locator": {
+      "type": "string",
+      "pattern": "^storage-measurements/[A-Za-z0-9_-]+\\.json$"
     }
   },
   "allOf": [

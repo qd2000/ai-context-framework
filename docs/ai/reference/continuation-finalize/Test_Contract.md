@@ -2,6 +2,16 @@
 
 本文件定义 Gate B0 的可执行验收族。它冻结后续实现必须满足的测试语义，不代表 Phase B/C 已实现。
 
+## Final P1：首次 publication owner-invalid 与底层 evidence digest
+
+起点 `1d87e6e2e1435b619730260e9fa91842dcdbcecb`，只修两项合同 P1。行为权威为 Protocol §3.2；typed projection/locator/binding 权威为 Schema Catalog。`validation/final_p1_regression.py` 的6族 deterministic oracle 纳入 P1 suite，再由 closure test_18 执行；fixture/verifier verdict 不代表生产锁、签名、采样或 durable executor 已实现。
+
+- 精确 crash state：publication=publish_intent/1、guard absent、原 owner invalid、all-before，分别 clean/no pending 与 exact guard/create pending；fresh 外部批准后 cancelled/2 fence→aborted/externally_cancelled_guard_publication。operation/epoch、initial proposal/package、六项 before-image、reservation 费用保持，business/owner writes=0、formal count=1；没有批准不能自动 abandon/owner abort。
+- approval、fence、pending clean、receipt pending、receipt durable 的每个中断前缀；批准在 fence 前失效拒绝且零写，fence 已消费后批准过期仍只完成同 identity terminal 前缀。响应丢失 replay 完整字节/时间戳不变，不重复增加 revisions。live initial guard 先获锁则取消拒绝；取消先获锁则 stale create worker 拒绝；third pending、identity/epoch/CAS drift、目标变为 third state、缺证据/预算均零写拒绝。
+- `prepared_workspace_snapshot_digest` 从 raw-content witnesses→七个 component digests→fingerprint/full snapshot→package 底层复算；完整 sorted typed arrays、HEAD、version、fixed locator、fingerprint/package binding 正例。`measurement_digest` 从 typed NTFS evidence→measurement→reservation entry/held total→ledger 底层复算，quota-aware free bytes、volume/task、前驱 revision、同锁 fresh admission 全绑定。
+- 固定 canonical wire bytes/hash 正例和逐项 negative vectors：改 leaf 内容、schema-valid entry、组件/父摘要、sample version、HEAD、locator、volume/task/free bytes、测量时刻/source revision、reservation 费用；排除字段保持摘要，included fields 与 domain 改变必须改变摘要。缺 typed input、未知字段、负数/float、坏路径/native schema 不接受；历史 measurement 只可重放已计费前缀，不能授权新 admission。
+- `p1_contract_regression.py --final-p1-only --baseline-ref 1d87e6e2e1435b619730260e9fa91842dcdbcecb` 必须 exit=1，两个 existing-contract subtest 分别因缺少外部取消路径、两项精确 typed digest 投影失败；不能以新增文件不存在、解析/工具错误代替负控。
+
 ## P1. c3d6e7 whole-Gate 两项精确修复
 
 行为权威为 Protocol §1.2 / §4.1；shape 由实际 PowerShell Test-Json 验证，跨记录 oracle 为 [p1_contract_regression.py](validation/p1_contract_regression.py)，也由 closure regression 的 test_18 调用。固定 canonical bytes/hash 包括 reauthorization unsigned signature payload、包含 signature 的 digest、receipt audit 投影；密码学 verifier 的真/假是显式测试输入，不冒充实际 Ed25519 验证。

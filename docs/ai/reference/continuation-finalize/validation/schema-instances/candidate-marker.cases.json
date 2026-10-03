@@ -12,8 +12,8 @@
         "operation_id": "op-1",
         "transaction_epoch": "epoch-1",
         "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "guard_publication_digest": "d4c03e8ae7e7ff61d9cc7508d12cd91cd7db0addff5ded081c3832c41ea0f420",
-        "marker_digest": "5568425e0e34e98af3f42d4f139b6f56b8bfa60f361eab4a77e24dcd94b0f411",
+        "guard_publication_digest": "e07d0fda5e3eccab2b150413b5e46152759959259a69e979fe0552f8ecf856b2",
+        "marker_digest": "44c7cfd480fa6c3d97930a5beca64baaf3024e072981c44eb3886208e67cff64",
         "published_at": "2026-10-03T09:00:00Z"
       }
     },
@@ -27,7 +27,7 @@
         "operation_id": "op-1",
         "transaction_epoch": "epoch-1",
         "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "marker_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "marker_digest": "44c7cfd480fa6c3d97930a5beca64baaf3024e072981c44eb3886208e67cff64",
         "published_at": "2026-10-03T09:00:00Z"
       }
     }

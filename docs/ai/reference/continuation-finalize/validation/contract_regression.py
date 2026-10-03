@@ -396,7 +396,7 @@ class ContractRegression(unittest.TestCase):
         terminal = common["$defs"]["terminal_domain_outcome"]["enum"]
         self.assertEqual(terminal, ["released_to_running_handoff", "released_to_reconciling",
                                     "owner_authorized_abort", "abandoned_before_guard",
-                                    "resolution_restored_original_before"])
+                                    "resolution_restored_original_before", "externally_cancelled_guard_publication"])
         self.assertTrue({"blocked_by_effect", "blocked_by_workspace", "identity_drift"} <= set(common["$defs"]["domain_outcome"]["enum"]))
         self.assertTrue(set(terminal).isdisjoint({"blocked_by_effect", "blocked_by_workspace", "identity_drift"}))
         receipt = json.loads(read(BASE + "schemas/terminal-receipt.schema.json"))

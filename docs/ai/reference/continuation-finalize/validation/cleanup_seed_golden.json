@@ -11,7 +11,7 @@
     "generation": 7,
     "expected_head": "1111111111111111111111111111111111111111",
     "transaction_epoch": "tx-1",
-    "package_digest": "8a8c4a265aca75848ce9abbe79f134cd8c2295a0e4cca3bbcd3c8ee1ada6e252",
+    "package_digest": "bc2af6fae545405569bbc79bd61643495c55abde46915df0b22b11ed76ae3675",
     "credential_verifier_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "effect_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -114,7 +114,8 @@
       "cleanup_intent_digest": "4edde65bf9cf8b28aee598a68d0a0a4db828585006a66c8cbdff72b205a55352"
     },
     "published_at": "2026-10-03T09:00:00Z",
-    "guard_publication_locator": "guard-publication.json"
+    "guard_publication_locator": "guard-publication.json",
+    "prepared_workspace_snapshot_locator": "prepared-workspace-components.json"
   },
   "receipt": {
     "schema_version": "acf.continuation.terminal-receipt.v1",
@@ -134,13 +135,14 @@
     "effective_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "resolution_id": null,
     "resolution_authority_digest": null,
-    "canonical_result_digest": "f9da9892b7d99fac77372e878e2f8cb154a8c4523c04cd7c9386f6748516a33d",
+    "canonical_result_digest": "939de7d8801cef04c7aa65653f90ff57873799192d9b47151106c4ddfccda8fe",
     "cleanup_intent_digest": "4edde65bf9cf8b28aee598a68d0a0a4db828585006a66c8cbdff72b205a55352",
-    "receipt_digest": "4ece671fe534f9533de589abfd43ff034f767ed964cb58e7a0b6a409e2aec8f7",
+    "receipt_digest": "580be7f089a835a01134453bc486d4a7b2f143b29c610243b04ac005fab860c2",
     "published_at": "2026-10-03T09:00:00Z",
     "resolution_package_digest": null,
     "effective_resolution_authority_digest": null,
-    "resolution_reauthorization_digests": []
+    "resolution_reauthorization_digests": [],
+    "initial_guard_cancellation": null
   },
   "cleanup": {
     "schema_version": "acf.continuation.cleanup.v1",
@@ -149,7 +151,7 @@
     "lease_id": "lease-1",
     "generation": 7,
     "transaction_epoch": "tx-1",
-    "terminal_receipt_digest": "4ece671fe534f9533de589abfd43ff034f767ed964cb58e7a0b6a409e2aec8f7",
+    "terminal_receipt_digest": "580be7f089a835a01134453bc486d4a7b2f143b29c610243b04ac005fab860c2",
     "cleanup_intent_digest": "4edde65bf9cf8b28aee598a68d0a0a4db828585006a66c8cbdff72b205a55352",
     "owner_context_id": "owner-1",
     "runner_id": "runner-1",

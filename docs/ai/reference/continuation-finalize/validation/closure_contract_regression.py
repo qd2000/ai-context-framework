@@ -548,7 +548,8 @@ class ClosureRegression(unittest.TestCase):
         self.assertEqual(golden["record"], records["not-attempted-before-marker"])
         self.assertEqual(golden["canonical_utf8"], canonical(projection(spec, records["not-attempted-before-marker"])))
         self.assertEqual(golden["sha256"], digest(spec, records["not-attempted-before-marker"]))
-        self.assertEqual(pub_schema["properties"]["state"]["enum"], ["not_attempted", "publish_intent", "published"])
+        self.assertEqual(pub_schema["properties"]["state"]["enum"], ["not_attempted", "publish_intent", "published", "cancelled"])
+        self.assertEqual(pub_schema['allOf'][3]['then']['properties']['initial_guard_cancellation'], {'type':'object'})
         self.assertEqual(pub_schema["allOf"][0]["then"]["properties"]["revision"], {"const": 0})
         self.assertEqual(pub_schema["allOf"][1]["then"]["properties"]["revision"], {"const": 1})
         self.assertEqual(pub_schema["allOf"][2]["then"]["properties"]["revision"], {"const": 2})
@@ -731,6 +732,8 @@ class ClosureRegression(unittest.TestCase):
         for state in ("resolution_candidate", "resolution_prepared", "resolution_committing"):
             self.assertIn(state, review_row)
         self.assertNotIn("aborted*", review_row)
+        self.assertIn('aborted[I]', review_row)
+        self.assertIn('不授予任何有 guard 的 review 状态 ordinary abort', text)
         required = (
             "active_plan_kind=resolution 时禁止进入 `resolution_candidate`",
             "`commit_started=false` 时可 `needs_review→resolution_prepared`",

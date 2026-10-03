@@ -12,12 +12,13 @@
         "operation_id": "op-1",
         "transaction_epoch": "epoch-1",
         "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "record_digest": "d4c03e8ae7e7ff61d9cc7508d12cd91cd7db0addff5ded081c3832c41ea0f420",
+        "record_digest": "e07d0fda5e3eccab2b150413b5e46152759959259a69e979fe0552f8ecf856b2",
         "state": "not_attempted",
         "revision": 0,
         "published_guard_revision": null,
         "published_guard_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": null
       }
     },
     {
@@ -30,12 +31,13 @@
         "operation_id": "op-1",
         "transaction_epoch": "epoch-1",
         "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "record_digest": "ba58ad5c6486c36b80c3fbc421e6faa31c390d353efb3c06dfd0bc2a3990ea10",
+        "record_digest": "f4ff5edb5f96d401bf805df6f32e4cf3dec0a4205b3eacb9bbcff38c5e300c3e",
         "state": "publish_intent",
         "revision": 1,
         "published_guard_revision": null,
         "published_guard_digest": null,
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": null
       }
     },
     {
@@ -48,12 +50,13 @@
         "operation_id": "op-1",
         "transaction_epoch": "epoch-1",
         "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "record_digest": "3020d05ea66c7a3f2402b61a5a96df0262a5f02e867301639434576e1ef176f6",
+        "record_digest": "8c9db61bbc07ad993bde8abdd30c785bd62cdffb9d315e6a220ba04b4bc8f2c9",
         "state": "published",
         "revision": 2,
         "published_guard_revision": 1,
         "published_guard_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": null
       }
     },
     {
@@ -71,7 +74,93 @@
         "revision": 2,
         "published_guard_revision": 2,
         "published_guard_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "updated_at": "2026-10-03T09:00:00Z"
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": null
+      }
+    },
+    {
+      "name": "externally-cancelled-fence",
+      "expected_valid": true,
+      "rationale": "首次发布取消的精确结构约束。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "8c52d6f15c18b9180b5152e442f504729fc797ba3b6614a489135ec83a9f0518",
+        "state": "cancelled",
+        "revision": 2,
+        "published_guard_revision": null,
+        "published_guard_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": {
+          "record_locator": "initial-guard-cancellations/a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455.json",
+          "record_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455"
+        }
+      }
+    },
+    {
+      "name": "cancelled-missing-consumed-pointer",
+      "expected_valid": false,
+      "rationale": "首次发布取消的精确结构约束。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "8c52d6f15c18b9180b5152e442f504729fc797ba3b6614a489135ec83a9f0518",
+        "state": "cancelled",
+        "revision": 2,
+        "published_guard_revision": null,
+        "published_guard_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": null
+      }
+    },
+    {
+      "name": "cancelled-claims-published-guard",
+      "expected_valid": false,
+      "rationale": "首次发布取消的精确结构约束。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "8c52d6f15c18b9180b5152e442f504729fc797ba3b6614a489135ec83a9f0518",
+        "state": "cancelled",
+        "revision": 2,
+        "published_guard_revision": 1,
+        "published_guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": {
+          "record_locator": "initial-guard-cancellations/a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455.json",
+          "record_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455"
+        }
+      }
+    },
+    {
+      "name": "intent-with-cancellation-pointer",
+      "expected_valid": false,
+      "rationale": "首次发布取消的精确结构约束。",
+      "instance": {
+        "schema_version": "acf.continuation.guard-publication.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "record_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "state": "publish_intent",
+        "revision": 1,
+        "published_guard_revision": null,
+        "published_guard_digest": null,
+        "updated_at": "2026-10-03T09:00:00Z",
+        "initial_guard_cancellation": {
+          "record_locator": "initial-guard-cancellations/a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455.json",
+          "record_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455"
+        }
       }
     }
   ]

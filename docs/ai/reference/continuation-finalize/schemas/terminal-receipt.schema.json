@@ -28,7 +28,8 @@
     "published_at",
     "resolution_package_digest",
     "effective_resolution_authority_digest",
-    "resolution_reauthorization_digests"
+    "resolution_reauthorization_digests",
+    "initial_guard_cancellation"
   ],
   "properties": {
     "schema_version": {
@@ -135,6 +136,29 @@
         "$ref": "common.schema.json#/$defs/digest"
       },
       "uniqueItems": true
+    },
+    "initial_guard_cancellation": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "record_locator",
+            "record_digest"
+          ],
+          "properties": {
+            "record_locator": {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            "record_digest": {
+              "$ref": "common.schema.json#/$defs/digest"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "allOf": [
@@ -320,6 +344,38 @@
           },
           "resolution_authority_digest": {
             "$ref": "common.schema.json#/$defs/digest"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "domain_outcome": {
+            "const": "externally_cancelled_guard_publication"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "terminal_outcome": {
+            "const": "aborted"
+          },
+          "business_committed": {
+            "const": false
+          },
+          "effective_plan_kind": {
+            "const": "original"
+          },
+          "initial_guard_cancellation": {
+            "type": "object"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "initial_guard_cancellation": {
+            "type": "null"
           }
         }
       }

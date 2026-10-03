@@ -17,6 +17,8 @@
 | resolution activation package | schemas/resolution-package.schema.json | 绑定 intent/authority/plan/manifest/reservation，供 guard CAS 激活 |
 | lookup authority | schemas/lookup-authority.schema.json | durable namespace publication epoch/revision/pending；不是 resolution 权限 |
 | guard proposal cancellation | schemas/guard-proposal-cancellation.schema.json | 未消费 pending guard update 的取消 audit；只有 live lookup-authority pointer 链证明取消生效 |
+| initial guard cancellation | schemas/initial-guard-cancellation.schema.json | Protocol §3.2 外部签名取消 decision，publication pointer 证明消费 |
+| storage measurement | schemas/storage-measurement.schema.json | immutable typed capacity evidence，ledger 复算绑定 |
 | workspace components | schemas/workspace-components.schema.json | 各 component 的 typed canonical entries；不是 runtime sampler |
 | caller request | acf.finalize.request.v1 | task-instance-wide durable request-ID binding/envelope；payload 与 canonical bytes/digest 一致；locator 不按 lease/generation 分片 |
 | finalize scope | acf.finalize.scope.v1 | 固定 kind 的 task/lease/generation authority identity |
@@ -62,6 +64,8 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | finalize-handoff wire request | schemas/finalize-request-wire.schema.json | Authority Plan §27.1 API wire contract；checkpoint 使用原始字段形状、不含 nested schema_version；normalize 后才注入 durable checkpoint 固定版本；caller 不能直接选择 reconciling disposition |
 | handoff checkpoint | schemas/checkpoint-payload.schema.json | complete typed checkpoint input；嵌入 request 而不是另行提交 |
 | guard publication | schemas/guard-publication.schema.json | candidate marker 的 never-published positive proof 与 guard lineage |
+| initial publication cancellation | schemas/initial-guard-cancellation.schema.json | 外部批准/audit；publication cancelled pointer 证明消费，receipt 证明终态 |
+| storage measurement | schemas/storage-measurement.schema.json | typed NTFS free-space input；exact measurement locator/digest 绑定 reservation ledger |
 | control v2 | schemas/control-v2.schema.json | protocol/migration enablement；必须与 v1 不兼容 |
 | migration source-control snapshot | schemas/migration-source-control.schema.json | typed immutable v1 configuration snapshot at migration/source-control.json；v2 recovery never rereads replaced v1 control |
 | v2 migration config | schemas/migration-config-v2.schema.json | config-v2.json durable configuration authority；staged revision 1, enabled revision 2 |
@@ -117,9 +121,13 @@ common.domain_outcome 可描述运行中的 blocker；terminal-receipt 与 opera
 | migration staged_control_digest / staged_receipt_digest / final receipt_digest | 下述 Migration digest projections 的精确 fields/domain；禁止把 staged receipt 当 final receipt |
 | control-v2.record_digest / migration.record_digest | 下述 mutable record projections；用于 fresh CAS，不参与 immutable receipt identity |
 | guard-publication.record_digest | closure projection `guard_publication_digest`；绑定 package identity、单调 state/revision 与已发布 guard identity |
+| prepared_workspace_snapshot_digest | Closure 同名精确投影；typed workspace-components 全部语义字段，排除 sampled_at；domain=acf.finalize.prepared-workspace-snapshot.v1 |
+| measurement_digest | Closure 同名精确投影；typed storage-measurement 除自身摘要外全部字段，含测量时刻；domain=acf.finalize.storage-measurement.v1 |
 | reservation ledger digest | reservation-ledger 中除 ledger_digest、updated_at 外全部字段 |
 
 ### Golden vectors
+
+本轮两项 evidence digest 的固定 canonical bytes/hash 和 negative binding vectors 见 [validation/final_p1_golden_vectors.json](validation/final_p1_golden_vectors.json)；初始外部取消的 digest/signature payload 亦进入 closure_golden_vectors。正控必须从叶子证据向父记录复算，不允许直接相信 stored digest。签名为夹具，不代表真实外部签名验证已实现。
 
 实现必须逐字节通过以下最小向量：
 
@@ -234,7 +242,7 @@ staged_control_digest 绑定版本、protocol、migration/task identity、preser
 21. `resolution_candidate` 尚未激活 authority；guard 的 active_plan_kind 必须仍是 original 且 resolution_id=null，只有 CAS 到 resolution_prepared 才切换 pointer。
 22. operation-result 的 queried（status/find/diagnose）与 replayed 都是 read-only：changed_files/runtime_changed_files/planned_runtime_changes 必须为空，成功与失败均如此；诊断建议使用 next_actions。
 23. migration source snapshot、source config projection、mapping-v1、staged config、control-v2、intent 与 receipts 的 identity/digest/17 个 mapped values 必须 cross-validate；可选 v1 generation 原值（缺失→明确 default 0）进入 control-v2.preserved_generation，并受 control record digest 与 staged projection 保护。M2 前仅当当前 v1 source 与 intent 精确匹配时，才可用同一 migration/task identity create-if-absent 重建缺失的 snapshot/config；已存在但 corrupt、identity/content drift 或 digest mismatch 的 immutable artifact 必须 needs_review、零覆盖、零 M2。snapshot/config 在 M2 replacement 前 durable；M3 在 v1 control 被替换后只信 durable snapshot/config，不得读取 v2 当 v1 重映射。
-24. candidate marker 只有在 exact guard-publication record 预先 durable 后才存在；marker.guard_publication_digest 永久绑定初始 not_attempted/revision=0 projection digest，而不是后续 mutable publication record 的当前 digest。lookup/recovery 必须重建并验证该初始 projection，同时独立验证当前 publication record 的 state/revision/current digest 单调演进；revision 1/2 不重发 marker、不增加 formal operation count。只有完整 not_attempted/revision=0、all-before、无 guard/receipt 才能证明 guard 从未发布。not_attempted+guard、publish_intent/published+no guard、record 遗失/损坏/异身份或 target drift 均须 needs_review，不得从 absence 推断。
+24. candidate marker 只有在 exact guard-publication record 预先 durable 后才存在；marker.guard_publication_digest 永久绑定初始 not_attempted/revision=0 projection digest，而不是后续 mutable publication record 的当前 digest。lookup/recovery 必须重建并验证该初始 projection，同时独立验证当前 publication record 的 state/revision/current digest 单调演进；revision 1/2（含 cancelled fence）不重发 marker、不增加 formal operation count。只有完整 not_attempted/revision=0、all-before、无 guard/receipt 才能证明 guard 从未发布。not_attempted+guard、publish_intent+no guard 只能按 Protocol §3.1/§3.2 恢复；published+no guard、record 遗失/损坏/异身份或 target drift 均须 needs_review，不得从 absence 推断。
 25. owner abort、abandon-before-guard 与 restore_original_before resolution abort 使用互不替代的 proof/domain outcome；ordinary abort 只能是 prepared/original 且 commit_started=false，resolution restore-abort 保留 resolution/authority identity。receipt 后必须先 durable 写明 cleanup/index/handoff 的 not_required 或精确责任终态；若 reservation 存在，exact operation_owned reservation 与 clean ledger entry 的 identity/revision/digest 必须匹配且完整费用仍计入 held_total_bytes，这一对记录即 future-GC responsibility，可允许 clear exact own guard，不要求先 reclaim/release，也不得减计费用。实际 reclaim/release 仍要求 own guard absent、retention 与 §8.1 其余 GC prerequisites；不得触碰 successor 或 revoke 原 owner-context。
 26. `continuation init --force` 是 legacy mutation entrypoint。v2-aware gate 必须在 shared task-state lock 下检查完整 protocol namespace，并先于 mkdir/write/replace/unlink；v2 authority、活动事务、活动 lease、未解决 external effect、不完整 lookup、未知/损坏状态均零 namespace 写拒绝。v2-unaware binary 若不可隔离，禁止 M2 activation。
 
@@ -283,6 +291,22 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
 取消 audit 的稳定 locator 为 `transactions/<operation_id>/guard-cancellations/<source_authority_digest>.json`，由 source publishing authority 投影确定；记录自身的 cancellation_digest 独立计算，head pointer 用稳定 locator + cancellation_digest。重启后先读稳定 locator，保留首次 reason/published_at/bytes，再验证记录中的失效原因；不能按新时间或另一个 reason 重建/覆盖同 source audit。
 
 ## Compatibility
+
+### Prepared workspace snapshot 与 capacity measurement 的底层绑定
+
+publication 的新增 initial_guard_cancellation pointer 在 not_attempted/0、publish_intent/1、published/2 均为 null，只有 cancelled/2 非 null；从 cancelled record 重建 marker 初始 projection 时必须显式恢复 state=not_attempted/revision=0、published pointers=null、initial_guard_cancellation=null，然后校验 frozen marker digest。取消摘要不引用 cancelled publication/receipt digest；签名载荷不包含 signature_b64/cancellation_digest/published_at，完整 cancellation_digest 包含 signature_b64/published_at 且只排除自身，source_publication_digest 指向消费前 intent/1，故不会形成自引用环。
+
+空 namespace 初始化 ledger revision=0 时，可绑定 source_ledger_revision=0 的初始化 measurement，但 entries 必须为空、held_total_bytes=0、accounting_state=clean/pending=null；它只描述初始化观察。第一次 admission 仍须同锁 fresh measurement（source=0）并 CAS ledger 到 revision=1。之后非初始化 measurement.source_ledger_revision 必须严格小于引用它的当前 ledger_revision。
+
+`prepared_workspace_snapshot_digest` 的唯一 typed input 是 `workspace-components.schema.json`。Closure 同名 projection 包含 schema_version、snapshot_version、head、index_stage、tracked_dirty、untracked、rename_copy、symlink、stat_only、submodule；唯一排除 sampled_at。每个 array 项的全部 schema 属性都参加 digest，没有嵌套排除；不包含 package/operation identity、locator、fingerprint_digest 或任何父摘要，避免循环。domain 固定 `acf.finalize.prepared-workspace-snapshot.v1`，SHA-256(domain ASCII + NUL + canonical projection)，小写 64-hex；与七项 component domains、workspace-fingerprint domain 严格区分。内容摘要使用采样的实际原始文件 bytes；absent→null、symlink→原始 target、Git OID/mode/stage、stat-only 标志均按 typed component 合同，不以 stat size/mtime 代替 content。entries 按原始 UTF-8 path 字节排序；index 按 `(path UTF-8, stage)`，rename_copy 按 `(source UTF-8,destination UTF-8,kind)` 排序；完整 tuple 不重复，path 的 Windows case-fold alias 拒绝，不自动排序/normalize 收到的不合规对象。
+
+immutable locator 固定为 `transactions/<operation_id>/prepared-workspace-components.json`，package.prepared_workspace_snapshot_locator 固定相对于该 operation root 的 `prepared-workspace-components.json`，必须先通过 §10.1 path/reparse/ACL/same-volume 检查。candidate marker 前 create-if-absent/flush/reopen typed input：先验证 actual content witnesses/entries，再复算七个 component digest，构造并复算 fingerprint；components.head 与 fingerprint.head/package.expected_head 相同、snapshot_version 相同、package.prepared_workspace_fingerprint 等于该 fingerprint digest，最后复算完整 snapshot digest并比较 package.prepared_workspace_snapshot_digest，再复算 package/marker。不同 operation 的 evidence 不能通过 locator substitution 替换本 operation 的 fixed input；existing mismatched bytes 为 immutable conflict，绝不 overwrite。snapshot digest 是语义输入 identity，sampled_at 不影响它，但 immutable 同 locator replay 仍要求完整 canonical bytes（含首次 sampled_at）一致。恢复读取 exact locator 并底层复算；fresh workspace 使用新采样与 prepared fingerprint 比较，不把旧 sampled_at 当 freshness。
+
+`reservation-ledger.measurement_digest` 的唯一 typed input 是 `storage-measurement.schema.json`；唯一 domain 为 `acf.finalize.storage-measurement.v1`。精确投影包含 schema_version、task_instance_id、measurement_id、source_ledger_revision、storage_root_locator、volume_identity、filesystem、sampler_version、measurement_method、total_bytes、volume_free_bytes、caller_available_bytes、measured_at；只排除 measurement_digest 自身，没有嵌套字段。所有 bytes 数值为非负整数且 `caller_available_bytes ≤ min(volume_free_bytes,total_bytes)`，bool/float/string coercion 不允许。首版仅 NTFS + sampler_version=1 + GetDiskFreeSpaceExW；三个 capacity 值来自同一次调用：caller_available_bytes=lpFreeBytesAvailableToCaller、volume_free_bytes=lpTotalNumberOfFreeBytes、total_bytes=lpTotalNumberOfBytes（调用者 quota-aware total，不是物理 volume total）。volume_free_bytes 可以大于 total_bytes，不能错误要求 volume free ≤ caller total；不拼装不同盘/调用。字段含义依据 [Microsoft GetDiskFreeSpaceExW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdiskfreespaceexw)。measured_at 是当前锁内测量时刻并参加 digest，时间/volume/source revision 改变不能复用旧摘要。
+
+locator 为 task-local `continuation/storage-measurements/<measurement_id>.json`；ledger.measurement_locator 是相对于 continuation 的 `storage-measurements/<measurement_id>.json`，必须精确匹配 input.measurement_id，路径安全/ACL/same-volume 规则同上。volume_identity 是打开该 continuation root 后解析出的稳定 volume identity（不是 caller 自报 drive letter），storage_root_locator 固定 continuation；根解析 volume 与 evidence 必须相同。先 typed/schema/path/current task/volume/time/三个 capacity 约束，再独立复算 measurement_digest 并比较 evidence 自身与 ledger 两处摘要；ledger.measured_free_bytes 必须逐值等于 caller_available_bytes，再复算所有 reservation records/entry identity/digest、held_total_bytes 与 ledger_digest。输入不含 held_total_bytes/entries/ledger_digest/pending transition 或保留空间结果，source_ledger_revision 只指向被测的前驱 revision，故无父摘要环。
+
+每次 admitting held reservation 或 resolution capacity increase 必须持同一 task state lock fresh 调用 sampler：input.source_ledger_revision 等于 CAS 前的 ledger_revision，输入先 immutable create-if-absent/reopen，再将 locator/digest/free bytes 与 admission publishing ledger revision+1 一起 CAS；capacity 门禁使用 `caller_available_bytes - held_total_bytes`，不得重复减计或引用旧 measurement 替代 fresh capacity。仅 completion/replay、不新增容量的 metadata CAS 可保留这一 immutable measurement；其 source revision 必须早于当前 ledger_revision，不声称该值是当前实时可用空间。重启后旧 publishing prefix 可完成原已计费 reservation；若要另作 admission 必须重新测量。路径缺失、schema-valid 但任一 leaf/volume/value/revision/binding 不同、坏 hash、过期 admission sample、schema version/domain 不同均 fail closed、零 capacity admission 写。task 活动期间保留被 live ledger 引用的 measurement，不能先 GC input 再信 parent digest。
 
 - Schema 版本升级必须显式 migration；不得 silently reinterpret 旧 payload。
 - control-v2 使用独立 schema_version=acf.continuation.control.v2，旧 binary 必须在任何 mutation 前拒绝未知 schema。
@@ -525,7 +549,8 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "cleanup_intent_digest",
       "resolution_package_digest",
       "effective_resolution_authority_digest",
-      "resolution_reauthorization_digests"
+      "resolution_reauthorization_digests",
+      "initial_guard_cancellation"
     ],
     "excluded": [
       "canonical_result_digest",
@@ -566,7 +591,8 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "durability_level",
       "storage_reservation_bytes",
       "cleanup_intent_source",
-      "published_at"
+      "published_at",
+      "prepared_workspace_snapshot_locator"
     ]
   },
   "guard_proposal_cancellation_digest": {
@@ -709,7 +735,8 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "held_total_bytes",
       "entries",
       "accounting_state",
-      "pending_transition"
+      "pending_transition",
+      "measurement_locator"
     ],
     "excluded": [
       "ledger_digest",
@@ -905,7 +932,8 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
       "state",
       "revision",
       "published_guard_revision",
-      "published_guard_digest"
+      "published_guard_digest",
+      "initial_guard_cancellation"
     ],
     "excluded": [
       "record_digest",
@@ -1042,6 +1070,113 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
     ],
     "excluded": [
       "reauthorization_digest",
+      "published_at"
+    ]
+  },
+  "prepared_workspace_snapshot_digest": {
+    "domain": "acf.finalize.prepared-workspace-snapshot.v1",
+    "source": "workspace-components.schema.json",
+    "fields": [
+      "schema_version",
+      "snapshot_version",
+      "head",
+      "index_stage",
+      "tracked_dirty",
+      "untracked",
+      "rename_copy",
+      "symlink",
+      "stat_only",
+      "submodule"
+    ],
+    "excluded": [
+      "sampled_at"
+    ]
+  },
+  "measurement_digest": {
+    "domain": "acf.finalize.storage-measurement.v1",
+    "source": "storage-measurement.schema.json",
+    "fields": [
+      "schema_version",
+      "task_instance_id",
+      "measurement_id",
+      "source_ledger_revision",
+      "storage_root_locator",
+      "volume_identity",
+      "filesystem",
+      "sampler_version",
+      "measurement_method",
+      "total_bytes",
+      "volume_free_bytes",
+      "caller_available_bytes",
+      "measured_at"
+    ],
+    "excluded": [
+      "measurement_digest"
+    ]
+  },
+  "initial_guard_cancellation_digest": {
+    "domain": "acf.finalize.initial-guard-cancellation.v1",
+    "source": "initial-guard-cancellation.schema.json",
+    "fields": [
+      "schema_version",
+      "approval_id",
+      "task_instance_id",
+      "operation_id",
+      "transaction_epoch",
+      "lease_id",
+      "generation",
+      "package_digest",
+      "source_publication_digest",
+      "source_lookup_authority",
+      "initial_guard",
+      "all_before_targets",
+      "workspace_fingerprint",
+      "effect_snapshot_digest",
+      "action",
+      "owner_invalid_reason",
+      "issuer",
+      "verification_key_id",
+      "authority_evidence",
+      "valid_from",
+      "expires_at",
+      "signature_algorithm",
+      "signature_b64",
+      "published_at"
+    ],
+    "excluded": [
+      "cancellation_digest"
+    ]
+  },
+  "initial_guard_cancellation_signature": {
+    "domain": "acf.finalize.initial-guard-cancellation-signature.v1",
+    "source": "initial-guard-cancellation.schema.json",
+    "fields": [
+      "schema_version",
+      "approval_id",
+      "task_instance_id",
+      "operation_id",
+      "transaction_epoch",
+      "lease_id",
+      "generation",
+      "package_digest",
+      "source_publication_digest",
+      "source_lookup_authority",
+      "initial_guard",
+      "all_before_targets",
+      "workspace_fingerprint",
+      "effect_snapshot_digest",
+      "action",
+      "owner_invalid_reason",
+      "issuer",
+      "verification_key_id",
+      "authority_evidence",
+      "valid_from",
+      "expires_at",
+      "signature_algorithm"
+    ],
+    "excluded": [
+      "cancellation_digest",
+      "signature_b64",
       "published_at"
     ]
   }

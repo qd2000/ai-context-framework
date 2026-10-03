@@ -1,0 +1,903 @@
+{
+  "schema": "initial-guard-cancellation.schema.json",
+  "cases": [
+    {
+      "name": "valid-complete",
+      "expected_valid": true,
+      "rationale": "完整 typed evidence 正例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 1,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": false,
+          "commit_started_at": null,
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "cancel_initial_guard_publication",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "authority_evidence": {
+          "schema_version": "acf.continuation.authority-evidence.v1",
+          "evidence_id": "evidence-1",
+          "trust_root_id": "root-1",
+          "trust_policy_id": "policy-1",
+          "issuer": "issuer-1",
+          "verification_key_id": "key-1",
+          "verification_method": "configured_policy",
+          "policy_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "authority_epoch": 1,
+          "revocation_epoch": 0,
+          "status": "active",
+          "valid_from": "2026-10-03T09:00:00Z",
+          "expires_at": null,
+          "evidence_digest": "f7f7a637a509a63779b8d0fd8d0e595f8ce9b2ecdbb922596895cdf43f409290"
+        },
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "signature_b64": "Zml4dHVyZS1zaWduYXR1cmU=",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    },
+    {
+      "name": "missing-external-evidence",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 1,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": false,
+          "commit_started_at": null,
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "cancel_initial_guard_publication",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "signature_b64": "Zml4dHVyZS1zaWduYXR1cmU=",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    },
+    {
+      "name": "wrong-action",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 1,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": false,
+          "commit_started_at": null,
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "owner_abort",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "authority_evidence": {
+          "schema_version": "acf.continuation.authority-evidence.v1",
+          "evidence_id": "evidence-1",
+          "trust_root_id": "root-1",
+          "trust_policy_id": "policy-1",
+          "issuer": "issuer-1",
+          "verification_key_id": "key-1",
+          "verification_method": "configured_policy",
+          "policy_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "authority_epoch": 1,
+          "revocation_epoch": 0,
+          "status": "active",
+          "valid_from": "2026-10-03T09:00:00Z",
+          "expires_at": null,
+          "evidence_digest": "f7f7a637a509a63779b8d0fd8d0e595f8ce9b2ecdbb922596895cdf43f409290"
+        },
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "signature_b64": "Zml4dHVyZS1zaWduYXR1cmU=",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    },
+    {
+      "name": "activated-guard",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 1,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": true,
+          "commit_started_at": "2026-10-04T04:00:00Z",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "cancel_initial_guard_publication",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "authority_evidence": {
+          "schema_version": "acf.continuation.authority-evidence.v1",
+          "evidence_id": "evidence-1",
+          "trust_root_id": "root-1",
+          "trust_policy_id": "policy-1",
+          "issuer": "issuer-1",
+          "verification_key_id": "key-1",
+          "verification_method": "configured_policy",
+          "policy_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "authority_epoch": 1,
+          "revocation_epoch": 0,
+          "status": "active",
+          "valid_from": "2026-10-03T09:00:00Z",
+          "expires_at": null,
+          "evidence_digest": "f7f7a637a509a63779b8d0fd8d0e595f8ce9b2ecdbb922596895cdf43f409290"
+        },
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "signature_b64": "Zml4dHVyZS1zaWduYXR1cmU=",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    },
+    {
+      "name": "not-initial-revision",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 2,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": false,
+          "commit_started_at": null,
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "cancel_initial_guard_publication",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "authority_evidence": {
+          "schema_version": "acf.continuation.authority-evidence.v1",
+          "evidence_id": "evidence-1",
+          "trust_root_id": "root-1",
+          "trust_policy_id": "policy-1",
+          "issuer": "issuer-1",
+          "verification_key_id": "key-1",
+          "verification_method": "configured_policy",
+          "policy_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "authority_epoch": 1,
+          "revocation_epoch": 0,
+          "status": "active",
+          "valid_from": "2026-10-03T09:00:00Z",
+          "expires_at": null,
+          "evidence_digest": "f7f7a637a509a63779b8d0fd8d0e595f8ce9b2ecdbb922596895cdf43f409290"
+        },
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "signature_b64": "Zml4dHVyZS1zaWduYXR1cmU=",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    },
+    {
+      "name": "incomplete-before-proof",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 1,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": false,
+          "commit_started_at": null,
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "cancel_initial_guard_publication",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "authority_evidence": {
+          "schema_version": "acf.continuation.authority-evidence.v1",
+          "evidence_id": "evidence-1",
+          "trust_root_id": "root-1",
+          "trust_policy_id": "policy-1",
+          "issuer": "issuer-1",
+          "verification_key_id": "key-1",
+          "verification_method": "configured_policy",
+          "policy_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "authority_epoch": 1,
+          "revocation_epoch": 0,
+          "status": "active",
+          "valid_from": "2026-10-03T09:00:00Z",
+          "expires_at": null,
+          "evidence_digest": "f7f7a637a509a63779b8d0fd8d0e595f8ce9b2ecdbb922596895cdf43f409290"
+        },
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "signature_b64": "Zml4dHVyZS1zaWduYXR1cmU=",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    },
+    {
+      "name": "missing-signature",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 1,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": false,
+          "commit_started_at": null,
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "cancel_initial_guard_publication",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "authority_evidence": {
+          "schema_version": "acf.continuation.authority-evidence.v1",
+          "evidence_id": "evidence-1",
+          "trust_root_id": "root-1",
+          "trust_policy_id": "policy-1",
+          "issuer": "issuer-1",
+          "verification_key_id": "key-1",
+          "verification_method": "configured_policy",
+          "policy_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "authority_epoch": 1,
+          "revocation_epoch": 0,
+          "status": "active",
+          "valid_from": "2026-10-03T09:00:00Z",
+          "expires_at": null,
+          "evidence_digest": "f7f7a637a509a63779b8d0fd8d0e595f8ce9b2ecdbb922596895cdf43f409290"
+        },
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    },
+    {
+      "name": "absent-with-digest",
+      "expected_valid": false,
+      "rationale": "针对 typed 约束的确定性反例。",
+      "instance": {
+        "schema_version": "acf.continuation.initial-guard-cancellation.v1",
+        "approval_id": "external-cancel-1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "tx-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_publication_digest": "db582391057465743016433ca12d5b10a6b486646256f145bbc733a3e8433219",
+        "source_lookup_authority": {
+          "schema_version": "acf.continuation.lookup-authority.v1",
+          "task_instance_id": "task-1",
+          "authority_epoch": 1,
+          "authority_revision": 0,
+          "record_revision": 1,
+          "state": "clean",
+          "pending": null,
+          "record_digest": "a31bb5a10b4acb0b6bfc59a97d6a05855874432664df237337e8d5d0fcd9bacc",
+          "updated_at": "2026-10-03T09:00:00Z",
+          "last_guard_cancellation": null
+        },
+        "initial_guard": {
+          "schema_version": "acf.continuation.transaction-guard.v1",
+          "operation_id": "op-1",
+          "finalize_scope_id": "scope-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "transaction_epoch": "tx-1",
+          "guard_revision": 1,
+          "guard_digest": "0857a2bbd12986b3736db52089acb795d8f85be568b6d35690cf1d30c9815bf2",
+          "state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null,
+          "commit_started": false,
+          "commit_started_at": null,
+          "updated_at": "2026-10-03T09:00:00Z",
+          "active_package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "consumed_reauthorization_digest": null,
+          "previous_guard_digest": null
+        },
+        "all_before_targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "state.json",
+            "before_state": "absent",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "ordinal": 1,
+            "logical_target": "rounds.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 2,
+            "logical_target": "workspace.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 3,
+            "logical_target": "last_run.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 4,
+            "logical_target": "coordination.json",
+            "before_state": "absent",
+            "before_digest": null
+          },
+          {
+            "ordinal": 5,
+            "logical_target": "lease.json",
+            "before_state": "present",
+            "before_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": "cancel_initial_guard_publication",
+        "owner_invalid_reason": "capability_expired",
+        "issuer": "issuer-1",
+        "verification_key_id": "key-1",
+        "authority_evidence": {
+          "schema_version": "acf.continuation.authority-evidence.v1",
+          "evidence_id": "evidence-1",
+          "trust_root_id": "root-1",
+          "trust_policy_id": "policy-1",
+          "issuer": "issuer-1",
+          "verification_key_id": "key-1",
+          "verification_method": "configured_policy",
+          "policy_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "authority_epoch": 1,
+          "revocation_epoch": 0,
+          "status": "active",
+          "valid_from": "2026-10-03T09:00:00Z",
+          "expires_at": null,
+          "evidence_digest": "f7f7a637a509a63779b8d0fd8d0e595f8ce9b2ecdbb922596895cdf43f409290"
+        },
+        "valid_from": "2026-10-04T04:00:00Z",
+        "expires_at": "2026-10-04T04:10:00Z",
+        "signature_algorithm": "Ed25519",
+        "signature_b64": "Zml4dHVyZS1zaWduYXR1cmU=",
+        "cancellation_digest": "a4479cd76588548f1e0f50d3a12cf5597ae9d5dd3672954bf9f472bf0ae69455",
+        "published_at": "2026-10-04T04:00:00Z"
+      }
+    }
+  ],
+  "kind": "concrete_record"
+}

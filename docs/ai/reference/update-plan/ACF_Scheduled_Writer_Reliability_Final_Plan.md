@@ -687,7 +687,7 @@ operation recover / resolve
 | committed receipt，同 operation guard | commit 已完成但 guard 落后 | 显式 recover清 own guard；不重复业务提交 |
 | aborted receipt，同 operation guard | abort 已完成但 guard 落后 | 显式 recover清 own guard；不得commit |
 | terminal receipt，guard属于其他 operation | 当前另有 transaction | 保留guard；旧operation零写 |
-| 正式 candidate package，无 terminal receipt、无 guard、canonical all-before | guard发布前崩溃的 candidate | 终结为 `abandoned_before_guard` 或隔离；不得业务commit |
+| 正式 candidate package，无 terminal receipt、无 guard、canonical all-before | guard发布前崩溃的 candidate | 仅 exact not_attempted/0 可自动 `abandoned_before_guard`；publish_intent/1 按 Protocol §3.1 同身份恢复，原 owner 失效时仅可按 §3.2 fresh 外部批准、cancelled fence 与 `externally_cancelled_guard_publication` receipt 终结；不得业务commit |
 | 正式 candidate package，无 terminal receipt、无 guard、canonical非all-before | 协议不一致现场 | `needs_review` |
 | guard存在，package缺失/损坏 | 恢复证据不完整 | `needs_review`，阻断mutation |
 | guard与package operation/epoch不一致 | registry corruption | `needs_review`，不得猜测 |
@@ -697,6 +697,8 @@ operation recover / resolve
 常规 mutation 不能只检查 guard 文件后就认定安全；guard absent 时只扫描**有界 active candidate 区**，不扫描全部终态历史。
 
 自动 `abandoned_before_guard` 与 owner-authenticated abort 必须使用不同 `domain_outcome` 和证明条件。
+
+publish_intent/1 且 guard absent 不能自动 abandon。原 owner 失效且 canonical all-before 时，Protocol §3.2 冻结独立外部授权取消：完整 typed approval 绑定 package/publication/lookup/initial proposal/all-before/workspace/effect，同锁消费不可逆 cancelled/2 fence，再完成 aborted/externally_cancelled_guard_publication receipt 与精确责任；business/owner 写为零，operation/epoch 不变。pending guard/create 只能按该 fence 取消，不可复用 guard/update cancellation；有 guard 或 third target/pending 则 review。
 
 ---
 
@@ -774,7 +776,7 @@ guard_revision
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `none` | 否 | 正常owner规则 | 是 | 不适用 | 无 | 正常规则 | 否 |
 | `preflight_rejected` | 否 | 原owner正常权限 | 是，新ID | 不适用 | 无 | 原owner仍在 | 仅返回诊断 |
-| `candidate_published` | 尚未guard | state lock外不能视为freeze | 否 | 自动abandon | 不得业务commit | 扫描分类后决定 | 否 |
+| `candidate_published` | 尚未guard | state lock外不能视为freeze | 否 | not_attempted/0 才自动abandon；publish_intent/1 原 owner 失效时仅 Protocol §3.2 外部授权取消 | 不得业务commit | 扫描分类后决定 | 否 |
 | `prepared` | 是，active plan=original | **冻结** | 否 | 条件允许 | abort或原plan roll-forward | 否 | status可查 |
 | `committing` | 是，active plan=original | **冻结** | 否 | 否 | 原plan roll-forward | 否 | status可查 |
 | `needs_recovery` | 是 | **冻结** | 否 | 仅prepared eligible | 当前active plan确定性recover | 否 | status可查 |
@@ -1316,6 +1318,7 @@ historical_result.domain_outcome
 | `released_to_reconciling` | 报告补救释放；下一wake优先WIP/provenance review；不得汇报clean success |
 | `owner_authorized_abort` | 原owner可用新request重新preflight |
 | `abandoned_before_guard` | 候选已安全终结，不代表业务提交 |
+| `externally_cancelled_guard_publication` | 首次 publish_intent/1 在 all-before/无 guard 下由 fresh 外部批准终结；不授予 owner/业务写权限 |
 | 其他blocked/review结果 | 按next_actions执行，不得继续普通业务写 |
 
 ## 16.11 Workspace Review Apply
@@ -1511,6 +1514,7 @@ released_to_running_handoff
 released_to_reconciling
 owner_authorized_abort
 abandoned_before_guard
+externally_cancelled_guard_publication
 blocked_by_effect
 blocked_by_workspace
 identity_drift
@@ -2280,7 +2284,7 @@ acf continuation finalize-handoff
 | 10 | receipt已发布、own guard仍committing | 只修own guard，不重复业务提交 |
 | 11 | A committed，B prepared，A旧repair到达 | A不得清B guard |
 | 12 | committed/aborted历史目录无guard | 正常历史，不判orphan |
-| 13 | package无receipt无guard且all-before | `abandoned_before_guard`，不是owner-auth abort |
+| 13 | package无receipt无guard且all-before | exact not_attempted/0 才 `abandoned_before_guard`；publish_intent/1 原 owner 失效时仅 Protocol §3.2 fresh 外部批准取消，否则 review；不是owner-auth abort |
 | 14 | prepared后assert-owner | authenticated但write_authority=false |
 | 15 | prepared后heartbeat/renew/checkpoint | 被guard阻断 |
 | 16 | index-only变化、working tree相同 | workspace fingerprint检测漂移 |

@@ -10,7 +10,7 @@
 
 ### 1.1 Frozen transition table
 
-未列出的边一律非法并零写。三类 abort 的证明彼此不替代：owner abort 必须是 prepared/original 且 commit_started=false、原 owner capability 仍有效、all-before；abandon 必须具有 package 身份相符的 durable guard-publication=not_attempted、没有 guard/receipt 且 all-before；resolution abort 只允许已授权的 restore_original_before plan 完成并证明 all-before。任一证明缺失或冲突均进入 needs_review，禁止从当前 guard absence 推断 guard 从未发布。
+未列出的边一律非法并零写。四类 abort 的证明彼此不替代：owner abort 必须是 prepared/original 且 commit_started=false、原 owner capability 仍有效、all-before；abandon 必须具有 package 身份相符的 durable guard-publication=not_attempted、没有 guard/receipt 且 all-before；resolution abort 只允许已授权的 restore_original_before plan 完成并证明 all-before；首次 publication cancellation 只允许 §3.2 的 fresh 外部签名批准、all-before 与 cancelled fence。任一证明缺失或冲突均进入 needs_review，禁止从当前 guard absence 推断 guard 从未发布。
 
 | from | allowed next |
 |---|---|
@@ -22,13 +22,15 @@
 | resolution_candidate | resolution_prepared、needs_review |
 | resolution_prepared | resolution_committing、needs_review |
 | resolution_committing | committed、aborted**、needs_review |
-| needs_review | prepared、resolution_candidate、resolution_prepared、resolution_committing |
+| needs_review | prepared、resolution_candidate、resolution_prepared、resolution_committing、aborted[I] |
 | committed | 无；terminal |
 | aborted | 无；terminal |
 
 * 表中 prepared→aborted* 仅是 owner-authenticated ordinary abort，且要求 durable guard 的 active_plan_kind=original、commit_started=false；candidate_published→aborted* 是独立的 guard 前 abandon，必须满足本节 durable not_attempted publication proof。needs_recovery 与 needs_review 没有 ordinary abort 边；只能先按上表恢复到 eligible transition，不能借 state label 代替其证明。
 
 ** resolution_committing→aborted 只表示已验证的 restore_original_before resolution 终态，必须 all-before、effective_plan_kind=resolution、resolution authority/plan digest 精确匹配；它不是普通 owner abort。
+
+[I] needs_review→aborted 仅限没有 live guard 的首次 publish_intent/1 crash prefix，按 §3.2 消费外部批准并完成取消 fence/receipt；不授予任何有 guard 的 review 状态 ordinary abort。candidate_published→aborted 除既有 abandon 外也可使用同一 §3.2 路径，domain outcome 必须区分。
 
 `needs_review` 的恢复边受 active plan 严格约束。active_plan_kind=original 时，按 §1.2 可恢复到 prepared，或创建 resolution_candidate；active_plan_kind=resolution 时禁止进入 `resolution_candidate`，只能恢复**同一个已激活 resolution**：`commit_started=false` 时可 `needs_review→resolution_prepared`，`commit_started=true` 时可 `needs_review→resolution_committing`。这两个 activated-resolution review exit 不是重新激活，也不得更换 resolution identity、plan 或 package。
 
@@ -98,7 +100,23 @@ Candidate publish 后、guard 前崩溃且 canonical all-before 只有在 exact 
 
 两条分支最终都必须 reopen 验证 live guard 完整等于 initial proposal，且 state=prepared、active_plan_kind=original、resolution_id=null、guard_revision=1、commit_started=false；然后才 CAS publication record `publish_intent/1 → published/2` 并绑定 `published_guard_revision=1` 与 exact guard digest。响应丢失时重读同一 publication/authority/guard 前缀，成功结果只读 replay。
 
-若 initial proposal 缺失/损坏、lookup pending 指向 third digest/locator、guard 已存在但不等于 proposal、receipt 已存在、owner freshness 在“clean/no pending”分支失效、canonical target 不是 all-before，或任一 identity/revision 漂移，则保持 needs_review、零 business write、零新 operation；不得删除 publication intent、不得把它改写成 `not_attempted`、不得自动 abandon。若 exact pending 已 durable，则 owner 后续过期不取消该 pending，只能按 §6.1 完成或在 third-state 证据下进入 review；不得伪造新的 pending。
+若 initial proposal 缺失/损坏、lookup pending 指向 third digest/locator、guard 已存在但不等于 proposal、receipt 已存在、owner freshness 在“clean/no pending”分支失效、canonical target 不是 all-before，或任一 identity/revision 漂移，则保持 needs_review、零 business write、零新 operation；不得删除 publication intent、不得把它改写成 `not_attempted`、不得自动 abandon。原 owner 后续失效时，可明确请求 §3.2 的独立外部授权取消；没有该批准，exact pending 仍只能按 §6.1 完成或进入 review，不得伪造新的 pending。
+
+### 3.2 Externally authorized initial-publication cancellation
+
+计划中的 v2 显式入口冻结为 `operation recover <worktree> --task-id <task> --operation-id <operation> --initial-guard-cancellation-file <approval.json> --json`；只接受本节 typed approval，不能由 finalize 自动选择或用 abort-if-eligible 绕过。成功 mutation 返回 resumed、formal_operation_created=false、exit=0、routing=no_action、authorization.write_authority_granted=false；历史 query/replay 返回 queried/replayed 且三项 change lists 为空。fence 未完成 terminal 时仍为 candidate/review recovery observation，按 §12 transaction_restricted/4 报告；失效/缺少批准按 authorization_required 或 authority_evidence_invalid/3，未知证据 fail closed。此处只冻结接口，不实现命令。
+
+本路径只覆盖 candidate marker 已 durable、guard-publication=`publish_intent/revision=1`、live guard absent、receipt absent、原 owner 当前已失效且六个 canonical target 全部 all-before。它是外部授权的 terminal cancellation，不是 automatic abandon、owner abort、resolution activation 或 owner takeover。唯一 outcome 为 `aborted/externally_cancelled_guard_publication`，business_committed=false、effective_plan_kind=original；不写 business targets、不 revoke/cleanup 原 owner-context、不产生 handoff 权限、不创建新 operation。普通 mutation/claim 必须检查有界 active candidate 和 cancelled fence，不能凭 guard absence 放行。
+
+I0（fresh proof）：同一 task state lock 内重读并独立复算 request/plan/package/marker/publication（含 marker 冻结的 revision-0 digest）、initial guard proposal 与 lookup-authority。固定 task_instance/operation/epoch/scope/request/lease/generation/package；publication 必须 exact publish_intent/1/null published pointers，proposal 必须 exact prepared/original/revision=1/commit_started=false。逐 target 比较当前 bytes/absence 与 package 原始 before-image（不是只信一个 all_before 布尔值）；验证当前 workspace/effect snapshot，但取消不要求它们等于 prepare 时的 WIP，也不解释或改写新 WIP。lookup 只允许 exact clean/no pending，或 exact guard/create pending（expected=null、new=initial guard digest、staged=该 proposal、record locator=本 task live guard）。不明 namespace/third pending、已有 guard（即使 exact initial guard）、任一 third target、corrupt/missing/budget-exceeded evidence 均零 metadata/business 写拒绝；已有 guard 走原 prepared/resolution 合同。当前 owner_invalid_reason 必须由可信 verifier 独立证明，不是 caller 自述。
+
+I1（fresh external authorization）：`initial-guard-cancellation.schema.json` 是完整 typed immutable approval/audit。Ed25519 签名的 exact payload/domain/projection 见 Catalog；按 resolution 相同的外部 trust-root/policy/key/evidence 校验规则验证 issuer、key、scope/action、时间窗、当前 authority/revocation epoch 和签名，Scheduled Writer 不得自行批准。approval 绑定 I0 的 source_publication_digest、完整 source_lookup_authority CAS snapshot、initial guard、package 与六项 all_before_targets、当前 workspace/effect snapshot；lease/generation 是旧 operation 的身份而非要求失效 owner 再授权。authority-evidence 自身 digest 必须重算，digest 或路径字符串不等于授权。approval 在 `transactions/<operation_id>/initial-guard-cancellations/<cancellation_digest>.json` create-if-absent durable/reopen；未消费 approval 不授予写权限，过期/撤销后只可取得新的外部 approval，旧 approval 文件不覆盖、不删除。预留的 cancellation metadata headroom 必须在 candidate publication 前计费；容量不足零 fence 写。
+
+I2（不可逆取消 fence / approval consumption）：重新执行 I0/I1 fresh 检查后，CAS exact publication task/operation/epoch/package/state/revision/current digest `publish_intent/1→cancelled/2`，published_guard_revision/digest 仍 null，initial_guard_cancellation 精确指向已 durable approval。重算 record_digest 并 reopen。这是取消 decision consumption 点，尚不是 historical terminal receipt；绝不回退 not_attempted 或改写 marker。任何 guard/create worker（包括 §6.1 重启 pending completion）必须同锁先检查当前 publication；cancelled 禁止创建 guard，published/existing guard 禁止走取消。两者竞争只能一个在锁内消费成功；stale worker 零写。operation 与 epoch、formal_operation_count、reservation ownership 全部保持。
+
+I3（cancel pending / terminal）：cancelled fence 已 durable 后，如 lookup 仍完整等于 approval.source_lookup_authority 且其中是 exact guard/create pending，CAS clean/pending=null、record_revision 精确+1、authority_revision 保留此前 publishing 已递增的值，last_guard_cancellation 原 update audit head 保留；只取消本次未消费 create，不写/删 live guard。该取消由 publication 的 immutable approval pointer 证明，不冒用 §6.1.1 update-cancellation audit。clean/no pending 源不改 lookup。中断后只接受完整 source snapshot 或这一确定性 clean successor；已 clean 再 replay 不递增 revision，其他变动进入 review，不能清 successor pending。随后再次验证 all-before 与 guard absence，以 §6.1 receipt/create 发布 immutable aborted receipt，receipt.initial_guard_cancellation 与 fence pointer 完全相同并进入 canonical_result_digest/receipt_digest；receipt 是 terminal linearization point。receipt publishing pending 的所有前缀只按同 receipt bytes 恢复，禁止重建批准/operation。
+
+I4（责任 / replay）：receipt 后 durable 记录 cleanup/index/handoff=not_required 或精确责任终态，保留 exact fully-accounted operation_owned reservation/clean ledger pair 为 future-GC responsibility；不减 held_total_bytes，实际 GC 仍受 §8.1。取消 fence、approval、初始 proposal、marker/package 均保留审计，绝不伪称 never-published；新 attempt 只能在 terminal/responsibility 完成后按通常 fresh gates 进入。approval durable 前/后、fence durable 前/后、pending clean 前/后、receipt pending/receipt durable、责任记录之后均可恢复同一 identity。fence 前每次重试要求新的当前有效验证；fence 已消费后，authority 随后过期/撤销不撤回 decision，只允许完成零业务写的精确 terminal/责任前缀，并继续检查 guard absence/all-before（receipt durable 后只信历史、不重做 business）；证据漂移保持 review、不覆盖。保留首次 approval/receipt 的完整 canonical bytes 与时间戳，响应丢失后的 query/replay 只读、不再消费或推进 revision。
 
 ## 4. Resolution Publication / Activation
 
@@ -176,7 +194,7 @@ lookup-authority.schema.json 位于 R/lookup-authority.json，专用于 receipts
 - stage 完整新 record bytes（delete 不 stage），生成 pending={operation_id,namespace,action,record_locator,expected_record_digest,new_record_digest,staged_record_locator}。create expected=null，update/delete expected 为当前 verified digest；locator 必须是 exact own namespace path。pending 在业务 mutation/marker 前必须 durable。
 - CAS authority 为 publishing：authority_revision 精确+1，record_revision+1，pending intent durable；这先使所有旧 index watermark 落后，再 publish/remove authoritative artifact。
 - fresh 验 expected artifact，create-if-absent/update CAS/delete exact matching own identity；reopen 校验 new record digest/schema。最后 CAS authority clean、pending=null、record_revision+1，authority_revision 保留此次值。不得跳过 pending 或在干净 record 中先发布 artifact。
-- crash/publishing prefix：只允许 same-identity recovery 同锁验证 pending 和实际 artifact。已等于 new digest/absence 时零 artifact 写完成 clean；仍 expected 时 fresh 验证后执行批准的同一发布，或仅对 §6.1.1 证明未消费的 guard update 取消 pending；任何 third digest、missing staged bytes 或 identity conflict → needs_review，不自动 clear/reset。receipt digest 相同只读 replay、异 digest 拒绝；每个 distinct 实际 guard revision/clear 都推进 authority revision。
+- crash/publishing prefix：只允许 same-identity recovery 同锁验证 pending 和实际 artifact。已等于 new digest/absence 时零 artifact 写完成 clean；仍 expected 时 fresh 验证后执行批准的同一发布，或对 §6.1.1 证明未消费的 guard update 取消 pending。首次 guard/create 必须先同锁重读 guard-publication；cancelled fence 禁止补建 guard，只能按 §3.2 的已消费批准清理 exact pending 并终结；无 fence 时独立外部取消也必须先通过 §3.2 fresh proof，不能直接套用 update cancellation。任何 third digest、missing staged bytes 或 identity conflict → needs_review，不自动 clear/reset。receipt digest 相同只读 replay、异 digest 拒绝；每个 distinct 实际 guard revision/clear 都推进 authority revision。
 - status/find/diagnose 不恢复、不写 authority。遇 publishing/needs_review/missing/invalid authority，absence 一律 operation_lookup_incomplete；已验证 exact 历史 receipt 可保留结果，但不能证明其他 range complete、盲目 retry 或授予权限。
 
 query 在 state lock 内取得 verified clean authority snapshot（task_instance/epoch/authority_revision + snapshot_digest），执行 direct receipt→candidate/guard，再验证可选 index。index complete 只在 epoch/task 相同、coverage_through_authority_revision **等于** fresh snapshot revision、coverage_snapshot_digest 重算且完整覆盖 bounded receipts+candidate+guard 集时证明 absence；watermark 小于或大于 snapshot、未知 record、遗漏 namespace、pending publication 均 operation_lookup_incomplete，不得 not-found。

@@ -209,6 +209,24 @@ try {
     $badPlan.targets[1].original_after_blob_locator = $badPlan.targets[1].original_before_blob_locator
     Invoke-CopyCase 'copy/plan-invents-noop-after-locator' $original $intent $badPlan $false
     Write-Output "Cross-record preserve/write coverage: $copyCaseCount copy assertions"
+    # Native typing of the exact leaves and parents used by the final bottom-up oracle.
+    $finalVectors = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'final_p1_golden_vectors.json') -Raw | ConvertFrom-Json -AsHashtable
+    foreach ($pair in @(
+        @('workspace-components', $finalVectors.workspace.components),
+        @('workspace-fingerprint', $finalVectors.workspace.fingerprint),
+        @('transaction-package', $finalVectors.workspace.package),
+        @('storage-measurement', $finalVectors.storage.measurement),
+        @('reservation-ledger', $finalVectors.storage.ledger),
+        @('reservation', $finalVectors.storage.reservations['reservation-1'])
+    )) {
+        Invoke-RecordCase "final-bottom-up/$($pair[0])" $pair[0] $pair[1] $true
+    }
+    foreach ($prefix in @('clean', 'pending')) {
+        $recovery = $finalVectors.recovery[$prefix]
+        Invoke-RecordCase "final-cancel/$prefix/approval" 'initial-guard-cancellation' $recovery.approval $true
+        Invoke-RecordCase "final-cancel/$prefix/publication" 'guard-publication' $recovery.publication $true
+        Invoke-RecordCase "final-cancel/$prefix/lookup" 'lookup-authority' $recovery.lookup $true
+    }
     if ($failures.Count -gt 0) { throw ($failures -join [Environment]::NewLine) }
     Write-Output "PASS: $($concrete.Count) concrete schemas; shared common defs; $caseCount instances; 3 dialect probes"
     exit 0
