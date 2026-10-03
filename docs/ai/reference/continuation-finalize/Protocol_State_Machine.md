@@ -386,7 +386,11 @@ intent.receipt_digest=D 的绑定在 config/control enabled 前 durable；config
 
 ## 10. Workspace Fingerprint
 
-Prepared fingerprint 的 exact typed input 为 workspace-components.schema.json，包含 HEAD、canonical index stage stream、staged/unstaged、tracked dirty content、untracked path/content、rename/copy pair、symlink target、stat-only paths、submodule identity/status（如适用）、snapshot version。各 component 字段/domain/排序/exclusion 唯一见 Catalog Closure projections。terminal receipt 发布前每次 roll-forward 必须重采样；漂移按当前 state 进入 eligible abort 或 workspace review。
+Prepared fingerprint 的 exact typed input 为 workspace-components.schema.json，包含 HEAD、canonical index stage stream、staged/unstaged、tracked dirty content、untracked path/content、rename/copy pair、symlink target、stat-only paths、固定空 submodule array、snapshot version。各 component 字段/domain/排序/exclusion 唯一见 Catalog Closure projections。file leaf/content witness 必须从 exact bytes 复算 SHA-256(acf.finalize.workspace-content.v1 ASCII + NUL + exact bytes)，raw SHA256(bytes) 拒绝，即使父摘要自洽。terminal receipt 发布前每次 roll-forward 必须重采样；漂移按当前 state 进入 eligible abort 或 workspace review。
+
+v1 finalize prepare/recovery 不支持 submodule。任何 submodule entry（包括 clean、dirty、未初始化或 HEAD/index 不一致）或 HEAD/index gitlink（mode `160000`）必须在 blocking preflight、formal package/candidate/guard 发布之前拒绝；不生成可用 fingerprint，不发生 formal business writes。request-ID binding 可按既有 normalize 后顺序保留，但不表示 formal operation 存在。采样器必须完整识别 submodule，不得跳过或删除 entry 后提交空数组；不实施递归内容捕获。
+
+任何恢复入口在 prepared snapshot 和 fresh observation 上执行同一拒绝规则，先于业务 roll-forward/abort/resolution writes；遇到 submodule 保持现有 transaction freeze，fail-closed、零 business writes，不以 fingerprint equality 或 dirty=true 放行，也不覆盖旧 package/guard/用户 WIP。terminal 历史查询/replay 仍按既有只读规则，不由该拒绝推翻 immutable receipt。非空旧 snapshot 不兼容；仅保留 `submodule=[]` 的字段、component domain 与空值摘要兼容。
 
 完整 record shape 由 workspace-fingerprint.schema.json 冻结。采样必须在单一稳定窗口生成各 component digest；任一 component 在采样首尾发生变化，整个 sample 标记 changed_during_sample 并重试或进入 review。logical path 统一使用 repository-relative UTF-8 NFC-free 原始 code-point sequence；Windows case-fold alias 作为冲突而不是自动归一化。
 

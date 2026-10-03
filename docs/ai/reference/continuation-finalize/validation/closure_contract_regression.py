@@ -79,6 +79,11 @@ def digest(spec, record):
     return hashlib.sha256(wire(spec, record)).hexdigest()
 
 
+def content_digest(data):
+    # File leaves use exact bytes, not canonical JSON or a Git object hash.
+    return hashlib.sha256(b"acf.finalize.workspace-content.v1\0" + data).hexdigest()
+
+
 def six_targets(targets):
     assert len(targets) == 6
     assert [(t["ordinal"], t["logical_target"]) for t in targets] == list(enumerate(ROLES))
@@ -343,6 +348,13 @@ class ClosureRegression(unittest.TestCase):
             good = fixture("workspace-components")
             self.assertEqual(digest(s, good), digest(s, dict(good, sampled_at="changed")))
             changed = copy.deepcopy(good)
+            if component == "submodule":
+                self.assertEqual(good[component], [])
+                self.assertEqual(schema("workspace-components")["properties"][component]["maxItems"], 0)
+                # A nonempty legacy observation is digestible, never admissible.
+                changed[component].append(dict(path="module", head="1" * 40, index_head="1" * 40, dirty=True))
+                self.assertNotEqual(digest(s, good), digest(s, changed))
+                continue
             key = next(iter(changed[component][0]))
             changed[component][0][key] = "different"
             self.assertNotEqual(digest(s, good), digest(s, changed))

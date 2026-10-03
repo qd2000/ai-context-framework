@@ -1,5 +1,16 @@
 # WS027 公共合同有界回归
 
+最新 checkpoint 从 `e3cf9015a2b9e279117342f9ee37b11450683827` 仅修复 reviewer `exec_01d2b460b7f740eda4c0c2a616682e9b` 的两项 P1：file leaf/content witness 统一 frozen domain，父摘要自底向上更新；v1 prepare/recovery 拒绝任何 submodule/gitlink。当前 native schema 验证为 36 concrete schemas + common、345 instances、5 copy assertions、3 dialect probes。新增 focused 5项及起始 HEAD 精确两项失败负控见 [Workspace_Content_Submodule_Evidence.md](Workspace_Content_Submodule_Evidence.md)。ADR-0008 保持 Proposed，等待 fresh independent whole-Gate review。
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/workspace_content_regression.py
+$LASTEXITCODE
+uv run python docs/ai/reference/continuation-finalize/validation/workspace_content_regression.py --baseline-ref e3cf9015a2b9e279117342f9ee37b11450683827
+$LASTEXITCODE
+```
+
+预期依次 exit=0、1；负控必须 tests=2、failures=2、errors=0，并先成功验证 baseline 的既有完整正例。向量固定提交，测试不重生成；raw leaf 即使父摘要自洽也拒绝，dirty internal WIP 的不同 bytes 即使旧 fingerprint 相同也均拒绝。以下保留前次 checkpoint 的有界历史证据。
+
 本轮从 `7b26fe706cc191f9cffd57c626eb084b9a464806` 修复 Protocol §3.1 分支3的 review-only workspace/HEAD/Effect 漂移死端：exact consumed initial guard、identity/lineage、receipt absence 与六项 all-before 保持时，先完成 publication metadata，再经既有 fresh owner abort 或外部 resolution gates 收口。保留真实 review/freeze/no authority。精确证据见 [Initial_Live_Guard_Review_Drift_Evidence.md](Initial_Live_Guard_Review_Drift_Evidence.md)；前次 checkpoint 的历史证据见 [Initial_Live_Guard_Evidence.md](Initial_Live_Guard_Evidence.md)。public result 新增可选 typed effect_observation，package/publication/guard 的 schemas/digest projections 不变。focused 13项为 stdlib-only 合同 oracle，不证明生产执行或 Gate B0 通过。
 
 ```powershell

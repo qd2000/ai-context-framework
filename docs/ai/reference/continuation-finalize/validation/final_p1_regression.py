@@ -1,7 +1,6 @@
 """Two final B0 P1 oracles: fixed typed evidence, no runtime, filesystem or crypto executor."""
 import base64
 import copy
-import hashlib
 import json
 import unittest
 import closure_contract_regression as c
@@ -63,6 +62,8 @@ def verify_workspace(x):
     w, f, p = (x[k] for k in ('components', 'fingerprint', 'package'))
     assert set(w) == set(c.schema('workspace-components')['properties'])
     assert w['schema_version'] == 'acf.continuation.workspace-components.v1' and w['snapshot_version'] == 1
+    assert w['submodule'] == [], 'v1 finalize does not support submodules'
+    assert all(e['mode'] != '160000' for e in w['index_stage']), 'v1 finalize rejects gitlinks'
     assert p['prepared_workspace_snapshot_locator'] == 'prepared-workspace-components.json'
     assert x['resolved_locator'] == f"transactions/{p['operation_id']}/prepared-workspace-components.json"
     assert x['path_protection_verified']
@@ -98,7 +99,7 @@ def verify_workspace(x):
     assert len(actual_witnesses)==len(set(actual_witnesses)) and set(actual_witnesses)==expected_witnesses
     for witness in x['content_witnesses']:
         entry = w[witness['component']][witness['index']]
-        actual = hashlib.sha256(base64.b64decode(witness['bytes_b64'], validate=True)).hexdigest()
+        actual = c.content_digest(base64.b64decode(witness['bytes_b64'], validate=True))
         assert entry[witness['digest_field']] == actual
     for name in COMPONENTS:
         assert f[name + '_digest'] == c.digest(ss[name + '_digest'], w)

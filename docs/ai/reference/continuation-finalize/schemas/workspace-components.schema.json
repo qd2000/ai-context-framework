@@ -47,7 +47,10 @@
           },
           "mode": {
             "type": "string",
-            "pattern": "^[0-7]{6}$"
+            "pattern": "^[0-7]{6}$",
+            "not": {
+              "const": "160000"
+            }
           },
           "oid": {
             "type": "string",
@@ -345,6 +348,8 @@
     },
     "submodule": {
       "type": "array",
+      "maxItems": 0,
+      "description": "v1 finalize prepare/recovery 不支持 submodule；保留空数组字段和既有 digest domain，不允许非空 entry。",
       "items": {
         "type": "object",
         "additionalProperties": false,

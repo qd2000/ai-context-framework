@@ -7,7 +7,6 @@ Protocol branch, via git objects; missing files/parse failures are not evidence.
 import argparse
 import base64
 import copy
-import hashlib
 import unittest
 import closure_contract_regression as c
 import final_p1_regression as f
@@ -27,7 +26,7 @@ def example():
                     if t['before_state'] == 'present' else None) for t in p['targets']}
     for t in p['targets']:
         b = before_bytes[t['logical_target']]
-        t['before_digest'] = hashlib.sha256(b).hexdigest() if b is not None else None
+        t['before_digest'] = c.content_digest(b) if b is not None else None
     p['package_digest'] = f.hash_record('acf.finalize.package.v1', p, ('package_digest', 'published_at'))
     g = copy.deepcopy(f.vectors()['recovery']['clean']['approval']['initial_guard'])
     for k in ('operation_id', 'finalize_scope_id', 'client_request_id', 'lease_id', 'generation', 'transaction_epoch'):
@@ -119,7 +118,7 @@ def drift(x, kind='untracked'):
     if kind == 'head': w['components']['head'] = '2'*40
     else:
         data = b'user WIP retained verbatim'
-        entry = dict(path='user-notes.txt', kind='file', content_digest=hashlib.sha256(data).hexdigest(), symlink_target=None)
+        entry = dict(path='user-notes.txt', kind='file', content_digest=c.content_digest(data), symlink_target=None)
         w['components']['untracked'].append(entry)
         w['content_witnesses'].append(dict(component='untracked', index=len(w['components']['untracked'])-1,
                                            digest_field='content_digest', bytes_b64=base64.b64encode(data).decode()))
@@ -198,7 +197,7 @@ def complete(x):
             b = x['current_bytes'][t['logical_target']]
             assert b == x['before_bytes'][t['logical_target']]
             assert t['before_state'] == ('absent' if b is None else 'present')
-            assert t['before_digest'] == (None if b is None else hashlib.sha256(b).hexdigest())
+            assert t['before_digest'] == (None if b is None else c.content_digest(b))
     except (AssertionError, KeyError, TypeError):
         return 'review_zero_writes'
     pub.update(state='published', revision=2, published_guard_revision=1,
@@ -233,7 +232,7 @@ Fresh credential/Effect verifier verdicts are explicit inputs, not an executor.
         for t in p['targets']:
             b = x['current_bytes'][t['logical_target']]
             assert t['before_state'] == ('absent' if b is None else 'present')
-            assert t['before_digest'] == (None if b is None else hashlib.sha256(b).hexdigest())
+            assert t['before_digest'] == (None if b is None else c.content_digest(b))
         assert c.owner_abort_eligible(guard_state=g['state'], plan_kind=g['active_plan_kind'],
             commit_started=g['commit_started'], commit_started_at=g['commit_started_at'],
             capability_valid=x['owner_valid'], all_before=x['current_bytes']==x['before_bytes'], publication_lineage_valid=True)

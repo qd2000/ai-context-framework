@@ -53,14 +53,7 @@
             "path": "stat.txt"
           }
         ],
-        "submodule": [
-          {
-            "path": "module",
-            "head": "1111111111111111111111111111111111111111",
-            "index_head": "1111111111111111111111111111111111111111",
-            "dirty": false
-          }
-        ],
+        "submodule": [],
         "sampled_at": "2026-10-03T09:00:00Z"
       }
     },
@@ -115,6 +108,61 @@
             "path": "stat.txt"
           }
         ],
+        "submodule": [],
+        "sampled_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "unsupported-submodule-dirty-False-head-1",
+      "expected_valid": false,
+      "rationale": "v1 finalize rejects every submodule before formal business writes.",
+      "instance": {
+        "schema_version": "acf.continuation.workspace-components.v1",
+        "snapshot_version": 1,
+        "head": "1111111111111111111111111111111111111111",
+        "index_stage": [
+          {
+            "path": "file.txt",
+            "mode": "100644",
+            "oid": "1111111111111111111111111111111111111111",
+            "stage": 0
+          }
+        ],
+        "tracked_dirty": [
+          {
+            "path": "file.txt",
+            "staged_state": "present",
+            "staged_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "unstaged_state": "present",
+            "unstaged_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "untracked": [
+          {
+            "path": "new.txt",
+            "kind": "file",
+            "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "symlink_target": null
+          }
+        ],
+        "rename_copy": [
+          {
+            "kind": "rename",
+            "source": "old.txt",
+            "destination": "file.txt"
+          }
+        ],
+        "symlink": [
+          {
+            "path": "link",
+            "target": "file.txt"
+          }
+        ],
+        "stat_only": [
+          {
+            "path": "stat.txt"
+          }
+        ],
         "submodule": [
           {
             "path": "module",
@@ -123,6 +171,247 @@
             "dirty": false
           }
         ],
+        "sampled_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "unsupported-submodule-dirty-False-head-2",
+      "expected_valid": false,
+      "rationale": "v1 finalize rejects every submodule before formal business writes.",
+      "instance": {
+        "schema_version": "acf.continuation.workspace-components.v1",
+        "snapshot_version": 1,
+        "head": "1111111111111111111111111111111111111111",
+        "index_stage": [
+          {
+            "path": "file.txt",
+            "mode": "100644",
+            "oid": "1111111111111111111111111111111111111111",
+            "stage": 0
+          }
+        ],
+        "tracked_dirty": [
+          {
+            "path": "file.txt",
+            "staged_state": "present",
+            "staged_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "unstaged_state": "present",
+            "unstaged_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "untracked": [
+          {
+            "path": "new.txt",
+            "kind": "file",
+            "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "symlink_target": null
+          }
+        ],
+        "rename_copy": [
+          {
+            "kind": "rename",
+            "source": "old.txt",
+            "destination": "file.txt"
+          }
+        ],
+        "symlink": [
+          {
+            "path": "link",
+            "target": "file.txt"
+          }
+        ],
+        "stat_only": [
+          {
+            "path": "stat.txt"
+          }
+        ],
+        "submodule": [
+          {
+            "path": "module",
+            "head": "2222222222222222222222222222222222222222",
+            "index_head": "1111111111111111111111111111111111111111",
+            "dirty": false
+          }
+        ],
+        "sampled_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "unsupported-submodule-dirty-True-head-1",
+      "expected_valid": false,
+      "rationale": "v1 finalize rejects every submodule before formal business writes.",
+      "instance": {
+        "schema_version": "acf.continuation.workspace-components.v1",
+        "snapshot_version": 1,
+        "head": "1111111111111111111111111111111111111111",
+        "index_stage": [
+          {
+            "path": "file.txt",
+            "mode": "100644",
+            "oid": "1111111111111111111111111111111111111111",
+            "stage": 0
+          }
+        ],
+        "tracked_dirty": [
+          {
+            "path": "file.txt",
+            "staged_state": "present",
+            "staged_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "unstaged_state": "present",
+            "unstaged_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "untracked": [
+          {
+            "path": "new.txt",
+            "kind": "file",
+            "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "symlink_target": null
+          }
+        ],
+        "rename_copy": [
+          {
+            "kind": "rename",
+            "source": "old.txt",
+            "destination": "file.txt"
+          }
+        ],
+        "symlink": [
+          {
+            "path": "link",
+            "target": "file.txt"
+          }
+        ],
+        "stat_only": [
+          {
+            "path": "stat.txt"
+          }
+        ],
+        "submodule": [
+          {
+            "path": "module",
+            "head": "1111111111111111111111111111111111111111",
+            "index_head": "1111111111111111111111111111111111111111",
+            "dirty": true
+          }
+        ],
+        "sampled_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "unsupported-submodule-dirty-True-head-2",
+      "expected_valid": false,
+      "rationale": "v1 finalize rejects every submodule before formal business writes.",
+      "instance": {
+        "schema_version": "acf.continuation.workspace-components.v1",
+        "snapshot_version": 1,
+        "head": "1111111111111111111111111111111111111111",
+        "index_stage": [
+          {
+            "path": "file.txt",
+            "mode": "100644",
+            "oid": "1111111111111111111111111111111111111111",
+            "stage": 0
+          }
+        ],
+        "tracked_dirty": [
+          {
+            "path": "file.txt",
+            "staged_state": "present",
+            "staged_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "unstaged_state": "present",
+            "unstaged_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "untracked": [
+          {
+            "path": "new.txt",
+            "kind": "file",
+            "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "symlink_target": null
+          }
+        ],
+        "rename_copy": [
+          {
+            "kind": "rename",
+            "source": "old.txt",
+            "destination": "file.txt"
+          }
+        ],
+        "symlink": [
+          {
+            "path": "link",
+            "target": "file.txt"
+          }
+        ],
+        "stat_only": [
+          {
+            "path": "stat.txt"
+          }
+        ],
+        "submodule": [
+          {
+            "path": "module",
+            "head": "2222222222222222222222222222222222222222",
+            "index_head": "1111111111111111111111111111111111111111",
+            "dirty": true
+          }
+        ],
+        "sampled_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "gitlink-with-empty-submodule",
+      "expected_valid": false,
+      "rationale": "Cannot conceal an index gitlink by omitting submodule entries.",
+      "instance": {
+        "schema_version": "acf.continuation.workspace-components.v1",
+        "snapshot_version": 1,
+        "head": "1111111111111111111111111111111111111111",
+        "index_stage": [
+          {
+            "path": "file.txt",
+            "mode": "160000",
+            "oid": "1111111111111111111111111111111111111111",
+            "stage": 0
+          }
+        ],
+        "tracked_dirty": [
+          {
+            "path": "file.txt",
+            "staged_state": "present",
+            "staged_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "unstaged_state": "present",
+            "unstaged_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "untracked": [
+          {
+            "path": "new.txt",
+            "kind": "file",
+            "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "symlink_target": null
+          }
+        ],
+        "rename_copy": [
+          {
+            "kind": "rename",
+            "source": "old.txt",
+            "destination": "file.txt"
+          }
+        ],
+        "symlink": [
+          {
+            "path": "link",
+            "target": "file.txt"
+          }
+        ],
+        "stat_only": [
+          {
+            "path": "stat.txt"
+          }
+        ],
+        "submodule": [],
         "sampled_at": "2026-10-03T09:00:00Z"
       }
     }

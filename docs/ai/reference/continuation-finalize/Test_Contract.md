@@ -57,7 +57,7 @@ Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/r
 | test_b0_05_request_persist_before_dispatch | 5 | dispatch 前 caller durable；normalize 成功后服务端 task-instance-wide request-ID binding 先于 blocking preflight/operation lookup，preflight rejection 也保留 binding；重启 replay 与跨 lease/generation 同 ID 改 digest conflict |
 | test_b0_06_lookup_coverage_and_repair | 6 | direct locator 不依赖 index；partial/unknown 不得 not-found |
 | test_b0_07_result_exit_wrapper_matrix | 7 | Protocol §12 唯一映射 + exit 0/1/2/3/4/5/70；非零 JSON 仍解析；有界可执行入口见 validation/README.md |
-| test_b0_08_workspace_fingerprint_components | 8 | HEAD/index/dirty/untracked/rename/symlink/stat/submodule 漂移均检测 |
+| test_b0_08_workspace_fingerprint_components | 8 | HEAD/index/dirty/untracked/rename/symlink/stat 漂移检测；domain-separated file leaves；任意 submodule/gitlink fail-closed |
 | test_b0_09_resolution_activation_and_replay | 9 | 激活前 original；激活后只 resolution；response-loss 同 identity |
 | test_b0_10_effect_gate_target_totality | 10 | proposed-state gate；所有 target disposition 完整才激活 |
 | test_b0_11_cleanup_successor_isolation | 11 | terminal 后 cleanup 可恢复；只作用 exact old identity |
@@ -69,6 +69,10 @@ Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/r
 | test_b0_17_cross_feature_counterexamples | 17 | plan 45 + Δ1–Δ13 全部映射且无矛盾 |
 
 ## B. Pre-Freeze Δ1–Δ13
+
+Topic 8 的 v1 submodule 反例必须固定同一 path/head/index_head/dirty=true，两次 internal WIP exact bytes 不同而旧投影/hash 相同；两份 prepared/fresh observation 均拒绝，不能因 dirty boolean 不变而放行。另覆盖 clean/dirty、HEAD/index 差异、缺省/非空 submodule、gitlink mode=160000 即使数组为空、prepared/fresh recovery 拒绝且完整输入不变/零业务写。合法空数组保留字段/domain 并参加 bottom-up parent digest；不要求或实施递归采样。
+
+file content 正控必须固定 actual bytes、domain+NUL wire_hex 与 leaf SHA-256，向上独立复算 component、fingerprint、snapshot、package 和受影响 recovery 记录。负控将所有 leaf 改为 raw SHA256(bytes)，自洽复算全部父摘要仍拒绝；before-byte recovery comparison 和新增 untracked drift 使用同一 frozen domain。`workspace_content_regression.py --baseline-ref e3cf9015a2b9e279117342f9ee37b11450683827` 只读既有脚本/schema/固定向量，应恰好两项行为断言失败（exit=1）：旧 raw leaf 被接受、旧 submodule internal WIP 两态被接受。缺文件、解析或 import 错误不得充当反证。当前 focused/full oracle 为合同证据，独立 whole-Gate review 与 Phase B/C runtime 证明仍待执行。
 
 | delta | acceptance case |
 |---|---|
