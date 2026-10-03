@@ -386,6 +386,35 @@ class ClosureRegression(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 consistent(pkg, receipt, dict(cleanup, **{field: value}))
 
+    def test_12_activated_resolution_review_recovery_reachability(self):
+        text = read(BASE + "Protocol_State_Machine.md")
+        review_row = next(line for line in text.splitlines() if line.startswith("| needs_review |"))
+        for state in ("resolution_candidate", "resolution_prepared", "resolution_committing", "aborted*"):
+            self.assertIn(state, review_row)
+        required = (
+            "active_plan_kind=resolution 时禁止进入 `resolution_candidate`",
+            "`commit_started=false` 时可 `needs_review→resolution_prepared`",
+            "`commit_started=true` 时可 `needs_review→resolution_committing`",
+            "operation_id、transaction_epoch、guard_revision、resolution_id、active_plan_digest、active_package_digest",
+            "immutable resolution-intent→authority→plan→package 链",
+            "`resolution-current before-image` 或 `approved resolution-after`",
+            "保持 `needs_review`、零 business write",
+            "不得回退 original、生成替代 resolution",
+        )
+        for clause in required:
+            self.assertIn(clause, text)
+
+        def review_exit(commit_started, *, identity=True, chain=True, authority=True,
+                        workspace=True, effect=True, targets=True):
+            if not all((identity, chain, authority, workspace, effect, targets)):
+                return "needs_review"
+            return "resolution_committing" if commit_started else "resolution_prepared"
+
+        self.assertEqual(review_exit(False), "resolution_prepared")
+        self.assertEqual(review_exit(True), "resolution_committing")
+        for key in ("identity", "chain", "authority", "workspace", "effect", "targets"):
+            self.assertEqual(review_exit(True, **{key: False}), "needs_review", key)
+
     def test_9_golden_bytes_hashes_partition_and_cycle_rejection(self):
         ss = specs()
         vectors = json.loads(read(BASE + "validation/closure_golden_vectors.json", True))
@@ -421,7 +450,8 @@ if __name__ == "__main__":
     BASELINE = args.baseline_ref
     print("Fixed contract closure evidence; NOT runtime/Schema validator/signature verification", flush=True)
     suite = (unittest.TestSuite(ClosureRegression(name) for name in
-             ("test_10_guard_activation_state_constraints", "test_11_exact_cleanup_seed_projection_and_golden_consistency"))
+             ("test_10_guard_activation_state_constraints", "test_11_exact_cleanup_seed_projection_and_golden_consistency",
+              "test_12_activated_resolution_review_recovery_reachability"))
              if args.followup_only else unittest.defaultTestLoader.loadTestsFromTestCase(ClosureRegression))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(0 if result.wasSuccessful() else 1)

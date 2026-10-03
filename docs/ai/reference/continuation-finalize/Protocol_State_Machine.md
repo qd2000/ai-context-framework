@@ -22,13 +22,17 @@
 | resolution_candidate | resolution_prepared、needs_review |
 | resolution_prepared | resolution_committing、needs_review |
 | resolution_committing | committed、aborted**、needs_review |
-| needs_review | resolution_candidate、aborted* |
+| needs_review | resolution_candidate、resolution_prepared、resolution_committing、aborted* |
 | committed | 无；terminal |
 | aborted | 无；terminal |
 
 * ordinary aborted 只在 durable guard 明确 commit_started=false 时允许；任何从 commit_started=true 状态派生的 needs_recovery/needs_review 均禁止使用该边。
 
 ** resolution_committing→aborted 只表示已验证的 restore_original_before resolution 终态，必须 all-before、effective_plan_kind=resolution、resolution authority/plan digest 精确匹配；它不是普通 owner abort。
+
+`needs_review` 的恢复边受 active plan 严格约束。active_plan_kind=original 时，`needs_review→resolution_candidate` 仍是创建新 resolution 候选的唯一入口；active_plan_kind=resolution 时禁止进入 `resolution_candidate`，只能恢复**同一个已激活 resolution**：`commit_started=false` 时可 `needs_review→resolution_prepared`，`commit_started=true` 时可 `needs_review→resolution_committing`。这两个 activated-resolution review exit 不是重新激活，也不得更换 resolution identity、plan 或 package。
+
+离开已激活 resolution 的 `needs_review` 前，MUST 在同一 task state lock 内重新读取并 CAS 比较相同的 operation_id、transaction_epoch、guard_revision、resolution_id、active_plan_digest、active_package_digest，并重新验证 immutable resolution-intent→authority→plan→package 链、authority 当前仍有效、workspace/effect 当前 observation 可接受，以及每个 canonical target 仍严格属于该 resolution 冻结的 `resolution-current before-image` 或 `approved resolution-after`。任一 identity/revision 漂移、authority/workspace/effect 失效或 unknown third target state 都必须保持 `needs_review`、零 business write；不得回退 original、生成替代 resolution，或以 ordinary abort 绕过 `commit_started=true`。
 
 任何 recovery 都必须保持同一个 formal operation_id 与 transaction_epoch；不得通过新 operation 逃避旧 guard。candidate_published 在 guard 之前崩溃且 all-before 可证明时，以 aborted + domain_outcome=abandoned_before_guard 终结。
 

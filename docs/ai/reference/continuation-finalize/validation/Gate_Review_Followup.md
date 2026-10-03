@@ -36,3 +36,11 @@ git.exe diff --check
 本轮仅改 continuation-finalize：Protocol_State_Machine.md、Schema_Catalog.md；schemas 下 transaction-guard/operation-result；validation 下 closure_contract_regression.py、closure_golden_vectors.json、cleanup_seed_golden.json、README.md、Schema_Instance_Evidence.md、本记录；schema-instances 下 cleanup/control-v2/migration/operation-result/original-plan/resolution-intent/resolution-plan/terminal-receipt/transaction-guard/transaction-package 十份 cases。共20文件，使用同一精确清单做 guard 和暂存。原 egg-info stat-only 与 Host probe 保留，不纳入提交。
 
 交给独立 Reviewer 复核本轮两个修复与实例证据，再由 Host 汇入 Gate B0 裁决。签名验权、真正 query 零写、fresh CAS、cleanup replay、kill/reboot/Windows durability 和实际 legacy binary matrix 仍是 Phase B/C 的实现/执行证据；本轮静态向量与 shape 验证不替代它们。
+
+## Whole-Gate final blocker：activated resolution review recovery
+
+Fresh whole-Gate Reviewer 在 `11b46768de909a2c4e066262222e63e5e0ed0387` 发现一项 HIGH：已激活 resolution 可从 `resolution_prepared/resolution_committing` 进入 `needs_review`，但旧转换表没有保持同一 resolution pointer 的合法恢复出口；`commit_started=true` 时 ordinary abort 又被永久禁止，因此可形成 guard/reservation 无法收口的状态机死路。
+
+本轮最小修复冻结两条同 identity 恢复边：已激活 resolution 且 `commit_started=false` 时，fresh review-exit gate 通过后 `needs_review→resolution_prepared`；`commit_started=true` 时 `needs_review→resolution_committing`。两条边均要求同锁 fresh CAS 比较 operation/epoch/revision/resolution/active plan+package，重验 immutable intent→authority→plan→package、authority、workspace/effect 与逐 target resolution-current/approved-after 二态；任一漂移或 unknown third state 都保持 `needs_review`、零业务写。禁止回退 original、重新进入 resolution_candidate、创建替代 resolution 或恢复 ordinary abort eligibility。
+
+`closure_contract_regression.py::test_12_activated_resolution_review_recovery_reachability` 固定该 reachability 合同，并把本项纳入 `--followup-only`；以 `11b4676` 为 baseline 的负控必须失败，当前候选必须通过。此修复只关闭状态机冻结缺口，不代表 Phase B/C runtime 证据或整个 Gate B0 自动通过；仍须 fresh whole-Gate 独立复审。

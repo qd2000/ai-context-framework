@@ -101,6 +101,7 @@
 - terminal receipt 已存在：业务 replay 的 business_write_count=0；同 digest 返回同 receipt identity，不同 digest fail closed。
 - guard CAS stale：stale actor 的 business_write_count=0，successor guard_revision/identity 不变。
 - resolution 激活前：effective plan 仍为 original；激活后任意 retry/recovery 的 effective plan 只能为同 resolution_id/digest。
+- 已激活 resolution 进入 needs_review：必须存在保持同一 resolution pointer 的确定性恢复出口。commit_started=false 仅可 fresh-revalidate 后回到 resolution_prepared；commit_started=true 仅可 fresh-revalidate 后回到 resolution_committing。revalidation 必须覆盖 exact guard CAS identity/revision、immutable intent→authority→plan→package 链、当前 authority/workspace/effect 与每个 target 的 resolution-current/approved-after 二态；任一 mismatch/unknown third state 留在 needs_review 且本轮 business_write_count=0。不得回退 original、重新进入 resolution_candidate、生成替代 resolution 或恢复 ordinary abort eligibility。
 - receipt durable 后 cleanup/index/handoff 恢复：business_write_count=0，且只能改变 cleanup/index/handoff 自身单调状态。
 - operation_lookup_incomplete、candidate_scan_limit_exceeded：不得返回 operation_not_found，exit=4，零业务写。
 - released_to_reconciling：business_committed=true 可以与 exit=4/review routing 并存；wrapper 不得当 normal success handoff。
