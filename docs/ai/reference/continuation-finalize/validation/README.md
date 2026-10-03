@@ -1,5 +1,16 @@
 # WS027 公共合同有界回归
 
+本轮从 `5d2d62c157bf85216efe4ebb607ab65e12f4fb30` 补齐 Protocol §3.1 分支3：initial live guard 已 durable、lookup clean/pending=null、publication intent/1 的同 operation metadata completion。精确文件/验证与 owner-invalid cancellation 分流见 [Initial_Live_Guard_Evidence.md](Initial_Live_Guard_Evidence.md)。现有 schemas/projections 不变；下面 focused 8项为 stdlib-only 合同 oracle，不证明生产执行或 Gate B0 通过。
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/initial_live_guard_regression.py
+$LASTEXITCODE
+uv run python docs/ai/reference/continuation-finalize/validation/initial_live_guard_regression.py --baseline-ref 5d2d62c157bf85216efe4ebb607ab65e12f4fb30
+$LASTEXITCODE
+```
+
+正控 exit=0；负控只读起始 HEAD 既有 Protocol，预期 exit=1，具体检出缺失 initial-live-guard completion 分支，不把缺文件/解析失败算作负控成功。
+
 当前两项 final P1 修复从 `1d87e6e2e1435b619730260e9fa91842dcdbcecb` 开始；权威为 Protocol §3.2 与 Schema Catalog 的 typed evidence projections。精确 changed files/退出码/边界见 [Final_P1_Evidence.md](Final_P1_Evidence.md)。新增外部取消 approval/fence/terminal 路径与 snapshot/measurement 底层复算固定向量，ADR 保持 Proposed，无 Phase B/C runtime。当前 36 concrete schemas、335 instances、5 copy assertions、3 dialect probes；P1 19（内含 final 6族）、closure 18（内含完整 P1）、public 19、migration 12。
 
 ```powershell
