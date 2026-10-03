@@ -18,7 +18,7 @@ Active
 
 | ID | 状态 | 标题 | Owner | 写入范围 | 依赖 | 输出物 | 详情 |
 |---|---|---|---|---|---|---|---|
-| WS025 | ReadyToMerge | Phase A Release Exception-Atomic Hardening | Scheduled Writer | 详情(6 项) |  | 待补充。 | active/workstreams/WS025.md |
+| WS025 | Done | Phase A Release Exception-Atomic Hardening | Scheduled Writer | 详情(6 项) |  | 待补充。 | active/workstreams/WS025.md |
 | WS026 | Active | Stabilize worktree close retry fixture | Scheduled Writer | assigned: tests/test_worktree_resilient_merge.py |  | Deterministic retry fixture and timeout boundary regression | active/workstreams/WS026.md |
 
 ---
