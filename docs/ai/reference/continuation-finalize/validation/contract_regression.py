@@ -493,6 +493,19 @@ class ContractRegression(unittest.TestCase):
         clause["then"]["properties"]["routing"] = {"const": "refresh_authority"}
         self.assertEqual(mapping_intersection(broken, "authorization_required", True), set())
 
+    def test_exit_four_recovery_choice_protocol_qualification(self):
+        value = fixture("transaction_restricted")
+        value.update(operation_existence="present", routing="recover")
+        value["operation"].update(operation_state="needs_recovery", active_plan_kind="original", active_plan_digest="a" * 64)
+        value["transaction"].update(guard_state="needs_recovery", requires_recovery=True)
+        value = complete_evidence(value)
+        assert_projection(value)
+        self.assertEqual(mapping_intersection(result_schema(), value["error_code"], True), {"recover", "review"})
+        self.assertIn(
+            "表内 exit != 4 的双 routing 行不是可任选：前者仅无 restricted observation 时使用，后者仅 restricted observation 时使用；exit=4 的 transaction_restricted 仍可按恢复证据选择 recover 或 review。",
+            next(line for line in read(BASE + "Protocol_State_Machine.md").splitlines() if line.startswith("1. error_code 非空")),
+        )
+
     def test_complete_recovery_error_examples(self):
         schema = result_schema()
         for code in ("authorization_required", "transaction_guard_changed", "identity_conflict", "state_busy", "preflight_rejected"):

@@ -25,4 +25,12 @@ git.exe diff --check
 
 本脚本只读取具体 schema 条款并断言固定语义及 routing 交集，不解释任意 JSON Schema，不声称完整 Draft 2020-12 实例验证。完整 evidence 样例不是生产 wrapper/事务/权限测试；实际响应丢失、unknown effect、Windows kill 和并发 CAS 证明仍属后续 Phase B/C 实现验收。
 
-Host 下一步安排独立复核这两项 public 修复及 migration H1–H3，随后纳入完整 Gate B0 裁决；有界正控与负控不能替代该独立 Gate。
+## 有限第三项后续响应
+
+Host 核实的独立 Reviewer `agt_198062b4` / `exec_54ef8b00748c46aaa55eb44a3e1afec0`，固定 `99c499d66a74886ad480393a2bc5028ca82be020`，已关闭 public H1/H2；新增 HIGH 是 §12.2 的“双 routing”限定误覆盖 transaction_restricted/4 的 recover / review。
+
+本次仅将该句限定为 exit != 4 的双 routing 行，并显式保留 exit=4 按恢复证据选择 recover 或 review；不改 schema 或其他协议规则。`test_exit_four_recovery_choice_protocol_qualification` 使用完整 needs_recovery + transaction_restricted/4/recover 场景，断言既有 oracle 和实际 schema 条款交集保留 recover/review，再检查规范限定句。聚焦正控预期 exit=0；同一测试以 `--baseline-ref` 等价的只读 BASELINE 指向 99c499d 时，预期仅规范限定句断言失败、exit=1，不切换 checkout。
+
+本次实际验证：`uv run python -c` 通过 runpy/unittest 选择上述新增测试及既有 restricted schema intersection、complete recovery error、indeterminate 三项，共 4 tests / exit=0；仅新增测试的 99c499d 只读负控为 1 个预期限定句失败 / exit=1（recover 场景与 schema 交集仍通过）。`uv run acf check --strict --json`、`git.exe diff --check`、仅上述三文件的 `uv run acf workstream guard WS027 --files ... --json` 均 exit=0。未重跑 migration 或完整测试套件。
+
+第三项修复仍待独立复核；上述关闭与本次回归仅为静态合同结论，不等于完整 Draft 2020-12 实例验证或 Phase B/C 验证。ADR 继续 Proposed，不宣告 Gate B0 通过。
