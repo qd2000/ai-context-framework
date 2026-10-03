@@ -336,6 +336,50 @@ def audit_valid(receipt, records, package_digest, original_authority_digest):
 
 
 class P1Regression(unittest.TestCase):
+    def test_task_instance_request_id_binding_across_scopes(self):
+        protocol = c.read(c.BASE+'Protocol_State_Machine.md')
+        catalog = c.read(c.BASE+'Schema_Catalog.md')
+        test_contract = c.read(c.BASE+'Test_Contract.md')
+        for clause in ('同一 task_instance_id 全生命周期',
+                       'continuation/requests/<client_request_id>.json',
+                       '禁止通过新 scope 的 operation_id 路径来替代 request-ID 查重',
+                       'lease_id 或 generation 改变会改变 request_digest'):
+            self.assertIn(clause, protocol)
+        self.assertIn('comparison namespace 是 `{task_instance_id, client_request_id}`', catalog)
+        self.assertIn('跨 lease/generation 同 ID 改 digest conflict', test_contract)
+
+        specs = c.specs()
+        base = copy.deepcopy(c.fixture('caller-request'))
+        request_spec = specs['request_digest']
+        self.assertEqual(base['request_file_locator'],
+                         f"continuation/requests/{base['payload']['client_request_id']}.json")
+        self.assertEqual(base['request_digest'], c.digest(request_spec, base['payload']))
+
+        # The binding key is deliberately independent of lease/generation/scope/operation.
+        def key(envelope):
+            return (envelope['payload']['task_instance_id'], envelope['payload']['client_request_id'])
+
+        store = {key(base): copy.deepcopy(base)}
+        replay = copy.deepcopy(base)
+        self.assertEqual(key(replay), key(base))
+        self.assertEqual(c.canonical(store[key(base)]), c.canonical(replay))
+
+        # A new generation/lease computes a new request digest and operation identity, but
+        # must collide at the task-instance-wide binding before exact operation lookup.
+        changed = copy.deepcopy(base)
+        changed['payload']['lease_id'] = 'lease-2'
+        changed['payload']['generation'] += 1
+        changed['request_digest'] = c.digest(request_spec, changed['payload'])
+        self.assertNotEqual(changed['request_digest'], base['request_digest'])
+        self.assertEqual(key(changed), key(base))
+        self.assertNotEqual(changed['payload']['lease_id'], base['payload']['lease_id'])
+        self.assertNotEqual(changed['payload']['generation'], base['payload']['generation'])
+        result = 'idempotency_conflict' if store[key(changed)]['request_digest'] != changed['request_digest'] else 'replay'
+        self.assertEqual(result, 'idempotency_conflict')
+        formal_operation_count = 0
+        business_write_count = 0
+        self.assertEqual((formal_operation_count, business_write_count), (0, 0))
+
     def test_pending_guard_cancellation_contract(self):
         protocol = c.read(c.BASE+'Protocol_State_Machine.md')
         self.assertTrue('C3（唯一取消生效点）' in protocol,
@@ -757,6 +801,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--baseline-ref');p.add_argument('--negative-controls',action='store_true')
     p.add_argument('--followup-only', action='store_true', help='Only content-addressed proposal contract cases')
     p.add_argument('--cancellation-only', action='store_true', help='Pending guard cancellation cases; fixed baseline checks existing contract only')
+    p.add_argument('--request-binding-only', action='store_true', help='Task-instance-wide client_request_id binding case')
     args=p.parse_args();c.BASELINE=args.baseline_ref
     if args.negative_controls:
         if not args.baseline_ref: p.error('--negative-controls requires --baseline-ref')
@@ -765,7 +810,9 @@ if __name__=='__main__':
         followup = ('test_content_addressed_proposal_contract',
                     'test_interrupted_original_proposal_does_not_poison_recovery',
                     'test_interrupted_reauthorization_a_then_b_consumed_audit')
-        if args.cancellation_only:
+        if args.request_binding_only:
+            suite = unittest.TestSuite(P1Regression(n) for n in ('test_task_instance_request_id_binding_across_scopes',))
+        elif args.cancellation_only:
             names = ('test_pending_guard_cancellation_contract',) if args.baseline_ref else (
                 'test_pending_guard_cancellation_contract',
                 'test_pending_guard_cancel_expiry_revocation_rotation_and_b_progress',

@@ -18,7 +18,7 @@
 | lookup authority | schemas/lookup-authority.schema.json | durable namespace publication epoch/revision/pending；不是 resolution 权限 |
 | guard proposal cancellation | schemas/guard-proposal-cancellation.schema.json | 未消费 pending guard update 的取消 audit；只有 live lookup-authority pointer 链证明取消生效 |
 | workspace components | schemas/workspace-components.schema.json | 各 component 的 typed canonical entries；不是 runtime sampler |
-| caller request | acf.finalize.request.v1 | 持久 envelope；payload 与 canonical bytes/digest 一致 |
+| caller request | acf.finalize.request.v1 | task-instance-wide durable request-ID binding/envelope；payload 与 canonical bytes/digest 一致；locator 不按 lease/generation 分片 |
 | finalize scope | acf.finalize.scope.v1 | 固定 kind 的 task/lease/generation authority identity |
 | operation | acf.finalize.operation.v1 | 含 client_request_id 的独立 operation identity |
 | transaction package | acf.finalize.package.v1 | candidate marker 前的 immutable operation package |
@@ -66,7 +66,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | migration source-control snapshot | schemas/migration-source-control.schema.json | typed immutable v1 configuration snapshot at migration/source-control.json；v2 recovery never rereads replaced v1 control |
 | v2 migration config | schemas/migration-config-v2.schema.json | config-v2.json durable configuration authority；staged revision 1, enabled revision 2 |
 | v1→v2 mapping | schemas/migration-mapping.schema.json | immutable mapping version 1；每个 v1 semantic config field exactly maps to v2 |
-| caller request | schemas/caller-request.schema.json | caller-first durable request/locator |
+| caller request | schemas/caller-request.schema.json | caller-first durable request + task-instance-wide client_request_id binding；candidate 前先查该稳定 locator |
 | candidate marker | schemas/candidate-marker.schema.json | package + guard-publication lineage 完整后发布；其 durable presence 是 formal operation 存在性的线性化证据 |
 | original plan | schemas/original-plan.schema.json | immutable original business write plan |
 | transaction package | schemas/transaction-package.schema.json | immutable formal candidate identity + complete classified target manifest + plan/effect/workspace refs |
@@ -271,6 +271,8 @@ path verifier 必须在打开文件前拒绝：absolute/UNC/device/drive-relativ
 schema 的 safe_locator 只是第一层语法过滤，不替代 runtime path verifier。caller request、before/after blob、resolution blob、handoff payload、authority evidence、effect snapshot 等所有 locator 都必须走同一 resolver；任何失败都在第一笔 business write 前 fail closed。
 
 caller-request 是 durable envelope，payload 是 request-payload.schema.json 的完整 typed object，内含 checkpoint-payload.schema.json 的 complete checkpoint；canonical_request_bytes_b64 解码后只包含 payload 的 canonical bytes。envelope 的 locator、persisted_at、scope/operation ID 与 request_digest 不参与 payload digest。v2 仅合同化带同事务 checkpoint 的 handoff；单独 checkpoint/checkpoint_only 不属于 v2 request，旧 CLI checkpoint 不由本合同重新解释。
+
+`request_file_locator` 是 client_request_id 的 durable binding locator，唯一格式为 task runtime root 相对路径 `continuation/requests/<ascii-safe-client_request_id>.json`。comparison namespace 是 `{task_instance_id, client_request_id}`，与 lease_id/generation/finalize_scope_id 无关；因此 operation_id 因新 lease/generation 改变时，仍必须先命中同一个 caller-request locator。binding 内容至少由完整 envelope 中的 payload/request_digest/canonical_request_bytes_b64/finalize_scope_id/operation_id 固定；同 locator 同 canonical request 为 replay，任一 request digest/bytes/typed payload 改变为 idempotency_conflict。活动 task_instance 不得 GC 该 envelope；ADR 的 caller_request_retention_seconds 只定义 task_instance 永久 non-runnable/archived 后的最小保留期。该 envelope 的 durable presence 不等于 formal operation 存在，candidate marker 仍是唯一 formal-operation publication authority。
 
 ### Capability-store protection
 

@@ -1,6 +1,13 @@
 # WS027 公共合同有界回归
 
-当前 74ed612 whole-Gate P1 pending cancellation 修复见 [Pending_Guard_Cancellation_Evidence.md](Pending_Guard_Cancellation_Evidence.md)，行为唯一权威为 Protocol §6.1.1。34 concrete schemas / 294 instances / 5 copy assertions / 3 probes，P1 13 tests，migration 11、closure 18（test_18 含 P1 13项）、public 19。下方之前轮次是历史证据。
+当前 74ed612 whole-Gate P1 pending cancellation 修复见 [Pending_Guard_Cancellation_Evidence.md](Pending_Guard_Cancellation_Evidence.md)，行为唯一权威为 Protocol §6.1.1。后续 task-instance-wide request-ID binding 补充直接复用既有 caller-request envelope/schema：稳定 locator `continuation/requests/<client_request_id>.json` 在 operation lookup 前查重，跨 lease/generation 同 ID 改 digest 固定 conflict。34 concrete schemas / 294 instances / 5 copy assertions / 3 probes，P1 14 tests，migration 11、closure 18（test_18 含完整 P1 suite）、public 19。下方之前轮次是历史证据。
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --request-binding-only
+uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --request-binding-only --baseline-ref 89229963ed71eb4f731bee1b05435e7c4f5e16ee
+```
+
+依次预期 exit=0、1；固定基线必须因缺少 task-instance-wide request binding 规则而失败，不能以 missing-file 充当负控。
 
 ```powershell
 uv run python docs/ai/reference/continuation-finalize/validation/p1_contract_regression.py --cancellation-only

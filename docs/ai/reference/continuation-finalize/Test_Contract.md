@@ -19,6 +19,7 @@
 | bad authority、未知 issuer、bad signature、bad evidence、旧 credential/revocation epoch、fresh authority expired/revoked、workspace/effect drift 或 third target state | authority_evidence_invalid 或 needs_review；零消费/业务写 |
 | fresh authority durable 前/后、reauthorization durable 前/后、guard-history snapshot 前/后、live guard CAS 前/后、review exit CAS 后、terminal receipt durable 后强杀或 response loss | 恢复相同发布前缀；未消费无权限；已消费历史只读 replay，不重复 CAS/operation count/business writes；terminal 只读 receipt replay |
 | 同 ID 相同 canonical bytes vs 同 ID altered bytes/time | 只读 replay vs idempotency_conflict，零覆盖 |
+| task_instance 相同、client_request_id 相同，但 lease/generation 改变并得到新的 scope/operation ID | 必须先查 `continuation/requests/<client_request_id>.json` 的 task-instance-wide binding；request_digest 改变固定 idempotency_conflict，formal operation count=0、business write count=0；不得因新 operation exact path absent 而创建第二 operation |
 | consumed chain receipt audit、重复/遗漏/未消费 digest、latest authority 或 package audit 改动 | exact audit 必须入 canonical_result/receipt digest；重复 schema 拒绝，遗漏/未消费跨记录拒绝；terminal 后权限变化不修改历史 |
 | proposal A 已 durable、live guard CAS 前中断；A 授权随后失效，B 使用同 predecessor/target revision 的有效 fresh authority | A/B 按不同 guard_digest 共存；B 可 fresh CAS 消费；只有 live guard 反向 hash 链计入 consumed history/权限/receipt audit，A 不阻塞 B |
 | B 消费后 A 重试；目录含未消费更高 revision；链引用缺失/错误 digest | A stale 零消费；未引用 proposal 不改变当前状态；缺失/错误引用 fail closed，禁止通过枚举替代链 |
@@ -41,7 +42,7 @@ Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/r
 | test_b0_02_publication_prefix_recovery | 2 | original/resolution 每个持久化前缀都有唯一恢复解释 |
 | test_b0_03_terminal_receipt_immutable | 3 | create-if-absent；同 digest replay；不同 digest fail closed |
 | test_b0_04_guard_cas_and_freeze | 4 | 全量 CAS；revision +1；stale op 不碰 successor |
-| test_b0_05_request_persist_before_dispatch | 5 | dispatch 前 caller durable；同 ID 改 digest conflict |
+| test_b0_05_request_persist_before_dispatch | 5 | dispatch 前 caller durable；task-instance-wide request-ID binding 先于 operation lookup；跨 lease/generation 同 ID 改 digest conflict |
 | test_b0_06_lookup_coverage_and_repair | 6 | direct locator 不依赖 index；partial/unknown 不得 not-found |
 | test_b0_07_result_exit_wrapper_matrix | 7 | Protocol §12 唯一映射 + exit 0/1/2/3/4/5/70；非零 JSON 仍解析；有界可执行入口见 validation/README.md |
 | test_b0_08_workspace_fingerprint_components | 8 | HEAD/index/dirty/untracked/rename/symlink/stat/submodule 漂移均检测 |
@@ -62,7 +63,7 @@ Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/r
 | Δ1 | migration 在 intent/task-instance/source-snapshot/config/control/receipt/M2 replacement/receipt-bind/config-enable/control-enable/intent-enable 每点强杀；复用相同 identity；M2 后仅从 durable source/config recovery |
 | Δ2 | 同 scope 并发 request；stale A 永不清 B guard |
 | Δ3 | receipt durable + guard clear 后崩溃；只恢复 cleanup/index/handoff，不重做业务 |
-| Δ4 | caller request durable write 前/后强杀；同 ID 改 digest conflict |
+| Δ4 | caller request durable write 前/后强杀；同 task_instance 跨 lease/generation 重用同 ID 必须仍命中稳定 binding，同 ID 改 digest conflict、零新 operation |
 | Δ5 | receipt/index/GC 并发；index 落后不得假 not-found/提前 GC |
 | Δ6 | 每个 exit class + parseable nonzero JSON；reconciling 不当 normal success |
 | Δ7 | prepare/lock/recovery 间逐项改变 fingerprint component，stale snapshot 不接受 |
