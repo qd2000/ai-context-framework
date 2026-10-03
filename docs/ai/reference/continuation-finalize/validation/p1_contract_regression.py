@@ -336,6 +336,38 @@ def audit_valid(receipt, records, package_digest, original_authority_digest):
 
 
 class P1Regression(unittest.TestCase):
+    def test_first_guard_publish_intent_has_bounded_recovery(self):
+        protocol = c.read(c.BASE+'Protocol_State_Machine.md')
+        test_contract = c.read(c.BASE+'Test_Contract.md')
+        required = (
+            '### 3.1 First guard publication recovery',
+            'initial guard proposal',
+            'guard/create',
+            'owner capability + credential verifier + lease + generation',
+            'publish_intent/1 → published/2',
+            '不得自动 abandon',
+        )
+        for clause in required:
+            self.assertIn(clause, protocol)
+        self.assertLess(protocol.index('guard-history/1/<guard_digest>.json'),
+                        protocol.index('随后 CAS guard-publication=`publish_intent`/revision=1'))
+        self.assertIn('candidate marker 已 durable、guard-publication 已到 publish_intent/1', test_contract)
+        self.assertIn('缺 proposal、third pending/guard digest', test_contract)
+
+    def test_preflight_rejection_preserves_task_instance_request_binding(self):
+        protocol = c.read(c.BASE+'Protocol_State_Machine.md')
+        catalog = c.read(c.BASE+'Schema_Catalog.md')
+        test_contract = c.read(c.BASE+'Test_Contract.md')
+        plan = c.read('docs/ai/reference/update-plan/ACF_Scheduled_Writer_Reliability_Final_Plan.md')
+        self.assertIn('同一 task_instance_id 全生命周期', protocol)
+        self.assertIn('comparison namespace 是 `{task_instance_id, client_request_id}`', catalog)
+        self.assertIn('preflight rejection 也保留 binding', test_contract)
+        self.assertIn('保留 normalize 成功后已建立的 task-instance-wide 服务端 request-ID→digest binding', plan)
+        self.assertIn('任何 blocking preflight、operation exact lookup 或 formal package/candidate 发布之前', plan)
+        self.assertIn('即使 preflight rejected、candidate 从未发布，该 server binding 仍跨进程重启保留', plan)
+        self.assertNotIn('不形成服务端永久 request-ID 绑定', plan)
+        self.assertNotIn('服务端持久 request-ID→digest 绑定从 formal package 原子发布开始', plan)
+
     def test_legacy_writer_inventory_is_versioned_and_fail_closed(self):
         matrix = c.read(c.BASE + 'Legacy_Writer_Matrix.md')
         for identity in (

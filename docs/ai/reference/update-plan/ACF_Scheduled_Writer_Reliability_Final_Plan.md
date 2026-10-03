@@ -344,11 +344,12 @@ preflight rejected：
 - 不发布 task-level guard；
 - 不冻结 formal immutable intent；
 - 不占用 lease 的唯一成功 finalize 名额；
-- 不形成服务端永久 request-ID 绑定；
+- **保留 normalize 成功后已建立的 task-instance-wide 服务端 request-ID→digest binding；**
 - caller 若改变请求必须换 ID；
-- ACF 不承诺跨重启记住所有被拒绝请求。
+- 相同 task_instance/client_request_id/canonical request 在重启后必须命中同一 binding，再执行 fresh preflight；
+- preflight rejection 本身仍不形成 formal operation，也不产生业务写。
 
-服务端持久 request-ID→digest 绑定从 formal package 原子发布开始。
+服务端持久 request-ID→digest binding 在 normalized caller-request envelope 验证成功后、任何 blocking preflight、operation exact lookup 或 formal package/candidate 发布之前，以 `continuation/requests/<client-request-id>.json` create-if-absent 建立；其 comparison namespace 为 `{task_instance_id, client_request_id}`，不按 lease/generation/scope 分片。该 binding 只证明“此 ID 已绑定到这些 canonical request bytes”，不证明 formal operation 已存在；formal operation 仍以 candidate marker 为唯一 publication authority。活动 task_instance 期间不得 GC 该 binding；相同 ID 改 payload（包括 lease/generation 导致 request_digest 改变）固定 idempotency conflict、零新 formal operation、零业务写。
 
 ---
 
@@ -427,6 +428,8 @@ DevSpace Bridge 或 wrapper 使用独立 user-level runtime store，例如：
 - 不包含 owner credential；
 - 不替代 ACF operation intent；
 - 用于 caller 重启后精确找回 operation，而不是搜索“最新 operation”。
+
+Caller-side scheduler store 与 ACF server-side request binding 是两层不同责任：caller 必须在首次 dispatch 前保存自己的 request/locator；ACF 在 wire normalize + typed/canonical 验证成功后，将同一 logical request 以 task-instance-wide locator `continuation/requests/<client-request-id>.json` durable bind，再进入 blocking preflight。即使 preflight rejected、candidate 从未发布，该 server binding 仍跨进程重启保留；它不得被 caller-side store 替代，也不得被误解为 operation existence。重试相同 canonical request 时复用 binding 并重新执行 fresh gates；改变请求必须换 ID，跨 lease/generation 用同 ID 导致 digest 改变则 conflict。
 
 ## 6.3 Standalone CLI
 

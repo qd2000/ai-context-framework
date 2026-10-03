@@ -20,6 +20,8 @@
 | fresh authority durable 前/后、reauthorization durable 前/后、guard-history snapshot 前/后、live guard CAS 前/后、review exit CAS 后、terminal receipt durable 后强杀或 response loss | 恢复相同发布前缀；未消费无权限；已消费历史只读 replay，不重复 CAS/operation count/business writes；terminal 只读 receipt replay |
 | 同 ID 相同 canonical bytes vs 同 ID altered bytes/time | 只读 replay vs idempotency_conflict，零覆盖 |
 | task_instance 相同、client_request_id 相同，但 lease/generation 改变并得到新的 scope/operation ID | 必须先查 `continuation/requests/<client_request_id>.json` 的 task-instance-wide binding；request_digest 改变固定 idempotency_conflict，formal operation count=0、business write count=0；不得因新 operation exact path absent 而创建第二 operation |
+| normalized request envelope 首次 durable 后，blocking preflight 拒绝、candidate 从未发布；随后进程重启并以相同 task_instance/client_request_id/canonical bytes 重试 | 服务端 task-instance-wide binding 仍存在并只读命中；formal operation 仍不存在，formal operation count=0、business write count=0；相同请求可继续 fresh preflight，改 payload 或跨 generation/lease 改变 request_digest 固定 conflict，不得删除 binding 后伪装首次请求 |
+| candidate marker 已 durable、guard-publication 已到 publish_intent/1，initial guard proposal 已 durable，但 live guard 尚不存在 | exact proposal + publication lineage + all-before + receipt absence + clean lookup authority + fresh owner authority 全部通过时，只建立同 operation 的 exact guard/create pending并完成 prepared revision=1；若 pending 已 durable则只完成该 pending；最终 publication CAS 到 published/2。缺 proposal、third pending/guard digest、identity/revision 漂移或 fresh authority 不足均 needs_review，绝不自动 abandon |
 | consumed chain receipt audit、重复/遗漏/未消费 digest、latest authority 或 package audit 改动 | exact audit 必须入 canonical_result/receipt digest；重复 schema 拒绝，遗漏/未消费跨记录拒绝；terminal 后权限变化不修改历史 |
 | proposal A 已 durable、live guard CAS 前中断；A 授权随后失效，B 使用同 predecessor/target revision 的有效 fresh authority | A/B 按不同 guard_digest 共存；B 可 fresh CAS 消费；只有 live guard 反向 hash 链计入 consumed history/权限/receipt audit，A 不阻塞 B |
 | B 消费后 A 重试；目录含未消费更高 revision；链引用缺失/错误 digest | A stale 零消费；未引用 proposal 不改变当前状态；缺失/错误引用 fail closed，禁止通过枚举替代链 |
@@ -39,10 +41,10 @@ Phase B/C 必须将这些表中每个 kill-point 做真实 durable-write/flush/r
 | family | Gate topic | 核心断言 |
 |---|---|---|
 | test_b0_01_transition_table | 1 | 每个 state 仅允许 Protocol 声明的边；terminal 不回非终态 |
-| test_b0_02_publication_prefix_recovery | 2 | original/resolution 每个持久化前缀都有唯一恢复解释 |
+| test_b0_02_publication_prefix_recovery | 2 | original/resolution 每个持久化前缀都有唯一恢复解释；首次 guard publish_intent 无 live guard 时必须从 durable proposal + exact namespace pending/fresh authority 恢复，不能自动 abandon |
 | test_b0_03_terminal_receipt_immutable | 3 | create-if-absent；同 digest replay；不同 digest fail closed |
 | test_b0_04_guard_cas_and_freeze | 4 | 全量 CAS；revision +1；stale op 不碰 successor |
-| test_b0_05_request_persist_before_dispatch | 5 | dispatch 前 caller durable；task-instance-wide request-ID binding 先于 operation lookup；跨 lease/generation 同 ID 改 digest conflict |
+| test_b0_05_request_persist_before_dispatch | 5 | dispatch 前 caller durable；normalize 成功后服务端 task-instance-wide request-ID binding 先于 blocking preflight/operation lookup，preflight rejection 也保留 binding；重启 replay 与跨 lease/generation 同 ID 改 digest conflict |
 | test_b0_06_lookup_coverage_and_repair | 6 | direct locator 不依赖 index；partial/unknown 不得 not-found |
 | test_b0_07_result_exit_wrapper_matrix | 7 | Protocol §12 唯一映射 + exit 0/1/2/3/4/5/70；非零 JSON 仍解析；有界可执行入口见 validation/README.md |
 | test_b0_08_workspace_fingerprint_components | 8 | HEAD/index/dirty/untracked/rename/symlink/stat/submodule 漂移均检测 |

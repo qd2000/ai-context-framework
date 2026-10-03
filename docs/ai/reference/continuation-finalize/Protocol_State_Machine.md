@@ -73,7 +73,7 @@ guard record 只允许 common.guard_state 中的非终态；candidate_published 
 3. owner/auth/lease/generation/HEAD、Effect、workspace、classification、storage、legacy gate 全部 preflight。
 4. 写完整 candidate package，达到声明 durability，并计算/reopen 验证 package_digest。package.targets MUST 与 original plan 的完整 business write-set 按 logical_target 一一对应且无重复；只有 classification=canonical_state 且 path_safety=allowlisted 的 business target 可进入 guard publish。owner_context、external_effect、unsupported 或任何遗漏 target 都 fail closed。package 持久化 `guard-publication.json` 固定 locator 以及 cleanup_intent_source：旧 owner/runner identity、handoff obligation、replayable payload locator/digest 与 cleanup_intent_digest；该 digest 的精确11字段、schema-version 排除、固定 domain 与 seed 扁平化规则唯一引用 Schema_Catalog 的 Cleanup seed 与 observation 投影；明确不包含 terminal receipt digest。
 5. 在 candidate marker 前，以 create-if-absent 写入 exact guard-publication record=`not_attempted`/revision=0，并以 `record_digest=SHA-256(acf.finalize.guard-publication.v1 || NUL || canonical(projection))` 绑定 task/operation/transaction epoch/package digest。candidate marker 的 `guard_publication_digest` 永久冻结为这一初始 not_attempted/revision=0 record_digest；marker create-if-absent 后不得因 publication record 后续更新而重写。每次 publication revision 更新仍按该 revision 的完整 projection 重算并 reopen 验证当前 record_digest。lookup/recovery 必须用 marker 中相同 task/operation/transaction epoch/package 身份重建初始 revision-0 projection并验证 frozen digest，同时独立验证当前 publication record 的 state/revision/current record_digest 与单调 lineage。其 locator 由 immutable package 固定，记录不可删除，且进入 candidate namespace coverage。随后原子 publish candidate marker。若 marker 尚未发布，该 staging record 不是 formal operation；marker 一旦发布，两份记录必须可直接定位且身份相符。publication revision/recovery 不得重新发布 marker，也不得增加 formal_operation_count。
-6. CAS guard-publication=`publish_intent`/revision=1，再 durable publish/reopen 验证 guard=prepared, active plan=original，最后 CAS publication record=`published`/revision=2，绑定 guard revision=1 与 digest；此后普通 mutation freeze。该 publication record 单调且不得由 cleanup/GC 删除。
+6. 先构造唯一的初始 guard revision=1（prepared/original/commit_started=false），按 §1.2 的 content-addressed `guard-history/1/<guard_digest>.json` create-if-absent 并 reopen 验证；该 proposal 只是 staging，不代表已消费。随后 CAS guard-publication=`publish_intent`/revision=1。只有在该 intent durable 后，才按 §6.1 为 `namespace=guard/action=create` 建立或恢复 exact lookup-authority pending（expected_record_digest=null、new_record_digest=初始 guard digest、staged_record_locator=上述 proposal），durable publish/reopen 验证 live guard=prepared/original/revision=1，再完成 lookup-authority clean，最后 CAS publication record=`published`/revision=2，绑定 guard revision=1 与 digest；此后普通 mutation freeze。该 publication record 单调且不得由 cleanup/GC 删除。
 7. 重验 canonical all-before + workspace fingerprint。
 8. 单次 CAS guard=committing，同时持久化 commit_started=true 与 commit_started_at；这是 ordinary-abort eligibility 永久关闭点。该事实必须由后续所有 recovery guard revision 继承。
 9. 写 original after/delete。
@@ -85,7 +85,20 @@ guard record 只允许 common.guard_state 中的非终态；candidate_published 
 15. post-terminal responsibilities：只按已持久 cleanup/handoff intent 推进 exact cleanup、receipt-index publish/repair、必要的 reconciling handoff/ack。
 16. 输出 JSON；响应丢失用 locator direct replay。
 
-Candidate publish 后、guard 前崩溃且 canonical all-before 只有在 exact publication record 完整有效、state=`not_attempted`/revision=0 时可终结为 abandoned_before_guard。`publish_intent` 且 guard 缺失、`published` 且 guard 缺失、publication record 缺失/损坏/异身份、或 target 非 all-before 均进入 needs_review，禁止猜测 abandon 或 commit。
+Candidate publish 后、guard 前崩溃且 canonical all-before 只有在 exact publication record 完整有效、state=`not_attempted`/revision=0 时可终结为 abandoned_before_guard。`publish_intent` 且 guard 缺失绝不等于 never-published：必须进入下面 §3.1 的同 operation 恢复；`published` 且 guard 缺失、publication record 缺失/损坏/异身份、或 target 非 all-before 均进入 needs_review，禁止猜测 abandon 或 commit。
+
+### 3.1 First guard publication recovery
+
+`publish_intent/revision=1` 是“首次 guard 发布已经开始”的 durable 事实，不可回退到 `not_attempted`，也不可仅凭 guard absence + all-before 自动 abandon。恢复者取得同一 task state lock 后必须重新读取并验证：candidate marker、immutable package、publication record 的 task/operation/epoch/package identity 与 current record_digest、receipt absence、完整 canonical all-before、初始 revision=1 guard proposal 的 locator/canonical bytes/guard_digest，以及 lookup-authority 的 exact task/epoch/revision/state/pending。
+
+恢复只允许以下两个可执行前缀：
+
+1. **intent durable、guard absent、lookup-authority clean/no pending**：只有原 owner capability + credential verifier + lease + generation 仍 fresh 有效，且 workspace/Effect/HEAD/classification/storage/legacy gates 对“建立事务 freeze”仍允许时，才可用既有 initial guard proposal 建立 §6.1 的 exact `guard/create` pending；不得重算 proposal、创建第二 operation 或增加 formal_operation_count。
+2. **intent durable、exact guard/create pending 已 durable**：pending 中 operation/locator/expected=null/new digest/staged proposal 必须与 publication intent 和 immutable proposal 完全一致；按 §6.1 只完成这一已持久 publication（或确认 live guard 已等于 new digest），随后把 lookup-authority 恢复 clean。该分支不重新取得另一份业务批准，也不允许改变 guard bytes。
+
+两条分支最终都必须 reopen 验证 live guard 完整等于 initial proposal，且 state=prepared、active_plan_kind=original、resolution_id=null、guard_revision=1、commit_started=false；然后才 CAS publication record `publish_intent/1 → published/2` 并绑定 `published_guard_revision=1` 与 exact guard digest。响应丢失时重读同一 publication/authority/guard 前缀，成功结果只读 replay。
+
+若 initial proposal 缺失/损坏、lookup pending 指向 third digest/locator、guard 已存在但不等于 proposal、receipt 已存在、owner freshness 在“clean/no pending”分支失效、canonical target 不是 all-before，或任一 identity/revision 漂移，则保持 needs_review、零 business write、零新 operation；不得删除 publication intent、不得把它改写成 `not_attempted`、不得自动 abandon。若 exact pending 已 durable，则 owner 后续过期不取消该 pending，只能按 §6.1 完成或在 third-state 证据下进入 review；不得伪造新的 pending。
 
 ## 4. Resolution Publication / Activation
 
