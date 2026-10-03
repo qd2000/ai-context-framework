@@ -1,0 +1,38 @@
+{
+  "schema": "effect-snapshot.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.effect-snapshot.v1",
+        "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "acknowledged",
+        "external_identity": "external-1",
+        "responsibility": "external_system",
+        "local_writer_live": false,
+        "terminality": "terminal",
+        "snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sampled_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "拒绝用字符串伪造 local_writer_live boolean。",
+      "instance": {
+        "schema_version": "acf.continuation.effect-snapshot.v1",
+        "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": "acknowledged",
+        "external_identity": "external-1",
+        "responsibility": "external_system",
+        "local_writer_live": "false",
+        "terminality": "terminal",
+        "snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sampled_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

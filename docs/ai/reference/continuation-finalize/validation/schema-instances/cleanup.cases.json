@@ -1,0 +1,62 @@
+{
+  "schema": "cleanup.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.cleanup.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "terminal_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cleanup_intent_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "owner_context_id": null,
+        "runner_id": null,
+        "handoff_obligation_id": "handoff-1",
+        "handoff_payload_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "handoff_payload_locator": "continuation/handoff/1.json",
+        "handoff_ack_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cleanup_revision": 1,
+        "state": "completed",
+        "owner_context_digest": null,
+        "index_state": "completed",
+        "handoff_state": "acknowledged",
+        "warning": null,
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "acknowledged handoff 必须有 ack digest。",
+      "instance": {
+        "schema_version": "acf.continuation.cleanup.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "terminal_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cleanup_intent_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "owner_context_id": null,
+        "runner_id": null,
+        "handoff_obligation_id": "handoff-1",
+        "handoff_payload_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "handoff_payload_locator": "continuation/handoff/1.json",
+        "handoff_ack_digest": null,
+        "cleanup_revision": 1,
+        "state": "completed",
+        "owner_context_digest": null,
+        "index_state": "completed",
+        "handoff_state": "acknowledged",
+        "warning": null,
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

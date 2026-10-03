@@ -1,0 +1,38 @@
+{
+  "schema": "control-v2.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.control.v2",
+        "protocol_version": 2,
+        "task_instance_id": "task-1",
+        "migration_state": "enabled",
+        "migration_id": "mig-1",
+        "migration_receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "enabled 必须有 migration receipt digest。",
+      "instance": {
+        "schema_version": "acf.continuation.control.v2",
+        "protocol_version": 2,
+        "task_instance_id": "task-1",
+        "migration_state": "enabled",
+        "migration_id": "mig-1",
+        "migration_receipt_digest": null,
+        "revision": 1,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

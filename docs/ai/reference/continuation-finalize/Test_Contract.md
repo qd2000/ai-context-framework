@@ -157,6 +157,8 @@ H1–H3 的有界 executable/static 验证及 finding→修复→测试记录见
 
 本轮 topic 7 的 stdlib-only 有界回归见 [validation/README.md](validation/README.md)。它检查实际旧 constants/ContinuationError/Busy、ADR/Protocol/schema 映射、引用与明确的公共结果语义正反例；不是完整 Draft 2020-12 实例验证器、生产 wrapper 或 Phase B 实现。其通过不能替代下面的完整 Gate review。
 
+全部 concrete schemas 的完整实例正反例另由已安装 PowerShell 7 Test-Json 执行，common 仅作为共享 defs 覆盖。执行入口、覆盖矩阵及限制见 [validation/Schema_Instance_Evidence.md](validation/Schema_Instance_Evidence.md)；本证据仅补实例验证项，不改变上述 Python 回归或下面完整 Gate review 的验收边界。
+
 Fresh-context read-only Reviewer 只有在以下全部满足时可给出 PASS：
 
 1. 所有 JSON Schema 可解析，required/enums 与 Protocol 一致。

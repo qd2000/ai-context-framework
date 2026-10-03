@@ -1,0 +1,46 @@
+{
+  "schema": "reservation.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.reservation.v1",
+        "reservation_id": "reservation-1",
+        "task_instance_id": "task-1",
+        "client_request_id": "req-1",
+        "operation_id": "op-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "revision": 1,
+        "state": "operation_owned",
+        "reserved_bytes": 1024,
+        "resolution_extra_bytes": 0,
+        "created_at": "2026-10-03T09:00:00Z",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "operation_owned reservation 必须有 operation identity。",
+      "instance": {
+        "schema_version": "acf.continuation.reservation.v1",
+        "reservation_id": "reservation-1",
+        "task_instance_id": "task-1",
+        "client_request_id": "req-1",
+        "operation_id": null,
+        "lease_id": "lease-1",
+        "generation": 7,
+        "revision": 1,
+        "state": "operation_owned",
+        "reserved_bytes": 1024,
+        "resolution_extra_bytes": 0,
+        "created_at": "2026-10-03T09:00:00Z",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

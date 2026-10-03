@@ -1,0 +1,71 @@
+# WS027 可执行 JSON Schema 实例证据
+
+起始 HEAD：`f1326c7190294db3b231452284378c2628e22887`。范围仅补 Gate B0 候选 schemas 的可执行实例证据；schema/Protocol 政策不变，ADR 继续 Proposed，不宣告整个 Gate B0 PASS。
+
+## 运行与判定
+
+在 checkout 根目录运行：
+
+```powershell
+& 'C:\Program Files\PowerShell\7\pwsh.exe' -NoLogo -NoProfile -File docs/ai/reference/continuation-finalize/validation/schema_instance_validation.ps1
+uv run python docs/ai/reference/continuation-finalize/validation/migration_contract_regression.py
+uv run python docs/ai/reference/continuation-finalize/validation/contract_regression.py
+uv run acf check --strict --json
+git.exe diff --check
+```
+
+每条命令完成后检查 `$LASTEXITCODE`。harness 使用已安装 PowerShell 7.6.4 / Microsoft.PowerShell.Utility Test-Json 7.0.0.0，直接 `-SchemaFile` 解析真实 schema 及相对 `$ref`；不会导入 ACF runtime，也不安装依赖或写文件。harness 对 case 清单和 concrete schema 清单做双向核对；每项至少一正一反，错误 expected 类型、缺失字段或重复 case 名均失败。
+
+Draft 2020-12 探针使用 prefixItems=[const v2]、items=false、minItems=1：`["v2"]` 必须通过，`["v1"]` 和 `["v2",0]` 必须拒绝。忽略 prefixItems 的旧 dialect 无法全部通过。预期反例只接受 Test-Json 正常返回 false；非 InvalidJsonAgainstSchema 的错误或 exception 都使 harness 失败，不能把 broken ref/编译失败当正面证据。
+
+## 静态 fixture 覆盖矩阵
+
+每行 fixture 位于 `schema-instances/<record>.cases.json`，完整 JSON instance 随 expected_valid、case 名与 rationale 一起提交，可直接审阅。除另列行外，均为 1 正 / 1 反；反例从该行正例只改针对约束的字段，不依靠未知 schema_version 拒绝。
+
+| concrete schema / fixture stem | 正 / 反 | 针对性反例 |
+|---|---:|---|
+| authority-evidence | 1 / 1 | common digest pattern |
+| caller-request | 1 / 1 | checkpoint 不得 handoff disposition |
+| cleanup | 1 / 1 | acknowledged 必须有 ack digest |
+| control-v2 | 1 / 1 | enabled 必须有 receipt digest |
+| effect-contract | 1 / 1 | uniqueItems 重复状态 |
+| effect-snapshot | 1 / 1 | local_writer_live boolean 类型 |
+| migration | 6 / 6 | enabled 缺 receipt；五个早期 prefix 不得 prepared |
+| migration-receipt | 1 / 1 | required staged_receipt_digest |
+| migration-staged-receipt | 1 / 1 | additionalProperties 拒绝 final-only receipt_digest |
+| operation-result | 4 / 4 | query 无写权限；recovery/4 不 retry；recovery+auth/3 须 fail_closed；indeterminate 不伪报 false |
+| original-plan | 1 / 1 | write_after 必须有 blob locator |
+| receipt-index | 1 / 1 | nested entry_type 枚举 |
+| reservation | 1 / 1 | operation_owned 必须有 operation ID |
+| reservation-ledger | 1 / 1 | nested reserved_bytes 非负 |
+| resolution-authority | 1 / 1 | signed record 必须有 signature |
+| resolution-plan | 1 / 1 | mode 与 nested target disposition 必须相容 |
+| terminal-receipt | 1 / 1 | committed 必须 business_committed=true |
+| transaction-guard | 1 / 1 | committing 不得 commit_started=false |
+| transaction-package | 1 / 1 | nested logical_target allowlist pattern |
+| workspace-fingerprint | 1 / 1 | HEAD hex pattern |
+
+`common.schema.json` **不是 concrete record**。`common-defs.probe.schema.json` 只是测试 adapter，逐字段 `$ref` 到真实 common 的全部 16 个 `$defs`；`common.cases.json` 为 1 正 / 16 反，逐项破坏一个共享值。adapter required、引用与反例 target 必须覆盖真实 defs 清单；本文件不放入产品 schemas 目录，不创造新 runtime record。
+
+合计 20 concrete schemas + common shared defs，73 instances（29 正 / 44 反），另加 3 dialect probes。Test-Json 对这些完整实例执行 Schema 验证；两个 Python regression 分别保留跨字段合同 oracle、结构及 canonical digest 的独立断言。
+
+## 本轮执行结果
+
+2026-10-03 在上述起始 HEAD 的 WS027 checkout 执行，无新增依赖，真实产品 schema 文件保持不变：
+
+| 命令 | 实际结果 / exit |
+|---|---|
+| pwsh -NoLogo -NoProfile -File validation/schema_instance_validation.ps1（路径见上方） | 73 instances + 3 probes PASS / 0 |
+| uv run python validation/migration_contract_regression.py（路径见上方） | 10 tests PASS / 0 |
+| uv run python validation/contract_regression.py（路径见上方） | 15 tests PASS / 0 |
+| uv run acf check --strict --json | 无 error/warning / 0 |
+| git.exe diff --check | PASS / 0 |
+| uv run acf workstream guard WS027 --files 本轮显式 27 文件 --json | 全部 in_scope、无 conflict/violation / 0 |
+
+27 文件为 Schema_Catalog.md、Test_Contract.md、validation/README.md、本证据、harness，加 schema-instances 中 21 个 cases 文件和 1 个 shared-defs adapter。原有未跟踪 `.acf-b0-schema-probe.ps1` 保留且不执行、不纳入文件集/提交；四个 egg-info stat-only 条目也保留。
+
+## 证据限制与 handoff
+
+fixtures 中的 digest/signature/base64 为固定结构值；schema-valid 不等于 cryptographically verified、canonical bytes/digest 相等、签名有效、可信 authority 或可执行事务。format/contentEncoding 可能是 annotation，本证据不声称已验证 timestamp 语义或 base64 解码。跨 record identity/digest equality、fresh CAS、path resolver、Windows durability/kill/reboot、legacy writer matrix 和生产 wrapper/权限行为仍需独立评审及 Phase B/C 实现证明。
+
+这套 fixtures 不穷举所有条件分支，也不等同 validator 官方 Draft 2020-12 conformance suite。独立 Reviewer 应复核本实例证据，再由有权 Host 汇入完整 Gate B0 裁决；不得仅凭本 harness PASS 推进 Phase B/C 或宣告整体 Gate 通过。

@@ -1,0 +1,522 @@
+{
+  "schema": "operation-result.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "成功的历史 query 也不得授予普通写权限。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "committed",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": "committed",
+          "business_committed": true,
+          "domain_outcome": "released_to_running_handoff",
+          "receipt_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": true
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "valid-exit4-recover",
+      "expected_valid": true,
+      "rationale": "实际 result schema 的固定完整分支正例。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "transaction_restricted",
+        "exit_code": 4,
+        "review_required": true,
+        "call_disposition": "queried",
+        "routing": "recover",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "needs_recovery",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "needs_recovery",
+          "requires_recovery": true,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "invalid-exit4-recover",
+      "expected_valid": false,
+      "rationale": "exit4/recovery 不得同请求盲目 retry。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "transaction_restricted",
+        "exit_code": 4,
+        "review_required": true,
+        "call_disposition": "queried",
+        "routing": "retry_same_request",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "needs_recovery",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "needs_recovery",
+          "requires_recovery": true,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "valid-restricted-authorization",
+      "expected_valid": true,
+      "rationale": "实际 result schema 的固定完整分支正例。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "authorization_required",
+        "exit_code": 3,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "fail_closed",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "needs_recovery",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "needs_recovery",
+          "requires_recovery": true,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [
+          "review_existing_transaction_before_retry_or_refresh"
+        ]
+      }
+    },
+    {
+      "name": "invalid-restricted-authorization",
+      "expected_valid": false,
+      "rationale": "authorization/3 与 recovery 并存须 fail_closed，不能直接 refresh。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "authorization_required",
+        "exit_code": 3,
+        "review_required": false,
+        "call_disposition": "queried",
+        "routing": "refresh_authority",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "needs_recovery",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "needs_recovery",
+          "requires_recovery": true,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [
+          "review_existing_transaction_before_retry_or_refresh"
+        ]
+      }
+    },
+    {
+      "name": "valid-indeterminate-unknown",
+      "expected_valid": true,
+      "rationale": "实际 result schema 的固定完整分支正例。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "internal_error",
+        "exit_code": 70,
+        "review_required": false,
+        "call_disposition": "indeterminate",
+        "routing": "fail_closed",
+        "formal_operation_created": null,
+        "operation_existence": "unknown",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "none",
+          "active_plan_kind": null,
+          "active_plan_digest": null,
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    },
+    {
+      "name": "invalid-indeterminate-unknown",
+      "expected_valid": false,
+      "rationale": "indeterminate 发布效果未知不能伪报本轮 false。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "continuation finalize-handoff",
+        "ok": false,
+        "error_code": "internal_error",
+        "exit_code": 70,
+        "review_required": false,
+        "call_disposition": "indeterminate",
+        "routing": "fail_closed",
+        "formal_operation_created": false,
+        "operation_existence": "unknown",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "none",
+          "active_plan_kind": null,
+          "active_plan_digest": null,
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "none",
+          "requires_recovery": false,
+          "guard_operation_id": null,
+          "guard_revision": null,
+          "transaction_integrity": "not_applicable"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "current_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "review_required": false
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "historical_only",
+          "credential_authenticated": false,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": []
+      }
+    }
+  ]
+}

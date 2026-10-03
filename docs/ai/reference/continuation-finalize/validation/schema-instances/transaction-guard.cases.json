@@ -1,0 +1,52 @@
+{
+  "schema": "transaction-guard.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 1,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "committing",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": true,
+        "commit_started_at": "2026-10-03T09:00:00Z",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "committing 必须已开始 commit，不能退回 false/null。",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-guard.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "client_request_id": "req-1",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "transaction_epoch": "tx-1",
+        "guard_revision": 1,
+        "guard_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "state": "committing",
+        "active_plan_kind": "original",
+        "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_id": null,
+        "commit_started": false,
+        "commit_started_at": null,
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

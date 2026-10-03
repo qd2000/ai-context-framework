@@ -208,4 +208,4 @@ Path 必须为 task-local logical target；禁止 absolute path、..、symlink/j
 - control-v2 使用独立 schema_version=acf.continuation.control.v2，旧 binary 必须在任何 mutation 前拒绝未知 schema。
 - schemas 使用 JSON Schema 2020-12；相对 ref 必须可在离线 checkout 内解析。
 - Proposed 的 operation-result.v1 尚未发布；本修复补足候选字段和枚举，不重新解释旧 CLI JSON。退出码 1/2/3/70 保持兼容，4/5 仅用于 Protocol §12 明确识别的新 v2 recovery/durability；unexpected=internal_error/70。
-- validation/contract_regression.py 只做 stdlib-only 结构与明确语义检查，不提供完整 Draft 2020-12 实例验证；当前未安装 jsonschema，完整实例验证仍待后续专门验收。
+- validation/contract_regression.py 与 migration_contract_regression.py 只做 stdlib-only 结构与明确语义检查；所列完整实例另由已安装 PowerShell 7 Test-Json 执行 Draft 2020-12 验证，覆盖全部 concrete schemas 和 common 共享 defs。证据及边界见 [validation/Schema_Instance_Evidence.md](validation/Schema_Instance_Evidence.md)，不等于穷举实例/跨 record 或整个 Gate B0 通过。

@@ -1,0 +1,118 @@
+{
+  "schema": "transaction-package.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-package.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "task_instance_id": "task-1",
+        "task_id": "task-1",
+        "client_request_id": "req-1",
+        "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "transaction_epoch": "tx-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "credential_verifier_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_locator": "transactions/op-1/effect.json",
+        "original_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "original_plan_locator": "transactions/op-1/plan.json",
+        "target_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "control.json",
+            "classification": "canonical_state",
+            "disposition": "write_after",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "present",
+            "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "after_blob_locator": "transactions/op-1/after/control.json",
+            "path_safety": "allowlisted"
+          }
+        ],
+        "prepared_workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "prepared_workspace_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reservation_id": "reservation-1",
+        "durability_level": "P",
+        "storage_reservation_bytes": 1024,
+        "cleanup_intent_source": {
+          "owner_context_id": null,
+          "owner_context_digest": null,
+          "runner_id": null,
+          "handoff_obligation_id": null,
+          "handoff_payload_digest": null,
+          "handoff_payload_locator": null,
+          "cleanup_intent_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "target 必须通过 common logical_target allowlist pattern。",
+      "instance": {
+        "schema_version": "acf.continuation.transaction-package.v1",
+        "operation_id": "op-1",
+        "finalize_scope_id": "scope-1",
+        "task_instance_id": "task-1",
+        "task_id": "task-1",
+        "client_request_id": "req-1",
+        "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "lease_id": "lease-1",
+        "generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "transaction_epoch": "tx-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "credential_verifier_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "effect_snapshot_locator": "transactions/op-1/effect.json",
+        "original_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "original_plan_locator": "transactions/op-1/plan.json",
+        "target_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "project/secret.json",
+            "classification": "canonical_state",
+            "disposition": "write_after",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "present",
+            "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "after_blob_locator": "transactions/op-1/after/control.json",
+            "path_safety": "allowlisted"
+          }
+        ],
+        "prepared_workspace_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "prepared_workspace_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reservation_id": "reservation-1",
+        "durability_level": "P",
+        "storage_reservation_bytes": 1024,
+        "cleanup_intent_source": {
+          "owner_context_id": null,
+          "owner_context_digest": null,
+          "runner_id": null,
+          "handoff_obligation_id": null,
+          "handoff_payload_digest": null,
+          "handoff_payload_locator": null,
+          "cleanup_intent_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

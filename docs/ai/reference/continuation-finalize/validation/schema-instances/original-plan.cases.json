@@ -1,0 +1,56 @@
+{
+  "schema": "original-plan.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.original-plan.v1",
+        "operation_id": "op-1",
+        "plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "control.json",
+            "classification": "canonical_state",
+            "disposition": "write_after",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "present",
+            "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "after_blob_locator": "transactions/op-1/after/control.json"
+          }
+        ],
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "write_after 必须有 after blob locator。",
+      "instance": {
+        "schema_version": "acf.continuation.original-plan.v1",
+        "operation_id": "op-1",
+        "plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "control.json",
+            "classification": "canonical_state",
+            "disposition": "write_after",
+            "before_state": "absent",
+            "before_digest": null,
+            "before_blob_locator": null,
+            "after_state": "present",
+            "after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "after_blob_locator": null
+          }
+        ],
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

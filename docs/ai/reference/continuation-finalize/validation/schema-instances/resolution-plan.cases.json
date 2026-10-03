@@ -1,0 +1,70 @@
+{
+  "schema": "resolution-plan.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.resolution-plan.v1",
+        "operation_id": "op-1",
+        "resolution_id": "resolution-1",
+        "authority_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "original_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mode": "preserve_current_workspace_and_release_to_reconciling",
+        "targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "control.json",
+            "original_before_state": "absent",
+            "original_before_digest": null,
+            "original_before_blob_locator": null,
+            "original_after_state": "present",
+            "original_after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "original_after_blob_locator": "transactions/op-1/after/control.json",
+            "disposition": "preserve_current",
+            "resolution_state": "preserve",
+            "resolution_digest": null,
+            "resolution_blob_locator": null
+          }
+        ],
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "preserve-current mode 拒绝 restore_before disposition。",
+      "instance": {
+        "schema_version": "acf.continuation.resolution-plan.v1",
+        "operation_id": "op-1",
+        "resolution_id": "resolution-1",
+        "authority_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "original_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "resolution_manifest_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "mode": "preserve_current_workspace_and_release_to_reconciling",
+        "targets": [
+          {
+            "ordinal": 0,
+            "logical_target": "control.json",
+            "original_before_state": "absent",
+            "original_before_digest": null,
+            "original_before_blob_locator": null,
+            "original_after_state": "present",
+            "original_after_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "original_after_blob_locator": "transactions/op-1/after/control.json",
+            "disposition": "restore_before",
+            "resolution_state": "preserve",
+            "resolution_digest": null,
+            "resolution_blob_locator": null
+          }
+        ],
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}
