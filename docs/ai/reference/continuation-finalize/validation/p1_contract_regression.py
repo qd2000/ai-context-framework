@@ -336,6 +336,33 @@ def audit_valid(receipt, records, package_digest, original_authority_digest):
 
 
 class P1Regression(unittest.TestCase):
+    def test_legacy_writer_inventory_is_versioned_and_fail_closed(self):
+        matrix = c.read(c.BASE + 'Legacy_Writer_Matrix.md')
+        for identity in (
+            'legacy-installed-v0.0.3.102',
+            'phase-a-source-lineage',
+            'ws027-contract-candidate',
+            'unlisted-or-unverifiable',
+        ):
+            self.assertIn(identity, matrix)
+        for entrypoint in (
+            'claim / recover / checkpoint / release',
+            'heartbeat / renew / progress',
+            'effect prepare / update',
+            'workspace / coordination / directive / pause / resume',
+            'configure',
+            'continuation init --force',
+            'status / doctor-like refresh variant',
+            'execution run / spawned subprocess',
+            'owner migration',
+        ):
+            self.assertIn(entrypoint, matrix)
+        self.assertIn('activation=forbidden', matrix)
+        self.assertIn('Phase B', matrix)
+        self.assertIn('a7604058250b1d6537f688f48ade2f15c1aca96c', matrix)
+        self.assertIn('06f44ac36702b508c46551d527285d292f2845db', matrix)
+        self.assertIn('e8d42080a047f9b3c0767340ec3990d86fb36ac0', matrix)
+
     def test_task_instance_request_id_binding_across_scopes(self):
         protocol = c.read(c.BASE+'Protocol_State_Machine.md')
         catalog = c.read(c.BASE+'Schema_Catalog.md')

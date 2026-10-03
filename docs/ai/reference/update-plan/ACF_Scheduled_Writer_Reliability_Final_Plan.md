@@ -832,7 +832,7 @@ guard_revision
 | R8 | guard=`resolution_committing`并持久化 | resolution | 禁止回退original |
 | R9 | 按resolution plan写全部target | resolution | 中断后按resolution staged after恢复 |
 | R10 | 验证all-after及resolution effect/workspace合同 | resolution | 可发布terminal receipt |
-| R11 | 发布terminal committed receipt，绑定original+effective resolution | resolution | 历史结果固定 |
+| R11 | 按 resolution mode 发布 terminal receipt：两种 release/reconciling mode 为 committed；restore_original_before 仅为 aborted / resolution_restored_original_before；均绑定 original + effective resolution | resolution | 历史结果固定 |
 | R12 | CAS清own guard、unlock、cleanup | terminal | 后继owner可进入 |
 
 ## 12.3 Resolution Plan 全覆盖要求

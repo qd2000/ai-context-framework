@@ -1315,6 +1315,42 @@
       "if": {
         "properties": {
           "call_disposition": {
+            "const": "preflight_rejected"
+          }
+        },
+        "required": ["call_disposition"]
+      },
+      "then": {
+        "properties": {
+          "error_code": {"const": "preflight_rejected"},
+          "exit_code": {"const": 3},
+          "ok": {"const": false},
+          "formal_operation_created": {"const": false}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "call_disposition": {
+            "const": "conflict"
+          }
+        },
+        "required": ["call_disposition"]
+      },
+      "then": {
+        "properties": {
+          "error_code": {"enum": ["identity_conflict", "idempotency_conflict"]},
+          "exit_code": {"const": 2},
+          "ok": {"const": false},
+          "formal_operation_created": {"const": false}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "call_disposition": {
             "enum": [
               "resumed",
               "replayed"

@@ -222,4 +222,6 @@ Fresh-context read-only Reviewer 只有在以下全部满足时可给出 PASS：
 - public：guard observation 拒绝 candidate_published/committed/aborted；normal handoff 必须 cleanup/index/handoff terminal，held reservation 不通过；既有 exit/error/recovery 优先级、indeterminate 三态原样保留。
 - package pairing：delete_after+present 或 write_after+absent 拒绝；每个 prefix 必须执行完整 target schema，不能依赖同层 items 去验证 prefixItems 的元素。
 
-Legacy matrix 必须单列 `continuation init --force` 的实际 binary/version/hash、入口参数、v1/v2/incomplete/unknown 状态和 namespace 零写证据；旧 binary 无法识别 v2 且不能在 activation 前隔离时，activation 不得开始。实际 binary execution 属 Phase B、任何 activation 之前；authority plan 若显式前置实跑门禁则从其规定。本次 static 正控不代表 actual fence/P/Windows/legacy 已实现。
+Legacy matrix 的 versioned inventory、当前 exact identity 与 unknown/unlisted activation policy 固定见 [Legacy_Writer_Matrix.md](Legacy_Writer_Matrix.md)。矩阵必须单列 `continuation init --force` 的实际 binary/version/identity、入口参数、v1/v2/incomplete/unknown 状态和 namespace 零写证据；旧 binary 无法识别 v2 且不能在 activation 前隔离时，activation 不得开始。实际 binary execution 属 Phase B、任何 activation 之前；authority plan 若显式前置实跑门禁则从其规定。本次 static 正控不代表 actual fence/P/Windows/legacy 已实现。Gate B0 回归必须机械断言 inventory 至少冻结 canonical installed v0.0.3.102、Phase A source lineage、当前 contract candidate 和 unknown/unlisted fail-closed 条目，并断言全部 entrypoint family 有 evidence 义务。
+
+Public result 的 disposition 反例必须至少覆盖：`preflight_rejected + exit=0/error=null/ok=true` 非法、`conflict + exit=0/error=null/ok=true` 非法，以及对应 `preflight_rejected/3`、`identity_conflict|idempotency_conflict/2` 正例。call disposition 不得成为绕开 error→exit/routing 唯一表的第二套成功语义。

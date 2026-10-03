@@ -353,6 +353,14 @@ class ContractRegression(unittest.TestCase):
         self.assertFalse(any(c["if"] == p(formal_operation_created={"const": False}) for c in clauses))
         self.assertEqual(output(p(call_disposition={"const": "started"})), p(formal_operation_created={"const": True}, operation_existence={"const": "present"}))
         self.assertEqual(output(p(call_disposition={"enum": ["resumed", "replayed", "queried", "preflight_rejected", "conflict"]})), p(formal_operation_created={"const": False}))
+        preflight = output({"properties": {"call_disposition": {"const": "preflight_rejected"}}, "required": ["call_disposition"]})["properties"]
+        self.assertEqual(preflight["error_code"], {"const": "preflight_rejected"})
+        self.assertEqual(preflight["exit_code"], {"const": 3})
+        self.assertEqual(preflight["ok"], {"const": False})
+        conflict = output({"properties": {"call_disposition": {"const": "conflict"}}, "required": ["call_disposition"]})["properties"]
+        self.assertEqual(conflict["error_code"], {"enum": ["identity_conflict", "idempotency_conflict"]})
+        self.assertEqual(conflict["exit_code"], {"const": 2})
+        self.assertEqual(conflict["ok"], {"const": False})
         self.assertEqual(output(p(error_code={"enum": ["operation_not_found"]}))["properties"]["operation_existence"], {"const": "absent"})
         self.assertEqual(output(p(error_code={"enum": ["operation_lookup_incomplete"]})), p(operation_existence={"const": "unknown"}, call_disposition={"const": "queried"}))
         self.assertEqual(output(p(error_code={"type": "null"})), p(exit_code={"enum": [0, 4]}))
