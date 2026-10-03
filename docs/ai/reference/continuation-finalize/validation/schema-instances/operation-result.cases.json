@@ -2733,6 +2733,404 @@
         "warnings": [],
         "next_actions": []
       }
+    },
+    {
+      "name": "initial-live-review-drift-completion",
+      "expected_valid": true,
+      "rationale": "同 operation metadata completion 保留 prepared guard、fresh workspace/Effect review，零正常权限。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "operation recover",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": true,
+        "call_disposition": "resumed",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "prepared",
+          "requires_recovery": false,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "7aae98dc46c2f10d164e6d065afc323e1eea22b22bd65ff303a95655bb811826",
+          "current_fingerprint": "e8320dfa2f0da3d4622b93cffcd90ff0317242abe1e872fa740635c5263950be",
+          "review_required": true
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "operation_owned"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "transaction_restricted",
+          "credential_authenticated": true,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [
+          "transactions/op-1/guard-publication.json"
+        ],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [],
+        "effect_observation": {
+          "schema_version": "acf.continuation.effect-snapshot.v1",
+          "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "none",
+          "external_identity": null,
+          "responsibility": "none",
+          "local_writer_live": false,
+          "terminality": "none",
+          "snapshot_digest": "e93c4600c4b481a985902d20526a1d341c623ead7829a38a85d8805408be1387",
+          "sampled_at": "2026-10-03T09:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "initial-live-review-response-loss-replay",
+      "expected_valid": true,
+      "rationale": "只读 replay 保留当前真实 review observation，三项 change lists 为空。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "operation recover",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": true,
+        "call_disposition": "replayed",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "prepared",
+          "requires_recovery": false,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "7aae98dc46c2f10d164e6d065afc323e1eea22b22bd65ff303a95655bb811826",
+          "current_fingerprint": "e8320dfa2f0da3d4622b93cffcd90ff0317242abe1e872fa740635c5263950be",
+          "review_required": true
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "operation_owned"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "transaction_restricted",
+          "credential_authenticated": true,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [],
+        "effect_observation": {
+          "schema_version": "acf.continuation.effect-snapshot.v1",
+          "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "none",
+          "external_identity": null,
+          "responsibility": "none",
+          "local_writer_live": false,
+          "terminality": "none",
+          "snapshot_digest": "e93c4600c4b481a985902d20526a1d341c623ead7829a38a85d8805408be1387",
+          "sampled_at": "2026-10-03T09:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "initial-live-review-forbids-no-action",
+      "expected_valid": false,
+      "rationale": "review observation 不得被 no_action routing 隐藏。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "operation recover",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": true,
+        "call_disposition": "resumed",
+        "routing": "no_action",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "prepared",
+          "requires_recovery": false,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "7aae98dc46c2f10d164e6d065afc323e1eea22b22bd65ff303a95655bb811826",
+          "current_fingerprint": "e8320dfa2f0da3d4622b93cffcd90ff0317242abe1e872fa740635c5263950be",
+          "review_required": true
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "operation_owned"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "transaction_restricted",
+          "credential_authenticated": true,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [
+          "transactions/op-1/guard-publication.json"
+        ],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [],
+        "effect_observation": {
+          "schema_version": "acf.continuation.effect-snapshot.v1",
+          "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "none",
+          "external_identity": null,
+          "responsibility": "none",
+          "local_writer_live": false,
+          "terminality": "none",
+          "snapshot_digest": "e93c4600c4b481a985902d20526a1d341c623ead7829a38a85d8805408be1387",
+          "sampled_at": "2026-10-03T09:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "initial-live-review-forbids-normal-authority",
+      "expected_valid": false,
+      "rationale": "publication metadata completion 与 review freeze 不授予普通 authority。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "operation recover",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": true,
+        "call_disposition": "resumed",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "prepared",
+          "requires_recovery": false,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "7aae98dc46c2f10d164e6d065afc323e1eea22b22bd65ff303a95655bb811826",
+          "current_fingerprint": "e8320dfa2f0da3d4622b93cffcd90ff0317242abe1e872fa740635c5263950be",
+          "review_required": true
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "operation_owned"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "transaction_restricted",
+          "credential_authenticated": true,
+          "write_authority_granted": true
+        },
+        "changed_files": [],
+        "runtime_changed_files": [
+          "transactions/op-1/guard-publication.json"
+        ],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [],
+        "effect_observation": {
+          "schema_version": "acf.continuation.effect-snapshot.v1",
+          "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "none",
+          "external_identity": null,
+          "responsibility": "none",
+          "local_writer_live": false,
+          "terminality": "none",
+          "snapshot_digest": "e93c4600c4b481a985902d20526a1d341c623ead7829a38a85d8805408be1387",
+          "sampled_at": "2026-10-03T09:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "initial-live-review-effect-digest-typed",
+      "expected_valid": false,
+      "rationale": "effect_observation 必须引用完整 typed effect-snapshot shape。",
+      "instance": {
+        "schema_version": "acf.continuation.operation-result.v1",
+        "command": "operation recover",
+        "ok": true,
+        "error_code": null,
+        "exit_code": 0,
+        "review_required": true,
+        "call_disposition": "resumed",
+        "routing": "review",
+        "formal_operation_created": false,
+        "operation_existence": "present",
+        "operation": {
+          "operation_id": "op-1",
+          "client_request_id": "req-1",
+          "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operation_state": "prepared",
+          "active_plan_kind": "original",
+          "active_plan_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "resolution_id": null
+        },
+        "historical_result": {
+          "terminal_outcome": null,
+          "business_committed": false,
+          "domain_outcome": null,
+          "receipt_digest": null
+        },
+        "transaction": {
+          "guard_state": "prepared",
+          "requires_recovery": false,
+          "guard_operation_id": "op-1",
+          "guard_revision": 1,
+          "transaction_integrity": "all_before"
+        },
+        "workspace_observation": {
+          "stability": "stable",
+          "prepared_fingerprint": "7aae98dc46c2f10d164e6d065afc323e1eea22b22bd65ff303a95655bb811826",
+          "current_fingerprint": "e8320dfa2f0da3d4622b93cffcd90ff0317242abe1e872fa740635c5263950be",
+          "review_required": true
+        },
+        "cleanup": {
+          "state": "not_required",
+          "revision": 0,
+          "warning": null,
+          "index_state": "not_required",
+          "handoff_state": "not_required",
+          "reservation_state": "operation_owned"
+        },
+        "current_observation": {
+          "generation": 7,
+          "lease_state": "active"
+        },
+        "authorization": {
+          "state": "transaction_restricted",
+          "credential_authenticated": true,
+          "write_authority_granted": false
+        },
+        "changed_files": [],
+        "runtime_changed_files": [
+          "transactions/op-1/guard-publication.json"
+        ],
+        "planned_runtime_changes": [],
+        "warnings": [],
+        "next_actions": [],
+        "effect_observation": {
+          "schema_version": "acf.continuation.effect-snapshot.v1",
+          "effect_contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "none",
+          "external_identity": null,
+          "responsibility": "none",
+          "local_writer_live": false,
+          "terminality": "none",
+          "snapshot_digest": "bad-digest",
+          "sampled_at": "2026-10-03T09:00:00Z"
+        }
+      }
     }
   ]
 }

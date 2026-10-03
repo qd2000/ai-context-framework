@@ -86,7 +86,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | resolution authority | schemas/resolution-authority.schema.json | externally verifiable authorization binding；digest 本身不等于 authenticity |
 | authority evidence | schemas/authority-evidence.schema.json | trust-root/key/policy/revocation snapshot；只保存非秘密 verification material |
 | effect contract | schemas/effect-contract.schema.json | effect kind 可接受 proposed state 的唯一 typed contract |
-| effect snapshot | schemas/effect-snapshot.schema.json | 当前 durable effect observation、external identity、responsibility、terminality |
+| effect snapshot | schemas/effect-snapshot.schema.json | 当前 durable effect observation、external identity、responsibility、terminality；operation-result.effect_observation 可复用该完整 typed shape 报告当前 fresh 观察 |
 | cleanup | schemas/cleanup.schema.json | post-terminal hygiene/progress；精确绑定 task-instance/operation/epoch/receipt |
 | workspace fingerprint | schemas/workspace-fingerprint.schema.json | stable workspace sample components + fingerprint digest |
 | storage reservation | schemas/reservation.schema.json | durable preflight/operation-owned capacity reservation |
@@ -1195,6 +1195,10 @@ workspace-components 的 entries_from 只换名为 entries；entry_fields 是每
 coverage_snapshot_digest entries 按 record_locator,entry_type,operation_id 排序，必须是同一 clean authority snapshot 所有 receipts/candidates/guard 记录及 digest 的 complete bounded range；不得只覆盖 receipts。ledger_digest 中 pending_transition.desired_reservation 按 typed record 全部字段编码；reservation_digest 不含任何 ledger digest，故无反向环。gc_manifest 按 safe_locator 排序且无重复；它只准引用 heavy blobs，不能删除 immutable summary/receipt/caller identity 或业务 target。
 
 固定 canonical bytes（含 domain+NUL 的十六进制）与 SHA-256 链见 validation/closure_golden_vectors.json；stdlib regression 只重算固定 typed fixture，不是 JSON Schema 引擎或 Phase B 实现。
+
+### Initial live guard completion 的 fresh observation
+
+Protocol §3.1 分支3的 metadata completion 不要求 workspace/HEAD/Effect 等于 prepare observation；它仍要求 exact consumed initial guard/lineage、receipt absence 与六项 all-before。operation-result 的可选 `effect_observation` 引用既有 effect-snapshot schema，在该 completion/replay 中必须报告完整 fresh 已验证 snapshot；workspace_observation 保留真实当前 fingerprint/review flag，review-only drift 顶层 review_required=true、routing=review、write_authority_granted=false。该字段仅为 invocation evidence，不增 durable record、不改 publication/package/guard digest 投影；未知证据拒绝，正常 abort/resolution gates 不变。
 
 ### Cleanup seed 与 observation 的同一 intent
 

@@ -338,6 +338,10 @@
         }
       }
     },
+    "effect_observation": {
+      "$ref": "effect-snapshot.schema.json",
+      "description": "Optional fresh verified Effect observation. Required by Protocol 3.1 initial-live-guard completion/replay; observation only, never execution approval. Unknown evidence cannot authorize metadata completion."
+    },
     "workspace_observation": {
       "type": "object",
       "additionalProperties": false,
