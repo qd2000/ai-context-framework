@@ -18,6 +18,45 @@ def hash_record(domain, record, excluded):
     return c.digest(dict(domain=domain, fields=[k for k in record if k not in excluded]), record)
 
 
+def verify_initial_cancel_receipt(x, receipt, ptr):
+    ss = c.specs()
+    package, approval = x['package'], x['approval']
+    identity = ('operation_id', 'finalize_scope_id', 'task_instance_id', 'client_request_id',
+                'request_digest', 'lease_id', 'generation', 'transaction_epoch', 'original_plan_digest')
+    assert receipt['schema_version'] == 'acf.continuation.terminal-receipt.v1'
+    assert all(receipt[k] == package[k] for k in identity)
+    assert receipt['effective_plan_kind'] == 'original'
+    assert receipt['effective_plan_digest'] == approval['initial_guard']['active_plan_digest']
+    assert receipt['cleanup_intent_digest'] == package['cleanup_intent_source']['cleanup_intent_digest']
+    assert receipt['resolution_id'] is None and receipt['resolution_authority_digest'] is None
+    assert receipt['resolution_package_digest'] is None and receipt['effective_resolution_authority_digest'] is None
+    assert receipt['resolution_reauthorization_digests'] == []
+    assert (receipt['terminal_outcome'], receipt['business_committed'], receipt['domain_outcome'],
+            receipt['initial_guard_cancellation']) == ('aborted', False, OUTCOME, ptr)
+    assert receipt['canonical_result_digest'] == c.digest(ss['canonical_result_digest'], receipt)
+    assert receipt['receipt_digest'] == hash_record('acf.finalize.receipt.v1', receipt, ('receipt_digest', 'published_at'))
+
+
+def receipt_authority_prefix(clean, receipt):
+    operation_id = receipt['operation_id']
+    pending = dict(operation_id=operation_id, namespace='receipt', action='create',
+                   record_locator=f'receipts/{operation_id}.json', expected_record_digest=None,
+                   new_record_digest=receipt['receipt_digest'],
+                   staged_record_locator=f'transactions/{operation_id}/receipt.json')
+    authority = copy.deepcopy(clean)
+    authority.update(state='publishing', authority_revision=clean['authority_revision'] + 1,
+                     record_revision=clean['record_revision'] + 1, pending=pending)
+    authority['record_digest'] = c.digest(c.specs()['lookup_record_digest'], authority)
+    return authority
+
+
+def receipt_authority_clean(publishing):
+    authority = copy.deepcopy(publishing)
+    authority.update(state='clean', pending=None, record_revision=publishing['record_revision'] + 1)
+    authority['record_digest'] = c.digest(c.specs()['lookup_record_digest'], authority)
+    return authority
+
+
 def verify_workspace(x):
     """Leaf witnesses → components → fingerprint/snapshot → package; never trust stored parent hashes."""
     ss = c.specs()
@@ -129,16 +168,12 @@ def cancel_initial(x, stop_after=None):
         g = a['initial_guard']
         assert (g['operation_id'],g['transaction_epoch'],g['active_package_digest'],g['lease_id'],g['generation']) == (
             a['operation_id'],a['transaction_epoch'],a['package_digest'],a['lease_id'],a['generation'])
+        assert g['active_plan_digest'] == x['package']['original_plan_digest']
         assert (g['state'],g['guard_revision'],g['active_plan_kind'],g['resolution_id'],g['commit_started'],g['commit_started_at']) == ('prepared',1,'original',None,False,None)
         assert a['action'] == 'cancel_initial_guard_publication'
         assert a['all_before_targets'] == [{k:t[k] for k in ('ordinal','logical_target','before_state','before_digest')} for t in x['package']['targets']]
         c.six_targets(a['all_before_targets'])
         assert x['guard'] is None
-        if x['receipt'] is not None:
-            assert x['receipt']['initial_guard_cancellation'] == ptr and x['receipt']['domain_outcome'] == OUTCOME
-            assert x['audit'] == a and p['state'] == 'cancelled' and p['initial_guard_cancellation'] == ptr
-            return 'terminal_read_only_replay'
-        assert x['current_targets'] == a['all_before_targets']
         if source['state'] == 'publishing':
             q = source['pending']
             assert q == dict(operation_id=a['operation_id'], namespace='guard', action='create', record_locator='transaction-guard.json',
@@ -150,7 +185,35 @@ def cancel_initial(x, stop_after=None):
         if source['state'] == 'publishing':
             successor.update(state='clean',pending=None,record_revision=source['record_revision']+1)
             successor['record_digest'] = c.digest(ss['lookup_record_digest'], successor)
+        receipt = x['receipt']
+        receipt_pending = x['receipt_pending']
+        if receipt is not None: verify_initial_cancel_receipt(x, receipt, ptr)
+        if receipt_pending is not None: verify_initial_cancel_receipt(x, receipt_pending, ptr)
+        if receipt is not None and receipt_pending is not None: assert receipt == receipt_pending
+        prepared_receipt = None
+        if receipt is None and receipt_pending is None:
+            prepared_receipt = copy.deepcopy(x['receipt_template'])
+            prepared_receipt.update(terminal_outcome='aborted', business_committed=False,
+                                    domain_outcome=OUTCOME, initial_guard_cancellation=ptr)
+            prepared_receipt['canonical_result_digest'] = c.digest(ss['canonical_result_digest'], prepared_receipt)
+            prepared_receipt['receipt_digest'] = hash_record(
+                'acf.finalize.receipt.v1', prepared_receipt, ('receipt_digest', 'published_at'))
+            verify_initial_cancel_receipt(x, prepared_receipt, ptr)
+        receipt_prefix = receipt_clean = None
+        if receipt is not None or receipt_pending is not None:
+            assert p['state'] == 'cancelled' and p['revision'] == 2 and p['initial_guard_cancellation'] == ptr
+            assert x['audit'] == a
+            if receipt is None: assert x['current_targets'] == a['all_before_targets']
+            receipt_prefix = receipt_authority_prefix(successor, receipt or receipt_pending)
+            receipt_clean = receipt_authority_clean(receipt_prefix)
+            if receipt is not None and x['lookup'] == receipt_clean:
+                return 'terminal_read_only_replay'
+            assert x['lookup'] == receipt_prefix
+        else:
+            assert x['current_targets'] == a['all_before_targets']
+            assert x['lookup'] in (source, successor)
         if p['state'] == 'publish_intent':
+            assert receipt is None and receipt_pending is None
             assert p['revision'] == 1 and p['initial_guard_cancellation'] is None
             assert p['record_digest'] == a['source_publication_digest'] and x['lookup'] == source
             assert all(x[k] for k in ('owner_invalid_verified','signature_verified','trust_scope_verified','authority_current','workspace_effect_current'))
@@ -159,7 +222,7 @@ def cancel_initial(x, stop_after=None):
             if x['audit'] is not None: assert x['audit'] == a
         else:
             assert p['state'] == 'cancelled' and p['revision'] == 2 and p['initial_guard_cancellation'] == ptr and x['audit'] == a
-            assert x['lookup'] in (source, successor)
+            if receipt_prefix is None: assert x['lookup'] in (source, successor)
     except (AssertionError, KeyError):
         return 'refuse_zero_writes'
     if x['audit'] is None: x['audit'] = copy.deepcopy(a)
@@ -170,15 +233,14 @@ def cancel_initial(x, stop_after=None):
     if stop_after == 'fence': return 'interrupted'
     if x['lookup'] == source: x['lookup'] = successor
     if stop_after == 'clean': return 'interrupted'
-    if x['receipt_pending'] is None:
-        r=copy.deepcopy(x['receipt_template'])
-        r.update(terminal_outcome='aborted', business_committed=False,domain_outcome=OUTCOME,initial_guard_cancellation=ptr)
-        r['canonical_result_digest']=c.digest(ss['canonical_result_digest'],r)
-        r['receipt_digest']=hash_record('acf.finalize.receipt.v1',r,('receipt_digest','published_at'))
-        x['receipt_pending']=r
-    if stop_after == 'receipt_pending': return 'interrupted'
-    x['receipt']=copy.deepcopy(x['receipt_pending'])
+    if x['receipt_pending'] is None and x['receipt'] is None:
+        r = prepared_receipt
+        x['receipt_pending'] = r
+        x['lookup'] = receipt_authority_prefix(x['lookup'], r)
+    if stop_after == 'receipt_pending' and x['receipt'] is None: return 'interrupted'
+    if x['receipt'] is None: x['receipt']=copy.deepcopy(x['receipt_pending'])
     if stop_after == 'receipt': return 'interrupted'
+    x['lookup']=receipt_authority_clean(x['lookup'])
     x['responsibility']='not_required_or_fully_accounted_gc'
     return 'aborted_zero_business_writes'
 
@@ -243,6 +305,14 @@ class FinalP1Regression(unittest.TestCase):
         for state in ('clean','pending'):
             for stop in ('approval','fence','clean','receipt_pending','receipt'):
                 x=copy.deepcopy(vectors()['recovery'][state]); self.assertEqual(cancel_initial(x,stop),'interrupted')
+                if stop == 'receipt_pending':
+                    q=x['lookup']['pending']
+                    self.assertEqual((x['lookup']['state'],q['namespace'],q['action']),('publishing','receipt','create'))
+                    self.assertEqual(q['new_record_digest'],x['receipt_pending']['receipt_digest'])
+                    self.assertEqual(x['lookup']['record_digest'],c.digest(c.specs()['lookup_record_digest'],x['lookup']))
+                if stop == 'receipt':
+                    self.assertIsNotNone(x['receipt'])
+                    self.assertEqual((x['lookup']['state'],x['lookup']['pending']['namespace']),('publishing','receipt'))
                 if stop=='approval':
                     before=copy.deepcopy(x); x['authority_current']=False
                     stale=copy.deepcopy(x); self.assertEqual(cancel_initial(x),'refuse_zero_writes'); self.assertEqual(x,stale)
@@ -251,15 +321,63 @@ class FinalP1Regression(unittest.TestCase):
                     x['authority_current']=False; x['now']='2026-10-04T05:00:00Z'
                     self.assertFalse(guard_create_allowed(x))
                 result=cancel_initial(x)
-                if stop=='receipt':
-                    self.assertEqual(result,'terminal_read_only_replay')
-                    # Explicit responsibility recover is separate from read-only terminal replay.
-                    x['responsibility']='not_required_or_fully_accounted_gc'
-                else: self.assertEqual(result,'aborted_zero_business_writes')
+                self.assertEqual(result,'aborted_zero_business_writes')
+                self.assertEqual((x['lookup']['state'],x['lookup']['pending']),('clean',None))
                 snap=copy.deepcopy(x); self.assertEqual(cancel_initial(x),'terminal_read_only_replay'); self.assertEqual(x,snap)
                 self.assertEqual(x['business_writes'],0)
         x=copy.deepcopy(vectors()['recovery']['pending']); x['guard']=copy.deepcopy(x['approval']['initial_guard'])
         before=copy.deepcopy(x); self.assertEqual(cancel_initial(x),'refuse_zero_writes'); self.assertEqual(x,before)
+
+    def test_terminal_receipts_bind_exact_approved_operation_even_after_rehash(self):
+        identity=('operation_id','finalize_scope_id','task_instance_id','client_request_id','request_digest',
+                  'lease_id','generation','transaction_epoch','original_plan_digest')
+
+        def rehash(receipt):
+            ss=c.specs()
+            receipt['canonical_result_digest']=c.digest(ss['canonical_result_digest'],receipt)
+            receipt['receipt_digest']=hash_record('acf.finalize.receipt.v1',receipt,('receipt_digest','published_at'))
+
+        for field in identity:
+            pending=copy.deepcopy(vectors()['recovery']['clean'])
+            self.assertEqual(cancel_initial(pending,'receipt_pending'),'interrupted')
+            forged=pending['receipt_pending']
+            value=forged[field]
+            forged[field]=value+1 if type(value) is int else value+'-successor'
+            rehash(forged)
+            pending['lookup']['pending']['new_record_digest']=forged['receipt_digest']
+            pending['lookup']['record_digest']=c.digest(c.specs()['lookup_record_digest'],pending['lookup'])
+            snapshot=copy.deepcopy(pending)
+            self.assertEqual(cancel_initial(pending),'refuse_zero_writes',f'pending {field}')
+            self.assertEqual(pending,snapshot)
+
+            terminal=copy.deepcopy(vectors()['recovery']['clean'])
+            self.assertEqual(cancel_initial(terminal),'aborted_zero_business_writes')
+            for key in ('receipt','receipt_pending'):
+                receipt=terminal[key]
+                receipt[field]=receipt[field]+1 if type(receipt[field]) is int else receipt[field]+'-successor'
+                rehash(receipt)
+            snapshot=copy.deepcopy(terminal)
+            self.assertEqual(cancel_initial(terminal),'refuse_zero_writes',f'terminal {field}')
+            self.assertEqual(terminal,snapshot)
+
+    def test_receipt_namespace_prefix_requires_exact_cas_tuple(self):
+        mutations=(
+            lambda q:q.update(operation_id='successor'),
+            lambda q:q.update(namespace='candidate'),
+            lambda q:q.update(action='update'),
+            lambda q:q.update(record_locator='receipts/successor.json'),
+            lambda q:q.update(expected_record_digest='0'*64),
+            lambda q:q.update(new_record_digest='0'*64),
+            lambda q:q.update(staged_record_locator='transactions/successor/receipt.json'),
+        )
+        for mutate in mutations:
+            x=copy.deepcopy(vectors()['recovery']['clean'])
+            self.assertEqual(cancel_initial(x,'receipt_pending'),'interrupted')
+            mutate(x['lookup']['pending'])
+            x['lookup']['record_digest']=c.digest(c.specs()['lookup_record_digest'],x['lookup'])
+            snapshot=copy.deepcopy(x)
+            self.assertEqual(cancel_initial(x),'refuse_zero_writes')
+            self.assertEqual(x,snapshot)
 
     def test_unsafe_proofs_and_post_fence_drift_reject_without_writes(self):
         for state in ('clean','pending'):
