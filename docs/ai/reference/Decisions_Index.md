@@ -26,6 +26,7 @@
 | ADR-0005 | 使用可选 Workstream 层管理并行目标线 | Active | 引入可选 Workstream 层，用于表达并行目标线。 | `decisions/ADR-0005.md` |
 | ADR-0006 | ACF Core 与 Operations Control Plane 的边界 | Active | 采用两层边界：ACF Core 只负责 Markdown-first 的上下文治理，continuation / worktree / closeout authorization / usage log / execution-effect-recovery 构成可选 ACF Operations 控制面。Core 不得依赖 Operations 状态，Operations 可独立关闭或独立打包，且不继续吸收项目业务策略。 | `decisions/ADR-0006.md` |
 | ADR-0007 | ACF runtime 组合契约（显式导出、RuntimeContext 与命令树组合） | Active | 采用显式组合契约取代隐式全局注入：每个 `runtime_parts/*` 模块用 `__acf_exports__` 显式声明导出并由安装期 fail-closed 校验；消费者改用显式 RuntimeContext；`build_parser()` 只做组合，命令组由所属模块的 `register_*_parser()` 注册且 handler 必须显式注入；`runtime.set_root(root)` 是唯一受支持的 ROOT 重绑定入口；命令树形状与导出面分别由快照护栏与审计脚本断言。 | `decisions/ADR-0007.md` |
+| ADR-0008 | Continuation Finalize Protocol v2 的事务、恢复与持久化合同 | Active | 冻结 Continuation Finalize Protocol v2 的事务 identity、guard/CAS、terminal receipt、resolution、migration/legacy fence、durability、storage/scan 与公共结果合同；Gate B0 已通过独立 whole-Gate 评审，后续实现必须保持这些合同不漂移。 | `decisions/ADR-0008.md` |
 <!-- ACF:DECISIONS:INDEX-GENERATED:END -->
 
 ---

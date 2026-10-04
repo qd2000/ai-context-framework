@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common.schema.json",
+  "title": "ACF Continuation Finalize Shared Types",
+  "$defs": {
+    "call_disposition": {
+      "enum": [
+        "started",
+        "resumed",
+        "replayed",
+        "queried",
+        "preflight_rejected",
+        "conflict",
+        "indeterminate"
+      ]
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "safe_identity": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$"
+    },
+    "safe_locator": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,1023}$"
+    },
+    "logical_target": {
+      "enum": [
+        "state.json",
+        "rounds.json",
+        "workspace.json",
+        "last_run.json",
+        "coordination.json",
+        "lease.json"
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "operation_state": {
+      "enum": [
+        "candidate_published",
+        "prepared",
+        "committing",
+        "needs_recovery",
+        "needs_workspace_review",
+        "resolution_candidate",
+        "resolution_prepared",
+        "resolution_committing",
+        "needs_review",
+        "committed",
+        "aborted"
+      ]
+    },
+    "guard_state": {
+      "enum": [
+        "prepared",
+        "committing",
+        "needs_recovery",
+        "needs_workspace_review",
+        "resolution_candidate",
+        "resolution_prepared",
+        "resolution_committing",
+        "needs_review"
+      ]
+    },
+    "active_plan_kind": {
+      "enum": [
+        "original",
+        "resolution"
+      ]
+    },
+    "terminal_outcome": {
+      "enum": [
+        "committed",
+        "aborted"
+      ]
+    },
+    "domain_outcome": {
+      "enum": [
+        "released_to_running_handoff",
+        "released_to_reconciling",
+        "owner_authorized_abort",
+        "abandoned_before_guard",
+        "resolution_restored_original_before",
+        "blocked_by_effect",
+        "blocked_by_workspace",
+        "identity_drift",
+        "externally_cancelled_guard_publication"
+      ]
+    },
+    "terminal_domain_outcome": {
+      "enum": [
+        "released_to_running_handoff",
+        "released_to_reconciling",
+        "owner_authorized_abort",
+        "abandoned_before_guard",
+        "resolution_restored_original_before",
+        "externally_cancelled_guard_publication"
+      ]
+    },
+    "transaction_integrity": {
+      "enum": [
+        "not_applicable",
+        "all_before",
+        "all_after",
+        "known_mixed",
+        "unknown_third_state",
+        "package_missing",
+        "package_invalid"
+      ]
+    },
+    "cleanup_state": {
+      "enum": [
+        "not_started",
+        "pending",
+        "completed",
+        "warning",
+        "not_required"
+      ]
+    },
+    "durability_level": {
+      "enum": [
+        "E",
+        "P",
+        "R",
+        "L"
+      ]
+    },
+    "error_code": {
+      "enum": [
+        "check_failed",
+        "input_invalid",
+        "request_invalid",
+        "preflight_rejected",
+        "state_busy",
+        "operation_not_found",
+        "operation_lookup_incomplete",
+        "candidate_scan_limit_exceeded",
+        "identity_conflict",
+        "authorization_required",
+        "idempotency_conflict",
+        "transaction_guard_changed",
+        "transaction_restricted",
+        "resolution_plan_incomplete",
+        "blocked_by_effect",
+        "blocked_by_workspace",
+        "authority_evidence_invalid",
+        "storage_capacity_unknown",
+        "durability_unsupported",
+        "capability_store_unprotected",
+        "package_invalid",
+        "transaction_corrupt",
+        "internal_error"
+      ]
+    }
+  }
+}

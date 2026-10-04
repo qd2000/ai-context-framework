@@ -1,0 +1,86 @@
+{
+  "schema": "finalize-request-wire.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "authority-plan-v1",
+      "expected_valid": true,
+      "rationale": "Authority Plan §27.1 的 flat request 是 API wire contract；expected_* 字段在 normalize 时映射到 durable payload。",
+      "instance": {
+        "schema_version": "acf.continuation.finalize-request.v1",
+        "client_request_id": "req-1",
+        "mode": "handoff",
+        "expected_lease_id": "lease-1",
+        "expected_generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "checkpoint": {
+          "status": "running",
+          "stage": "contract-review",
+          "next_action": "Resolve the two cited review items.",
+          "completed": ["Gate B0 contract reviewed."],
+          "constraints": ["preserve unrelated work", "old deadline"],
+          "supersede_constraints": ["old deadline"],
+          "evidence_refs": ["validation/whole-gate-review.md#checkpoint"],
+          "open_questions": ["which runner owns the task?"],
+          "resolve_open_questions": ["which runner owns the task?"],
+          "plan_refs": ["ADR-0008#decision"],
+          "verification": ["all checkpoint fields are typed and included in request identity."]
+        }
+      }
+    },
+    {
+      "name": "caller-cannot-select-reconciling",
+      "expected_valid": false,
+      "rationale": "Authority Plan v1 wire request 没有 target_disposition，拒绝额外字段；合法 checkpoint.status=waiting_external/reconciling 的 original handoff 可按 fresh final-state/Effect Gate 映射为 released_to_reconciling。",
+      "instance": {
+        "schema_version": "acf.continuation.finalize-request.v1",
+        "client_request_id": "req-1",
+        "mode": "handoff",
+        "expected_lease_id": "lease-1",
+        "expected_generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "target_disposition": "release_to_reconciling",
+        "checkpoint": {
+          "status": "reconciling",
+          "stage": "contract-review",
+          "next_action": "Resume review.",
+          "completed": [],
+          "constraints": [],
+          "supersede_constraints": [],
+          "evidence_refs": [],
+          "open_questions": [],
+          "resolve_open_questions": [],
+          "plan_refs": [],
+          "verification": []
+        }
+      }
+    },
+    {
+      "name": "caller-cannot-pre-normalize-checkpoint-version",
+      "expected_valid": false,
+      "rationale": "Authority Plan §27.1 的 wire checkpoint 不含 nested schema_version；durable checkpoint 版本只能由 deterministic normalization 注入。",
+      "instance": {
+        "schema_version": "acf.continuation.finalize-request.v1",
+        "client_request_id": "req-1",
+        "mode": "handoff",
+        "expected_lease_id": "lease-1",
+        "expected_generation": 7,
+        "expected_head": "1111111111111111111111111111111111111111",
+        "checkpoint": {
+          "schema_version": "acf.continuation.checkpoint-payload.v1",
+          "status": "running",
+          "stage": "contract-review",
+          "next_action": "Resume review.",
+          "completed": [],
+          "constraints": [],
+          "supersede_constraints": [],
+          "evidence_refs": [],
+          "open_questions": [],
+          "resolve_open_questions": [],
+          "plan_refs": [],
+          "verification": []
+        }
+      }
+    }
+  ]
+}

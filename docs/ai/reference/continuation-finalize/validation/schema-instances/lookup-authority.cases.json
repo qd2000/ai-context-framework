@@ -1,0 +1,176 @@
+{
+  "schema": "lookup-authority.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 0,
+        "record_revision": 1,
+        "state": "clean",
+        "pending": null,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "last_guard_cancellation": null
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "publishing authority 必须有 pending publication。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 0,
+        "record_revision": 1,
+        "state": "publishing",
+        "pending": null,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "last_guard_cancellation": null
+      }
+    },
+    {
+      "name": "valid-publishing-prefix",
+      "expected_valid": true,
+      "rationale": "在 marker 前 durable 发布 authority revision/pending。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 1,
+        "record_revision": 2,
+        "state": "publishing",
+        "pending": {
+          "operation_id": "op-1",
+          "namespace": "candidate",
+          "action": "create",
+          "record_locator": "transactions/op-1/package.json",
+          "expected_record_digest": null,
+          "new_record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged_record_locator": "transactions/op-1/staging/package.json"
+        },
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "last_guard_cancellation": null
+      }
+    },
+    {
+      "name": "valid-clean-cancelled-pending-guard",
+      "expected_valid": true,
+      "rationale": "取消 clean observation：pending=null、revision 单调，保留 immutable cancellation audit pointer；跨记录 CAS 另测。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 1,
+        "record_revision": 3,
+        "state": "clean",
+        "pending": null,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "last_guard_cancellation": {
+          "record_locator": "transactions/op-1/guard-cancellations/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json",
+          "record_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-clean-retains-pending-guard",
+      "expected_valid": false,
+      "rationale": "已取消 clean 不得仍携带 pending。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 1,
+        "record_revision": 3,
+        "state": "clean",
+        "pending": {
+          "operation_id": "op-1",
+          "namespace": "guard",
+          "action": "update",
+          "record_locator": "transaction-guard.json",
+          "expected_record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "new_record_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "staged_record_locator": "transactions/op-1/guard-history/2/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json"
+        },
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "last_guard_cancellation": {
+          "record_locator": "transactions/op-1/guard-cancellations/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json",
+          "record_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-missing-cancellation-head",
+      "expected_valid": false,
+      "rationale": "取消 audit head 必须显式为 null 或 typed pointer。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 1,
+        "record_revision": 3,
+        "state": "clean",
+        "pending": null,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "valid-b-publishing-preserves-cancellation-head",
+      "expected_valid": true,
+      "rationale": "B 正常 publication 保留已消费取消 head；schema 不证明 payload/CAS 相等。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 2,
+        "record_revision": 4,
+        "state": "publishing",
+        "pending": {
+          "operation_id": "op-1",
+          "namespace": "guard",
+          "action": "update",
+          "record_locator": "transaction-guard.json",
+          "expected_record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "new_record_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "staged_record_locator": "transactions/op-1/guard-history/2/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json"
+        },
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "last_guard_cancellation": {
+          "record_locator": "transactions/op-1/guard-cancellations/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json",
+          "record_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "invalid-cancellation-pointer-without-digest",
+      "expected_valid": false,
+      "rationale": "audit pointer 不能只给 locator。",
+      "instance": {
+        "schema_version": "acf.continuation.lookup-authority.v1",
+        "task_instance_id": "task-1",
+        "authority_epoch": 1,
+        "authority_revision": 1,
+        "record_revision": 3,
+        "state": "clean",
+        "pending": null,
+        "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "updated_at": "2026-10-03T09:00:00Z",
+        "last_guard_cancellation": {
+          "record_locator": "transactions/op-1/guard-cancellations/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"
+        }
+      }
+    }
+  ]
+}

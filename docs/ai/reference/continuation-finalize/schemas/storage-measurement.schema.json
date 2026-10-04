@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "storage-measurement.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_instance_id",
+    "measurement_id",
+    "source_ledger_revision",
+    "storage_root_locator",
+    "volume_identity",
+    "filesystem",
+    "sampler_version",
+    "measurement_method",
+    "total_bytes",
+    "volume_free_bytes",
+    "caller_available_bytes",
+    "measured_at",
+    "measurement_digest"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.storage-measurement.v1"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "measurement_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$"
+    },
+    "source_ledger_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "storage_root_locator": {
+      "const": "continuation"
+    },
+    "volume_identity": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "filesystem": {
+      "const": "NTFS"
+    },
+    "sampler_version": {
+      "const": 1
+    },
+    "measurement_method": {
+      "const": "GetDiskFreeSpaceExW"
+    },
+    "total_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "volume_free_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "caller_available_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "measured_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "measurement_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    }
+  }
+}

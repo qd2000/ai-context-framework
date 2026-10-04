@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "effect-snapshot.schema.json",
+  "title": "ACF Continuation Effect Snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "effect_journal_revision",
+    "effect_journal_digest",
+    "effect_journal_entry_count",
+    "unresolved_effect_count",
+    "covered_effect_ids",
+    "effect_id",
+    "effect_contract_digest",
+    "status",
+    "external_identity",
+    "responsibility",
+    "local_writer_live",
+    "terminality",
+    "snapshot_digest",
+    "sampled_at"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.effect-snapshot.v1"},
+    "effect_journal_revision": {"type": "integer", "minimum": 0},
+    "effect_journal_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "effect_journal_entry_count": {"type": "integer", "minimum": 0, "maximum": 256},
+    "unresolved_effect_count": {"type": "integer", "minimum": 0, "maximum": 1},
+    "covered_effect_ids": {
+      "type": "array",
+      "maxItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "common.schema.json#/$defs/safe_identity"}
+    },
+    "effect_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
+    "effect_contract_digest": {"anyOf": [{"$ref": "common.schema.json#/$defs/digest"}, {"type": "null"}]},
+    "status": {"enum": ["none", "prepared", "submitted", "acknowledged", "failed", "unknown"]},
+    "external_identity": {"anyOf": [{"$ref": "common.schema.json#/$defs/safe_identity"}, {"type": "null"}]},
+    "responsibility": {"enum": ["none", "current_owner", "external_system", "reconciler", "unknown"]},
+    "local_writer_live": {"type": "boolean"},
+    "terminality": {"enum": ["none", "nonterminal", "terminal", "unknown"]},
+    "snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "sampled_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"unresolved_effect_count": {"const": 0}}},
+      "then": {
+        "properties": {
+          "covered_effect_ids": {"maxItems": 0},
+          "effect_id": {"type": "null"},
+          "effect_contract_digest": {"type": "null"},
+          "status": {"const": "none"},
+          "external_identity": {"type": "null"},
+          "responsibility": {"const": "none"},
+          "local_writer_live": {"const": false},
+          "terminality": {"const": "none"}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"unresolved_effect_count": {"const": 1}}},
+      "then": {
+        "properties": {
+          "covered_effect_ids": {"minItems": 1, "maxItems": 1},
+          "effect_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+          "effect_contract_digest": {"$ref": "common.schema.json#/$defs/digest"},
+          "status": {"not": {"const": "none"}},
+          "responsibility": {"not": {"const": "none"}},
+          "terminality": {"not": {"const": "none"}}
+        }
+      }
+    }
+  ]
+}

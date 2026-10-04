@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "request-payload.schema.json",
+  "title": "ACF request-payload candidate contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_instance_id",
+    "task_id",
+    "client_request_id",
+    "lease_id",
+    "generation",
+    "expected_head",
+    "mode",
+    "checkpoint"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.request-payload.v1"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "task_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "client_request_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "lease_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "expected_head": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40,64}$"
+    },
+    "mode": {
+      "const": "handoff"
+    },
+    "checkpoint": {"$ref": "checkpoint-payload.schema.json"}
+  }
+}

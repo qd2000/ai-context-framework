@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workspace-fingerprint.schema.json",
+  "title": "ACF Finalize Workspace Fingerprint v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "snapshot_version", "head", "index_stage_digest", "tracked_dirty_digest", "untracked_digest", "rename_copy_digest", "symlink_digest", "stat_only_digest", "submodule_digest", "fingerprint_digest", "sampled_at"],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.workspace-fingerprint.v1"},
+    "snapshot_version": {"const": 1},
+    "head": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+    "index_stage_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "tracked_dirty_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "untracked_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "rename_copy_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "symlink_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "stat_only_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "submodule_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "fingerprint_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "sampled_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  }
+}

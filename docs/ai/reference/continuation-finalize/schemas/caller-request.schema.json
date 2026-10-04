@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "caller-request.schema.json",
+  "title": "ACF caller-request candidate contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "payload",
+    "request_digest",
+    "canonical_request_bytes_b64",
+    "finalize_scope_id",
+    "operation_id",
+    "request_file_locator",
+    "persisted_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.caller-request-envelope.v1"
+    },
+    "payload": {
+      "$ref": "request-payload.schema.json"
+    },
+    "request_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "canonical_request_bytes_b64": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "minLength": 4,
+      "maxLength": 1048576
+    },
+    "finalize_scope_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "request_file_locator": {
+      "$ref": "common.schema.json#/$defs/safe_locator"
+    },
+    "persisted_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  }
+}

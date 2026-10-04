@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "control-v2.schema.json",
+  "title": "ACF Continuation Control v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "protocol_version",
+    "task_instance_id",
+    "migration_state",
+    "migration_id",
+    "preserved_generation",
+    "source_snapshot_digest",
+    "source_snapshot_locator",
+    "target_config_digest",
+    "target_config_locator",
+    "migration_receipt_digest",
+    "revision",
+    "record_digest",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.control.v2"},
+    "protocol_version": {"const": 2},
+    "revision": {"type": "integer", "minimum": 1},
+    "record_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/identity"},
+    "migration_state": {
+      "enum": ["activating", "enabled", "needs_recovery", "needs_review"]
+    },
+    "migration_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "preserved_generation": {"type": "integer", "minimum": 0},
+    "source_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "source_snapshot_locator": {"const": "migration/source-control.json"},
+    "target_config_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "target_config_locator": {"const": "config-v2.json"},
+    "migration_receipt_digest": {
+      "anyOf": [
+        {"$ref": "common.schema.json#/$defs/digest"},
+        {"type": "null"}
+      ]
+    },
+    "updated_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"migration_state": {"const": "activating"}}},
+      "then": {"properties": {"revision": {"const": 1}}}
+    },
+    {
+      "if": {"properties": {"migration_state": {"const": "activating"}}},
+      "then": {"properties": {"migration_receipt_digest": {"type": "null"}}}
+    },
+    {
+      "if": {"properties": {"migration_state": {"const": "enabled"}}},
+      "then": {"properties": {"migration_receipt_digest": {"$ref": "common.schema.json#/$defs/digest"}, "revision": {"const": 2}}}
+    }
+  ]
+}

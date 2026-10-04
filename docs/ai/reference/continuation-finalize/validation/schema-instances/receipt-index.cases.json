@@ -1,0 +1,66 @@
+{
+  "schema": "receipt-index.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.receipt-index.v1",
+        "shard": "shard-1",
+        "covered_path_start": "operations/0000000000000000000000000000000000000000000000000000000000000000",
+        "covered_path_end": "operations/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "last_rebuilt_revision": 1,
+        "authority_epoch": 1,
+        "coverage_through_authority_revision": 1,
+        "coverage_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "completeness": "complete",
+        "index_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "entries": [
+          {
+            "entry_type": "terminal_receipt",
+            "operation_id": "op-1",
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "record_locator": "receipts/op-1.json"
+          }
+        ],
+        "updated_at": "2026-10-03T09:00:00Z",
+        "task_instance_id": "task-1"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "index entry_type 拒绝未声明的 record 类别。",
+      "instance": {
+        "schema_version": "acf.continuation.receipt-index.v1",
+        "shard": "shard-1",
+        "covered_path_start": "operations/0000000000000000000000000000000000000000000000000000000000000000",
+        "covered_path_end": "operations/ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "last_rebuilt_revision": 1,
+        "authority_epoch": 1,
+        "coverage_through_authority_revision": 1,
+        "coverage_snapshot_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "completeness": "complete",
+        "index_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "entries": [
+          {
+            "entry_type": "caller_request",
+            "operation_id": "op-1",
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "record_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "record_locator": "receipts/op-1.json"
+          }
+        ],
+        "updated_at": "2026-10-03T09:00:00Z",
+        "task_instance_id": "task-1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "candidate-marker.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "candidate marker 精确绑定 package 与 marker 发布前 durable 的 guard-publication record。",
+      "instance": {
+        "schema_version": "acf.continuation.candidate-marker.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "epoch-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "guard_publication_digest": "e07d0fda5e3eccab2b150413b5e46152759959259a69e979fe0552f8ecf856b2",
+        "marker_digest": "44c7cfd480fa6c3d97930a5beca64baaf3024e072981c44eb3886208e67cff64",
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "missing-publication-binding",
+      "expected_valid": false,
+      "rationale": "candidate marker 必须保留 guard-publication digest，不能只靠 marker presence 推断 lineage。",
+      "instance": {
+        "schema_version": "acf.continuation.candidate-marker.v1",
+        "task_instance_id": "task-1",
+        "operation_id": "op-1",
+        "transaction_epoch": "epoch-1",
+        "package_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "marker_digest": "44c7cfd480fa6c3d97930a5beca64baaf3024e072981c44eb3886208e67cff64",
+        "published_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

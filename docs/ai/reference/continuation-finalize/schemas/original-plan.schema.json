@@ -1,0 +1,357 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "original-plan.schema.json",
+  "title": "ACF Finalize Original Plan v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "operation_id",
+    "plan_digest",
+    "targets",
+    "published_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.original-plan.v1"
+    },
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/identity"
+    },
+    "plan_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": false,
+      "prefixItems": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 0
+                },
+                "logical_target": {
+                  "const": "state.json"
+                },
+                "disposition": {
+                  "const": "write_after"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 1
+                },
+                "logical_target": {
+                  "const": "rounds.json"
+                },
+                "disposition": {
+                  "enum": [
+                    "write_after",
+                    "preserve_current"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 2
+                },
+                "logical_target": {
+                  "const": "workspace.json"
+                },
+                "disposition": {
+                  "enum": [
+                    "write_after",
+                    "preserve_current"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 3
+                },
+                "logical_target": {
+                  "const": "last_run.json"
+                },
+                "disposition": {
+                  "const": "write_after"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 4
+                },
+                "logical_target": {
+                  "const": "coordination.json"
+                },
+                "disposition": {
+                  "enum": [
+                    "write_after",
+                    "preserve_current"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 5
+                },
+                "logical_target": {
+                  "const": "lease.json"
+                },
+                "disposition": {
+                  "const": "delete_after"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "published_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  },
+  "$defs": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "logical_target",
+        "classification",
+        "disposition",
+        "before_state",
+        "before_digest",
+        "after_state",
+        "after_digest",
+        "after_blob_locator"
+      ],
+      "properties": {
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "logical_target": {
+          "$ref": "common.schema.json#/$defs/logical_target"
+        },
+        "classification": {
+          "const": "canonical_state"
+        },
+        "disposition": {
+          "enum": [
+            "write_after",
+            "delete_after",
+            "preserve_current"
+          ]
+        },
+        "before_state": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "before_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after_state": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "after_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "before_state": {
+                "const": "present"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "before_blob_locator"
+            ],
+            "properties": {
+              "before_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "before_blob_locator": {
+                "$ref": "common.schema.json#/$defs/safe_locator"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "before_state": {
+                "const": "absent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "before_digest": {
+                "type": "null"
+              },
+              "before_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "write_after"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_state": {
+                "const": "present"
+              },
+              "after_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "after_blob_locator": {
+                "$ref": "common.schema.json#/$defs/safe_locator"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "delete_after"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_state": {
+                "const": "absent"
+              },
+              "after_digest": {
+                "type": "null"
+              },
+              "after_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "preserve_current"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "after_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

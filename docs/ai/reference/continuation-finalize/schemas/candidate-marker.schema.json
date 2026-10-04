@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "candidate-marker.schema.json",
+  "title": "ACF Finalize Candidate Marker v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_instance_id",
+    "operation_id",
+    "transaction_epoch",
+    "package_digest",
+    "guard_publication_digest",
+    "marker_digest",
+    "published_at"
+  ],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.candidate-marker.v1"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "operation_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "transaction_epoch": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "package_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "guard_publication_digest": {
+      "$ref": "common.schema.json#/$defs/digest",
+      "description": "Frozen digest of the initial guard-publication record at state=not_attempted and revision=0. Later publication revisions use their own current record_digest and never rewrite this marker binding."
+    },
+    "marker_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  }
+}

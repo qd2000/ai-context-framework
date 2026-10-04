@@ -291,16 +291,31 @@ task_instance_id
 
 它在 init/migration 时生成，防止 task-id 被复用后历史定位混淆。
 
+所有身份摘要统一使用 ADR-0008 与 Schema Catalog 冻结的版本化 typed JSON 编码：
+
+```text
+identity_digest(domain_tag, typed_projection) = lowercase_hex(SHA-256(
+  ASCII(domain_tag) || 0x00 || canonical_json_utf8(typed_projection)
+))
+```
+
+`canonical_json_utf8` 遵循 ADR-0008 的唯一字节规则；每个 identity 的 domain、schema version 和 typed projection 字段以 Schema Catalog 为唯一清单。禁止用字段字符串拼接或未分隔的 `+` 拼接计算身份。
+
 ## 5.2 Finalize Scope
 
 ```text
-finalize_scope_id = hash(
-  task_instance_id
-  + lease_id
-  + generation
-  + kind=finalize-handoff
+finalize_scope_id = identity_digest(
+  "acf.finalize.scope.v1",
+  {
+    "task_instance_id": task_instance_id,
+    "lease_id": lease_id,
+    "generation": generation,
+    "kind": "finalize-handoff"
+  }
 )
 ```
+
+投影字段类型、canonical bytes 和 domain 必须与 Schema Catalog 的 `finalize_scope_id` projection 及 golden vector 完全一致。
 
 合同：
 
@@ -331,24 +346,30 @@ client_request_id
 只有全部 blocking preflight 通过后才创建：
 
 ```text
-operation_id = hash(
-  task_instance_id
-  + lease_id
-  + generation
-  + client_request_id
+operation_id = identity_digest(
+  "acf.finalize.operation.v1",
+  {
+    "task_instance_id": task_instance_id,
+    "lease_id": lease_id,
+    "generation": generation,
+    "client_request_id": client_request_id
+  }
 )
 ```
+
+该 typed projection 与 `finalize_scope_id` 独立，不包含 `kind`；domain、字段类型、canonical bytes 和 SHA-256 输出必须与 Schema Catalog 的 `operation_id` projection 及 golden vector 完全一致。
 
 preflight rejected：
 
 - 不发布 task-level guard；
 - 不冻结 formal immutable intent；
 - 不占用 lease 的唯一成功 finalize 名额；
-- 不形成服务端永久 request-ID 绑定；
+- **保留 normalize 成功后已建立的 task-instance-wide 服务端 request-ID→digest binding；**
 - caller 若改变请求必须换 ID；
-- ACF 不承诺跨重启记住所有被拒绝请求。
+- 相同 task_instance/client_request_id/canonical request 在重启后必须命中同一 binding，再执行 fresh preflight；
+- preflight rejection 本身仍不形成 formal operation，也不产生业务写。
 
-服务端持久 request-ID→digest 绑定从 formal package 原子发布开始。
+服务端持久 request-ID→digest binding 在 normalized caller-request envelope 验证成功后、任何 blocking preflight、operation exact lookup 或 formal package/candidate 发布之前，以 `continuation/requests/<client-request-id>.json` create-if-absent 建立；其 comparison namespace 为 `{task_instance_id, client_request_id}`，不按 lease/generation/scope 分片。该 binding 只证明“此 ID 已绑定到这些 canonical request bytes”，不证明 formal operation 已存在；formal operation 仍以 candidate marker 为唯一 publication authority。活动 task_instance 期间不得 GC 该 binding；相同 ID 改 payload（包括 lease/generation 导致 request_digest 改变）固定 idempotency conflict、零新 formal operation、零业务写。
 
 ---
 
@@ -374,12 +395,7 @@ deterministic operation locator inputs
 其中：
 
 ```text
-operation_id = hash(
-  task_instance_id
-  + lease_id
-  + generation
-  + client_request_id
-)
+operation_id 按 §5.4 的唯一 typed projection 计算；此处不定义第二种编码。
 ```
 
 `lease_id` 是非秘密定位字段，必须与 request 一起持久保存。仅保存 generation 和 request ID 不足以在 receipt index 缺失时精确推导历史 operation。
@@ -427,6 +443,8 @@ DevSpace Bridge 或 wrapper 使用独立 user-level runtime store，例如：
 - 不包含 owner credential；
 - 不替代 ACF operation intent；
 - 用于 caller 重启后精确找回 operation，而不是搜索“最新 operation”。
+
+Caller-side scheduler store 与 ACF server-side request binding 是两层不同责任：caller 必须在首次 dispatch 前保存自己的 request/locator；ACF 在 wire normalize + typed/canonical 验证成功后，将同一 logical request 以 task-instance-wide locator `continuation/requests/<client-request-id>.json` durable bind，再进入 blocking preflight。即使 preflight rejected、candidate 从未发布，该 server binding 仍跨进程重启保留；它不得被 caller-side store 替代，也不得被误解为 operation existence。重试相同 canonical request 时复用 binding 并重新执行 fresh gates；改变请求必须换 ID，跨 lease/generation 用同 ID 导致 digest 改变则 conflict。
 
 ## 6.3 Standalone CLI
 
@@ -684,7 +702,7 @@ operation recover / resolve
 | committed receipt，同 operation guard | commit 已完成但 guard 落后 | 显式 recover清 own guard；不重复业务提交 |
 | aborted receipt，同 operation guard | abort 已完成但 guard 落后 | 显式 recover清 own guard；不得commit |
 | terminal receipt，guard属于其他 operation | 当前另有 transaction | 保留guard；旧operation零写 |
-| 正式 candidate package，无 terminal receipt、无 guard、canonical all-before | guard发布前崩溃的 candidate | 终结为 `abandoned_before_guard` 或隔离；不得业务commit |
+| 正式 candidate package，无 terminal receipt、无 guard、canonical all-before | guard发布前崩溃的 candidate | 仅 exact not_attempted/0 可自动 `abandoned_before_guard`；publish_intent/1 按 Protocol §3.1 同身份恢复，原 owner 失效时仅可按 §3.2 fresh 外部批准、cancelled fence 与 `externally_cancelled_guard_publication` receipt 终结；不得业务commit |
 | 正式 candidate package，无 terminal receipt、无 guard、canonical非all-before | 协议不一致现场 | `needs_review` |
 | guard存在，package缺失/损坏 | 恢复证据不完整 | `needs_review`，阻断mutation |
 | guard与package operation/epoch不一致 | registry corruption | `needs_review`，不得猜测 |
@@ -694,6 +712,8 @@ operation recover / resolve
 常规 mutation 不能只检查 guard 文件后就认定安全；guard absent 时只扫描**有界 active candidate 区**，不扫描全部终态历史。
 
 自动 `abandoned_before_guard` 与 owner-authenticated abort 必须使用不同 `domain_outcome` 和证明条件。
+
+publish_intent/1 且 guard absent 不能自动 abandon。原 owner 失效且 canonical all-before 时，Protocol §3.2 冻结独立外部授权取消：完整 typed approval 绑定 package/publication/lookup/initial proposal/all-before/workspace/effect，同锁消费不可逆 cancelled/2 fence，再完成 aborted/externally_cancelled_guard_publication receipt 与精确责任；business/owner 写为零，operation/epoch 不变。pending guard/create 只能按该 fence 取消，不可复用 guard/update cancellation；有 guard 或 third target/pending 则 review。
 
 ---
 
@@ -771,7 +791,7 @@ guard_revision
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `none` | 否 | 正常owner规则 | 是 | 不适用 | 无 | 正常规则 | 否 |
 | `preflight_rejected` | 否 | 原owner正常权限 | 是，新ID | 不适用 | 无 | 原owner仍在 | 仅返回诊断 |
-| `candidate_published` | 尚未guard | state lock外不能视为freeze | 否 | 自动abandon | 不得业务commit | 扫描分类后决定 | 否 |
+| `candidate_published` | 尚未guard | state lock外不能视为freeze | 否 | not_attempted/0 才自动abandon；publish_intent/1 原 owner 失效时仅 Protocol §3.2 外部授权取消 | 不得业务commit | 扫描分类后决定 | 否 |
 | `prepared` | 是，active plan=original | **冻结** | 否 | 条件允许 | abort或原plan roll-forward | 否 | status可查 |
 | `committing` | 是，active plan=original | **冻结** | 否 | 否 | 原plan roll-forward | 否 | status可查 |
 | `needs_recovery` | 是 | **冻结** | 否 | 仅prepared eligible | 当前active plan确定性recover | 否 | status可查 |
@@ -832,7 +852,7 @@ guard_revision
 | R8 | guard=`resolution_committing`并持久化 | resolution | 禁止回退original |
 | R9 | 按resolution plan写全部target | resolution | 中断后按resolution staged after恢复 |
 | R10 | 验证all-after及resolution effect/workspace合同 | resolution | 可发布terminal receipt |
-| R11 | 发布terminal committed receipt，绑定original+effective resolution | resolution | 历史结果固定 |
+| R11 | 按 resolution mode 发布 terminal receipt：两种 release/reconciling mode 为 committed；restore_original_before 仅为 aborted / resolution_restored_original_before；均绑定 original + effective resolution | resolution | 历史结果固定 |
 | R12 | CAS清own guard、unlock、cleanup | terminal | 后继owner可进入 |
 
 ## 12.3 Resolution Plan 全覆盖要求
@@ -1033,7 +1053,7 @@ Recovery executor：
 6. rename/copy原路径和目标路径；
 7. symlink target；
 8. `stat_only_paths`；
-9. submodule identity/status，如仓库存在submodule；
+9. `workspace-components.submodule` typed component；v1 必须为空数组，见下方固定边界；
 10. canonical snapshot version。
 
 不能只依赖HEAD或工作树文件内容。
@@ -1047,7 +1067,9 @@ Recovery executor：
 - symlink target变化；
 - stat-only变化；
 - HEAD变化；
-- submodule变化（如适用）。
+- 任意 submodule entry 或 Git index gitlink（mode `160000`）的 fail-closed 检查。
+
+**v1 submodule/gitlink 固定边界：** v1 明确不支持 submodule。candidate marker、guard-publication record 或 transaction guard 发布之前，prepared evidence 与每次 fresh preflight/recovery observation 都必须验证 `workspace-components.submodule` 严格为 `[]`，且 Git index 中不存在 mode `160000`。任何 submodule entry（无论 clean/dirty、initialized/uninitialized 或其 HEAD/index 状态）及任何 gitlink 都必须 fail-closed；不得删除 entry、伪造空数组、仅比较 path/head/index_head/dirty，或递归采样后放行。拒绝必须发生在任何 candidate/guard publication 前，且为零 formal-operation/business writes。未来 submodule 支持必须作为版本化合同变更，重新冻结对应 schema、typed projection/domain、恢复规则与 golden vectors；实现不得自行放宽 v1。
 
 ## 15.3 恢复前重核
 
@@ -1313,6 +1335,7 @@ historical_result.domain_outcome
 | `released_to_reconciling` | 报告补救释放；下一wake优先WIP/provenance review；不得汇报clean success |
 | `owner_authorized_abort` | 原owner可用新request重新preflight |
 | `abandoned_before_guard` | 候选已安全终结，不代表业务提交 |
+| `externally_cancelled_guard_publication` | 首次 publish_intent/1 在 all-before/无 guard 下由 fresh 外部批准终结；不授予 owner/业务写权限 |
 | 其他blocked/review结果 | 按next_actions执行，不得继续普通业务写 |
 
 ## 16.11 Workspace Review Apply
@@ -1508,6 +1531,7 @@ released_to_running_handoff
 released_to_reconciling
 owner_authorized_abort
 abandoned_before_guard
+externally_cancelled_guard_publication
 blocked_by_effect
 blocked_by_workspace
 identity_drift
@@ -2214,6 +2238,10 @@ Finalize prepared 后禁止调用带自动before rollback语义的Phase A execut
 proposed_state
 ```
 
+Gate 的 fresh effect evidence 必须绑定完整 durable effect journal，而不是只观察某一条 external effect。v1 读取同一 observation boundary 下的完整 journal，effect_id 唯一、按 Unicode scalar 排序，最多 256 项；对每项 normalize effect_id/effect_contract_digest/status/external_identity/responsibility/local_writer_live/terminality，并以 domain `acf.finalize.effect-journal.v1` 对 {schema_version="acf.continuation.effect-journal-projection.v1", journal_revision, entries} 计算 canonical digest。journal 不完整、revision/digest 漂移、重复 ID、条目超界都 fail closed。
+
+unresolved 定义为 status!=none 且 terminality!=terminal。effect snapshot 必须同时报告完整 journal revision/digest/entry_count、unresolved_count、covered_effect_ids；covered_effect_ids 必须精确等于完整 unresolved set。v1 明确只支持 unresolved_count=0 或 1；>1 即 blocked_by_effect，不允许把多 effect 合并成一条摘要。加入第二个 prepared effect、mixed contracts 或任何 journal drift 都必须改变覆盖证明或直接拒绝。
+
 允许：
 
 - 无unresolved effect；
@@ -2232,6 +2260,18 @@ proposed_state
 - proposed_state与effect disposition冲突。
 
 Effect blocked发生于preflight，不创建formal operation。
+
+Effect Gate 还必须在 final canonical after-images 全部确定后、terminal receipt 发布前针对实际最终 proposed_state.status 重新执行；第二次 observation 必须重算完整 journal proof。不得对 waiting_external 通过 Gate 后再静默改成 reconciling，或反向改写。
+
+v2 handoff 的 effective checkpoint status 只允许 running / waiting_external / reconciling。显式 ready/blocked_human/paused/done 在 wire/durable schema 拒绝；status=null 若从 current state 继承出这些值，则 blocking preflight_rejected，formal operation=0、business write=0。
+
+original handoff 的唯一 committed 映射：
+
+- running：final state.status=running；fresh unresolved_count=0；last_run 与 terminal receipt domain_outcome=released_to_running_handoff；wrapper exit=0、normal_handoff、review_required=false。
+- waiting_external：final state.status=waiting_external；fresh unresolved_count=1 且 sole effect contract 显式允许 waiting_external；last_run 与 terminal receipt domain_outcome=released_to_reconciling；wrapper exit=4、reconcile、review_required=true。
+- reconciling：final state.status=reconciling；unresolved=0 可通过，unresolved=1 时 sole contract 必须允许 reconciling；last_run 与 terminal receipt domain_outcome=released_to_reconciling；wrapper exit=4、reconcile、review_required=true。
+
+last_run、terminal receipt 与 operation-result historical_result 必须报告一致 domain outcome。released_to_reconciling 表示已提交 handoff 仍保留 reconcile/WIP responsibility，不要求 final status 字面必须为 reconciling，因此 waiting_external 可以保持其 exact final state，但绝不能进入 normal_handoff。
 
 ---
 
@@ -2277,7 +2317,7 @@ acf continuation finalize-handoff
 | 10 | receipt已发布、own guard仍committing | 只修own guard，不重复业务提交 |
 | 11 | A committed，B prepared，A旧repair到达 | A不得清B guard |
 | 12 | committed/aborted历史目录无guard | 正常历史，不判orphan |
-| 13 | package无receipt无guard且all-before | `abandoned_before_guard`，不是owner-auth abort |
+| 13 | package无receipt无guard且all-before | exact not_attempted/0 才 `abandoned_before_guard`；publish_intent/1 原 owner 失效时仅 Protocol §3.2 fresh 外部批准取消，否则 review；不是owner-auth abort |
 | 14 | prepared后assert-owner | authenticated但write_authority=false |
 | 15 | prepared后heartbeat/renew/checkpoint | 被guard阻断 |
 | 16 | index-only变化、working tree相同 | workspace fingerprint检测漂移 |
@@ -2301,7 +2341,7 @@ acf continuation finalize-handoff
 | 34 | terminal历史增长 | 常规mutation不全扫历史，p95满足Gate |
 | 35 | resolution package正式激活前强杀 | original plan仍active；不执行resolution |
 | 36 | resolution激活后每个补救target写入后强杀 | 重启后继续resolution，不回原plan，不误判自身写入 |
-| 37 | waiting_external遇workspace drift再resolution | 对resolution proposed state重验effect；不绕过Gate |
+| 37 | waiting_external/reconciling final handoff 遇workspace或effect journal drift再resolution | 对 exact final proposed state 重验完整 journal coverage；加入 omitted prepared B、mixed unresolved contracts 或 revision/digest drift 必须阻断；waiting_external 保持 exact final state 但 receipt/wrapper 走 released_to_reconciling/reconcile，不绕过Gate |
 | 38 | resolution receipt | 同时解释original request、effective plan和domain_outcome |
 | 39 | original write-set存在resolution未列target | `resolution_plan_incomplete`，不得激活 |
 | 40 | migration每个持久化步骤后强杀 | 复用同一task_instance；半迁移不返回already_enabled |

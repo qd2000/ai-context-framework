@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared common defs validation adapter (not a concrete record)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "call_disposition",
+    "digest",
+    "identity",
+    "safe_identity",
+    "safe_locator",
+    "logical_target",
+    "timestamp",
+    "operation_state",
+    "guard_state",
+    "active_plan_kind",
+    "terminal_outcome",
+    "domain_outcome",
+    "terminal_domain_outcome",
+    "transaction_integrity",
+    "cleanup_state",
+    "durability_level",
+    "error_code"
+  ],
+  "properties": {
+    "call_disposition": {
+      "$ref": "../../schemas/common.schema.json#/$defs/call_disposition"
+    },
+    "digest": {
+      "$ref": "../../schemas/common.schema.json#/$defs/digest"
+    },
+    "identity": {
+      "$ref": "../../schemas/common.schema.json#/$defs/identity"
+    },
+    "safe_identity": {
+      "$ref": "../../schemas/common.schema.json#/$defs/safe_identity"
+    },
+    "safe_locator": {
+      "$ref": "../../schemas/common.schema.json#/$defs/safe_locator"
+    },
+    "logical_target": {
+      "$ref": "../../schemas/common.schema.json#/$defs/logical_target"
+    },
+    "timestamp": {
+      "$ref": "../../schemas/common.schema.json#/$defs/timestamp"
+    },
+    "operation_state": {
+      "$ref": "../../schemas/common.schema.json#/$defs/operation_state"
+    },
+    "guard_state": {
+      "$ref": "../../schemas/common.schema.json#/$defs/guard_state"
+    },
+    "active_plan_kind": {
+      "$ref": "../../schemas/common.schema.json#/$defs/active_plan_kind"
+    },
+    "terminal_outcome": {
+      "$ref": "../../schemas/common.schema.json#/$defs/terminal_outcome"
+    },
+    "domain_outcome": {
+      "$ref": "../../schemas/common.schema.json#/$defs/domain_outcome"
+    },
+    "terminal_domain_outcome": {
+      "$ref": "../../schemas/common.schema.json#/$defs/terminal_domain_outcome"
+    },
+    "transaction_integrity": {
+      "$ref": "../../schemas/common.schema.json#/$defs/transaction_integrity"
+    },
+    "cleanup_state": {
+      "$ref": "../../schemas/common.schema.json#/$defs/cleanup_state"
+    },
+    "durability_level": {
+      "$ref": "../../schemas/common.schema.json#/$defs/durability_level"
+    },
+    "error_code": {
+      "$ref": "../../schemas/common.schema.json#/$defs/error_code"
+    }
+  }
+}

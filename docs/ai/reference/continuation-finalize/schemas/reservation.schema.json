@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reservation.schema.json",
+  "title": "ACF Finalize Storage Reservation v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "reservation_id",
+    "task_instance_id",
+    "client_request_id",
+    "operation_id",
+    "lease_id",
+    "generation",
+    "revision",
+    "state",
+    "reserved_bytes",
+    "resolution_extra_bytes",
+    "created_at",
+    "updated_at",
+    "reservation_digest",
+    "gc_state",
+    "gc_manifest",
+    "gc_manifest_digest"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.reservation.v1"
+    },
+    "reservation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "client_request_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "operation_id": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/safe_identity"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lease_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "state": {
+      "enum": [
+        "held",
+        "operation_owned",
+        "reclaimable",
+        "released"
+      ]
+    },
+    "reserved_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "resolution_extra_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "created_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "updated_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "reservation_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "gc_state": {
+      "enum": [
+        "none",
+        "deleting",
+        "complete"
+      ]
+    },
+    "gc_manifest": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "common.schema.json#/$defs/safe_locator"
+      }
+    },
+    "gc_manifest_digest": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/digest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "operation_owned"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "operation_id": {
+            "$ref": "common.schema.json#/$defs/safe_identity"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "released"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "gc_state": {
+            "const": "complete"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gc_state": {
+            "const": "deleting"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "const": "reclaimable"
+          },
+          "gc_manifest_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gc_state": {
+            "const": "none"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "gc_manifest": {
+            "maxItems": 0
+          },
+          "gc_manifest_digest": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

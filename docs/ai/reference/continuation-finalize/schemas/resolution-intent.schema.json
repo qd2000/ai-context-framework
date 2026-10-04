@@ -1,0 +1,542 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "resolution-intent.schema.json",
+  "title": "ACF resolution-intent candidate contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "operation_id",
+    "resolution_id",
+    "original_plan_digest",
+    "mode",
+    "targets",
+    "resolution_manifest_digest",
+    "resolution_intent_digest",
+    "published_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.resolution-intent.v1"
+    },
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "resolution_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "original_plan_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "mode": {
+      "enum": [
+        "preserve_current_workspace_and_release_to_reconciling",
+        "restore_original_before",
+        "apply_explicit_resolution_after"
+      ]
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": false,
+      "prefixItems": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 0
+                },
+                "logical_target": {
+                  "const": "state.json"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 1
+                },
+                "logical_target": {
+                  "const": "rounds.json"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 2
+                },
+                "logical_target": {
+                  "const": "workspace.json"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 3
+                },
+                "logical_target": {
+                  "const": "last_run.json"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 4
+                },
+                "logical_target": {
+                  "const": "coordination.json"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/target"
+            },
+            {
+              "properties": {
+                "ordinal": {
+                  "const": 5
+                },
+                "logical_target": {
+                  "const": "lease.json"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "resolution_manifest_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "resolution_intent_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "published_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "restore_original_before"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "targets": {
+            "items": {
+              "properties": {
+                "disposition": {
+                  "const": "restore_before"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "logical_target",
+        "original_before_state",
+        "original_before_digest",
+        "original_before_blob_locator",
+        "original_after_state",
+        "original_after_digest",
+        "original_after_blob_locator",
+        "disposition",
+        "resolution_state",
+        "resolution_digest",
+        "resolution_blob_locator",
+        "resolution_current_state",
+        "resolution_current_digest",
+        "resolution_current_blob_locator"
+      ],
+      "properties": {
+        "ordinal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "logical_target": {
+          "$ref": "common.schema.json#/$defs/logical_target"
+        },
+        "original_before_state": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "original_before_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_before_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_after_state": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "original_after_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_after_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disposition": {
+          "enum": [
+            "preserve_current",
+            "restore_before",
+            "apply_resolution_after"
+          ]
+        },
+        "resolution_state": {
+          "enum": [
+            "present",
+            "absent",
+            "preserve"
+          ]
+        },
+        "resolution_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution_current_state": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "resolution_current_digest": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution_current_blob_locator": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "original_before_state": {
+                "const": "present"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "original_before_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "original_before_blob_locator": {
+                "$ref": "common.schema.json#/$defs/safe_locator"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "original_before_state": {
+                "const": "absent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "original_before_digest": {
+                "type": "null"
+              },
+              "original_before_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "original_after_state": {
+                "const": "present"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "original_after_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "original_after_state": {
+                "const": "absent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "original_after_digest": {
+                "type": "null"
+              },
+              "original_after_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "resolution_state": {
+                "const": "present"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "resolution_blob_locator": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "resolution_state": {
+                "const": "absent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution_digest": {
+                "type": "null"
+              },
+              "resolution_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "resolution_state": {
+                "const": "preserve"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution_digest": {
+                "type": "null"
+              },
+              "resolution_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "resolution_current_state": {
+                "const": "present"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution_current_digest": {
+                "$ref": "common.schema.json#/$defs/digest"
+              },
+              "resolution_current_blob_locator": {
+                "$ref": "common.schema.json#/$defs/safe_locator"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "resolution_current_state": {
+                "const": "absent"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution_current_digest": {
+                "type": "null"
+              },
+              "resolution_current_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "preserve_current"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution_state": {
+                "const": "preserve"
+              },
+              "resolution_digest": {
+                "type": "null"
+              },
+              "resolution_blob_locator": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "enum": [
+                  "restore_before",
+                  "apply_resolution_after"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution_state": {
+                "enum": [
+                  "present",
+                  "absent"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

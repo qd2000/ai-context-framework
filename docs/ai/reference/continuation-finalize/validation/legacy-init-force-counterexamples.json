@@ -1,0 +1,194 @@
+{
+  "contract": "Refuse before task namespace mutation unless the shared lock is held and a complete v1-only or empty namespace is proven.",
+  "command": "acf continuation init --force",
+  "lock_scope": "same task-state lock as v2 writers; lifetime survives force recreation of task directory",
+  "refusal_side_effects": {
+    "mkdir": 0,
+    "write": 0,
+    "replace": 0,
+    "unlink": 0
+  },
+  "cases": [
+    {
+      "name": "empty-fresh-namespace",
+      "precondition": {
+        "control_version": "absent",
+        "lookup_complete": true,
+        "artifacts_known": true,
+        "active_transaction": false,
+        "lock_acquired": true
+      },
+      "expected_decision": "legacy_reset_allowed",
+      "side_effects": null
+    },
+    {
+      "name": "complete-v1-only-namespace",
+      "precondition": {
+        "control_version": "v1",
+        "lookup_complete": true,
+        "artifacts_known": true,
+        "active_transaction": false,
+        "lock_acquired": true
+      },
+      "expected_decision": "legacy_reset_allowed",
+      "side_effects": null
+    },
+    {
+      "name": "v2-control",
+      "precondition": {
+        "control_version": "v2",
+        "lookup_complete": true,
+        "artifacts_known": true,
+        "active_transaction": false,
+        "lock_acquired": true
+      },
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {
+        "mkdir": 0,
+        "write": 0,
+        "replace": 0,
+        "unlink": 0
+      }
+    },
+    {
+      "name": "active-migration-or-transaction",
+      "precondition": {
+        "control_version": "v1",
+        "lookup_complete": true,
+        "artifacts_known": true,
+        "active_transaction": true,
+        "lock_acquired": true
+      },
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {
+        "mkdir": 0,
+        "write": 0,
+        "replace": 0,
+        "unlink": 0
+      }
+    },
+    {
+      "name": "active-lease",
+      "precondition": {
+        "control_version": "v1",
+        "lookup_complete": true,
+        "artifacts_known": true,
+        "active_transaction": false,
+        "active_lease": true,
+        "lock_acquired": true
+      },
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {
+        "mkdir": 0,
+        "write": 0,
+        "replace": 0,
+        "unlink": 0
+      }
+    },
+    {
+      "name": "unresolved-external-effect",
+      "precondition": {
+        "control_version": "v1",
+        "lookup_complete": true,
+        "artifacts_known": true,
+        "active_transaction": false,
+        "unresolved_effect": true,
+        "lock_acquired": true
+      },
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {
+        "mkdir": 0,
+        "write": 0,
+        "replace": 0,
+        "unlink": 0
+      }
+    },
+    {
+      "name": "incomplete-lookup",
+      "precondition": {
+        "control_version": "v1",
+        "lookup_complete": false,
+        "artifacts_known": true,
+        "active_transaction": false,
+        "lock_acquired": true
+      },
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {
+        "mkdir": 0,
+        "write": 0,
+        "replace": 0,
+        "unlink": 0
+      }
+    },
+    {
+      "name": "unknown-or-corrupt-artifact",
+      "precondition": {
+        "control_version": "unknown",
+        "lookup_complete": true,
+        "artifacts_known": false,
+        "active_transaction": false,
+        "lock_acquired": true
+      },
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {
+        "mkdir": 0,
+        "write": 0,
+        "replace": 0,
+        "unlink": 0
+      }
+    },
+    {
+      "name": "lock-missing-or-conflict",
+      "precondition": {
+        "control_version": "v1",
+        "lookup_complete": true,
+        "artifacts_known": true,
+        "active_transaction": false,
+        "lock_acquired": false
+      },
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {
+        "mkdir": 0,
+        "write": 0,
+        "replace": 0,
+        "unlink": 0
+      }
+    },
+    {
+      "name": "absent-control-with-v2-migration", "artifact_family": "migration",
+      "precondition": {"control_version": "absent", "lookup_complete": true, "artifacts_known": true, "active_transaction": false, "lock_acquired": true, "v2_authority_present": true},
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {"mkdir": 0, "write": 0, "replace": 0, "unlink": 0}
+    },
+    {
+      "name": "v1-control-with-v2-publication", "artifact_family": "guard-publication",
+      "precondition": {"control_version": "v1", "lookup_complete": true, "artifacts_known": true, "active_transaction": false, "lock_acquired": true, "v2_authority_present": true},
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {"mkdir": 0, "write": 0, "replace": 0, "unlink": 0}
+    },
+    {
+      "name": "absent-control-with-v2-candidate", "artifact_family": "candidate",
+      "precondition": {"control_version": "absent", "lookup_complete": true, "artifacts_known": true, "active_transaction": false, "lock_acquired": true, "v2_authority_present": true},
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {"mkdir": 0, "write": 0, "replace": 0, "unlink": 0}
+    },
+    {
+      "name": "v1-control-with-v2-guard", "artifact_family": "guard",
+      "precondition": {"control_version": "v1", "lookup_complete": true, "artifacts_known": true, "active_transaction": false, "lock_acquired": true, "v2_authority_present": true},
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {"mkdir": 0, "write": 0, "replace": 0, "unlink": 0}
+    },
+    {
+      "name": "absent-control-with-v2-terminal-receipt", "artifact_family": "receipt",
+      "precondition": {"control_version": "absent", "lookup_complete": true, "artifacts_known": true, "active_transaction": false, "lock_acquired": true, "v2_authority_present": true},
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {"mkdir": 0, "write": 0, "replace": 0, "unlink": 0}
+    },
+    {
+      "name": "v1-control-with-v2-reservation", "artifact_family": "reservation",
+      "precondition": {"control_version": "v1", "lookup_complete": true, "artifacts_known": true, "active_transaction": false, "lock_acquired": true, "v2_authority_present": true},
+      "expected_decision": "refuse_zero_namespace_writes",
+      "side_effects": {"mkdir": 0, "write": 0, "replace": 0, "unlink": 0}
+    }
+  ]
+}

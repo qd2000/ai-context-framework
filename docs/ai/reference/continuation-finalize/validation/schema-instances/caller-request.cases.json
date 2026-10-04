@@ -1,0 +1,75 @@
+{
+  "schema": "caller-request.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整 schema-valid 静态合同例；digest 不代表 runtime authenticity。",
+      "instance": {
+        "schema_version": "acf.continuation.caller-request-envelope.v1",
+        "payload": {
+          "schema_version": "acf.continuation.request-payload.v1",
+          "task_instance_id": "task-1",
+          "task_id": "task-1",
+          "client_request_id": "req-1",
+          "lease_id": "lease-1",
+          "generation": 7,
+          "expected_head": "1111111111111111111111111111111111111111",
+          "mode": "handoff",
+          "checkpoint": {
+            "schema_version": "acf.continuation.checkpoint-payload.v1",
+            "status": "running",
+            "stage": "contract-review",
+            "next_action": "Resolve the two cited review items.",
+            "completed": [
+              "Gate B0 contract reviewed."
+            ],
+            "constraints": [
+              "preserve unrelated work",
+              "old deadline"
+            ],
+            "supersede_constraints": [
+              "old deadline"
+            ],
+            "evidence_refs": [
+              "validation/whole-gate-review.md#checkpoint"
+            ],
+            "open_questions": [
+              "which runner owns the task?"
+            ],
+            "resolve_open_questions": [
+              "which runner owns the task?"
+            ],
+            "plan_refs": [
+              "ADR-0008#decision"
+            ],
+            "verification": [
+              "all checkpoint fields are typed and included in request identity."
+            ]
+          }
+        },
+        "request_digest": "e511a43876ec0288763299f593b5309b3c36cc97d2389be57f7fccc85224379f",
+        "canonical_request_bytes_b64": "eyJjaGVja3BvaW50Ijp7ImNvbXBsZXRlZCI6WyJHYXRlIEIwIGNvbnRyYWN0IHJldmlld2VkLiJdLCJjb25zdHJhaW50cyI6WyJwcmVzZXJ2ZSB1bnJlbGF0ZWQgd29yayIsIm9sZCBkZWFkbGluZSJdLCJldmlkZW5jZV9yZWZzIjpbInZhbGlkYXRpb24vd2hvbGUtZ2F0ZS1yZXZpZXcubWQjY2hlY2twb2ludCJdLCJuZXh0X2FjdGlvbiI6IlJlc29sdmUgdGhlIHR3byBjaXRlZCByZXZpZXcgaXRlbXMuIiwib3Blbl9xdWVzdGlvbnMiOlsid2hpY2ggcnVubmVyIG93bnMgdGhlIHRhc2s/Il0sInBsYW5fcmVmcyI6WyJBRFItMDAwOCNkZWNpc2lvbiJdLCJyZXNvbHZlX29wZW5fcXVlc3Rpb25zIjpbIndoaWNoIHJ1bm5lciBvd25zIHRoZSB0YXNrPyJdLCJzY2hlbWFfdmVyc2lvbiI6ImFjZi5jb250aW51YXRpb24uY2hlY2twb2ludC1wYXlsb2FkLnYxIiwic3RhZ2UiOiJjb250cmFjdC1yZXZpZXciLCJzdGF0dXMiOiJydW5uaW5nIiwic3VwZXJzZWRlX2NvbnN0cmFpbnRzIjpbIm9sZCBkZWFkbGluZSJdLCJ2ZXJpZmljYXRpb24iOlsiYWxsIGNoZWNrcG9pbnQgZmllbGRzIGFyZSB0eXBlZCBhbmQgaW5jbHVkZWQgaW4gcmVxdWVzdCBpZGVudGl0eS4iXX0sImNsaWVudF9yZXF1ZXN0X2lkIjoicmVxLTEiLCJleHBlY3RlZF9oZWFkIjoiMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsImdlbmVyYXRpb24iOjcsImxlYXNlX2lkIjoibGVhc2UtMSIsIm1vZGUiOiJoYW5kb2ZmIiwic2NoZW1hX3ZlcnNpb24iOiJhY2YuY29udGludWF0aW9uLnJlcXVlc3QtcGF5bG9hZC52MSIsInRhc2tfaWQiOiJ0YXNrLTEiLCJ0YXNrX2luc3RhbmNlX2lkIjoidGFzay0xIn0=",
+        "finalize_scope_id": "b3fa02bf4026db28aa38729e1b1fac7d5a145114c68e17d01f96b557fcadc48c",
+        "operation_id": "41c7275e1c173d6bf11d36821a94912e740ba855395ab1acb0ab6dec2b851e5a",
+        "request_file_locator": "continuation/requests/req-1.json",
+        "persisted_at": "2026-10-03T09:00:00Z"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "durable envelope 必须有 typed payload；digest 自报不是 payload。",
+      "instance": {
+        "schema_version": "acf.continuation.caller-request-envelope.v1",
+        "request_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "canonical_request_bytes_b64": "e30=",
+        "finalize_scope_id": "scope-1",
+        "operation_id": "op-1",
+        "request_file_locator": "continuation/requests/req-1.json",
+        "persisted_at": "2026-10-03T09:00:00Z"
+      }
+    }
+  ]
+}

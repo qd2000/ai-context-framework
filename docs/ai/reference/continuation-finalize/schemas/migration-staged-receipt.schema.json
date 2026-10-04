@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "migration-staged-receipt.schema.json",
+  "title": "ACF Migration Staged Receipt v1 (not terminal authority)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "migration_id", "task_instance_id", "source_control_digest", "source_control_schema_version", "source_config_projection_digest", "mapping_version", "mapping_digest", "source_snapshot_digest", "source_snapshot_locator", "target_config_digest", "target_config_locator", "target_protocol_version", "staged_control_digest", "legacy_writer_matrix_digest", "legacy_binary_manifest_digest", "staged_receipt_digest", "published_at"],
+  "properties": {
+    "schema_version": {"const": "acf.continuation.migration-staged-receipt.v1"},
+    "migration_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "task_instance_id": {"$ref": "common.schema.json#/$defs/safe_identity"},
+    "source_control_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "source_control_schema_version": {"const": "acf.continuation.control.v1"},
+    "source_config_projection_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "mapping_version": {"const": 1},
+    "mapping_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "source_snapshot_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "source_snapshot_locator": {"const": "migration/source-control.json"},
+    "target_config_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "target_config_locator": {"const": "config-v2.json"},
+    "target_protocol_version": {"const": 2},
+    "staged_control_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "legacy_writer_matrix_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "legacy_binary_manifest_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "staged_receipt_digest": {"$ref": "common.schema.json#/$defs/digest"},
+    "published_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+  }
+}

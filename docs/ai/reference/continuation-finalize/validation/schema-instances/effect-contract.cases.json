@@ -1,0 +1,38 @@
+{
+  "schema": "effect-contract.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid",
+      "expected_valid": true,
+      "rationale": "完整的 schema-valid 结构样例；digest 为固定占位值，不证明运行态或跨 record 有效性。",
+      "instance": {
+        "schema_version": "acf.continuation.effect-contract.v1",
+        "effect_contract_id": "effect-1",
+        "effect_kind": "external-job",
+        "allowed_proposed_states": [
+          "waiting_external",
+          "reconciling"
+        ],
+        "requires_external_identity": true,
+        "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "targeted-invalid",
+      "expected_valid": false,
+      "rationale": "allowed_proposed_states 拒绝重复值 uniqueItems。",
+      "instance": {
+        "schema_version": "acf.continuation.effect-contract.v1",
+        "effect_contract_id": "effect-1",
+        "effect_kind": "external-job",
+        "allowed_proposed_states": [
+          "reconciling",
+          "reconciling"
+        ],
+        "requires_external_identity": true,
+        "contract_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

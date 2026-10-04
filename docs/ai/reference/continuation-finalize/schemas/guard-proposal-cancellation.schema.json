@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "guard-proposal-cancellation.schema.json",
+  "title": "ACF unconsumed pending guard proposal cancellation audit v1",
+  "description": "Immutable cancellation intent; only lookup-authority.last_guard_cancellation chain proves consumption. Protocol 6.1.1 verifies source authority/full predecessor CAS, pending/staged proposal equality, actual authorization failure and live guard unchanged. Already consumed A permits completion only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_instance_id",
+    "operation_id",
+    "authority_epoch",
+    "source_authority_revision",
+    "source_record_revision",
+    "source_authority_digest",
+    "pending",
+    "expected_guard",
+    "reason",
+    "previous_cancellation",
+    "cancellation_digest",
+    "published_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.guard-proposal-cancellation.v1"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "operation_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    },
+    "authority_epoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "source_authority_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "source_record_revision": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "source_authority_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "pending": {
+      "allOf": [
+        {
+          "$ref": "lookup-authority.schema.json#/properties/pending"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "common.schema.json#/$defs/safe_identity"
+            },
+            "namespace": {
+              "const": "guard"
+            },
+            "action": {
+              "const": "update"
+            },
+            "expected_record_digest": {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            "new_record_digest": {
+              "$ref": "common.schema.json#/$defs/digest"
+            },
+            "staged_record_locator": {
+              "$ref": "common.schema.json#/$defs/safe_locator"
+            }
+          }
+        }
+      ]
+    },
+    "expected_guard": {
+      "$ref": "transaction-guard.schema.json"
+    },
+    "reason": {
+      "enum": [
+        "authority_expired",
+        "authority_revoked",
+        "credential_epoch_changed"
+      ]
+    },
+    "previous_cancellation": {
+      "$ref": "lookup-authority.schema.json#/properties/last_guard_cancellation"
+    },
+    "cancellation_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "published_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    }
+  }
+}

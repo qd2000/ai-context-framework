@@ -1,0 +1,79 @@
+{
+  "schema": "checkpoint-payload.schema.json",
+  "kind": "concrete_record",
+  "cases": [
+    {
+      "name": "valid-complete-checkpoint",
+      "expected_valid": true,
+      "rationale": "完整 checkpoint 字段显式提供；null status/stage/next_action 表示保留当前值。",
+      "instance": {
+        "schema_version": "acf.continuation.checkpoint-payload.v1",
+        "status": null,
+        "stage": null,
+        "next_action": null,
+        "completed": [
+          "Gate B0 contract reviewed."
+        ],
+        "constraints": [
+          "preserve unrelated work",
+          "old deadline"
+        ],
+        "supersede_constraints": [
+          "old deadline"
+        ],
+        "evidence_refs": [
+          "validation/whole-gate-review.md#checkpoint"
+        ],
+        "open_questions": [
+          "which runner owns the task?"
+        ],
+        "resolve_open_questions": [
+          "which runner owns the task?"
+        ],
+        "plan_refs": [
+          "ADR-0008#decision"
+        ],
+        "verification": [
+          "all checkpoint fields are typed and included in request identity."
+        ]
+      }
+    },
+    {
+      "name": "duplicate-list-item",
+      "expected_valid": false,
+      "rationale": "checkpoint 列表必须有序且无重复项。",
+      "instance": {
+        "schema_version": "acf.continuation.checkpoint-payload.v1",
+        "status": "running",
+        "stage": "contract-review",
+        "next_action": "Resolve the two cited review items.",
+        "completed": [
+          "same item",
+          "same item"
+        ],
+        "constraints": [
+          "preserve unrelated work",
+          "old deadline"
+        ],
+        "supersede_constraints": [
+          "old deadline"
+        ],
+        "evidence_refs": [
+          "validation/whole-gate-review.md#checkpoint"
+        ],
+        "open_questions": [
+          "which runner owns the task?"
+        ],
+        "resolve_open_questions": [
+          "which runner owns the task?"
+        ],
+        "plan_refs": [
+          "ADR-0008#decision"
+        ],
+        "verification": [
+          "all checkpoint fields are typed and included in request identity."
+        ]
+      }
+    }
+  ]
+}

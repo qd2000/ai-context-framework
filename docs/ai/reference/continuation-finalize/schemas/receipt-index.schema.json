@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "receipt-index.schema.json",
+  "title": "ACF Finalize Receipt Index Shard v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "shard",
+    "covered_path_start",
+    "covered_path_end",
+    "last_rebuilt_revision",
+    "authority_epoch",
+    "coverage_through_authority_revision",
+    "coverage_snapshot_digest",
+    "completeness",
+    "index_digest",
+    "entries",
+    "updated_at",
+    "task_instance_id"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "acf.continuation.receipt-index.v1"
+    },
+    "shard": {
+      "type": "string",
+      "minLength": 1
+    },
+    "covered_path_start": {
+      "type": "string",
+      "pattern": "^operations/[0-9a-f]{64}$"
+    },
+    "covered_path_end": {
+      "type": "string",
+      "pattern": "^operations/[0-9a-f]{64}$"
+    },
+    "last_rebuilt_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "authority_epoch": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "coverage_through_authority_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "coverage_snapshot_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "completeness": {
+      "enum": [
+        "complete",
+        "partial",
+        "unknown"
+      ]
+    },
+    "index_digest": {
+      "$ref": "common.schema.json#/$defs/digest"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entry_type",
+          "operation_id",
+          "client_request_id",
+          "lease_id",
+          "generation",
+          "record_digest",
+          "record_locator"
+        ],
+        "properties": {
+          "entry_type": {
+            "enum": [
+              "terminal_receipt",
+              "candidate_package",
+              "transaction_guard"
+            ]
+          },
+          "operation_id": {
+            "$ref": "common.schema.json#/$defs/safe_identity"
+          },
+          "client_request_id": {
+            "$ref": "common.schema.json#/$defs/safe_identity"
+          },
+          "lease_id": {
+            "$ref": "common.schema.json#/$defs/safe_identity"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "record_digest": {
+            "$ref": "common.schema.json#/$defs/digest"
+          },
+          "record_locator": {
+            "$ref": "common.schema.json#/$defs/safe_locator"
+          }
+        }
+      }
+    },
+    "updated_at": {
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "task_instance_id": {
+      "$ref": "common.schema.json#/$defs/safe_identity"
+    }
+  }
+}
