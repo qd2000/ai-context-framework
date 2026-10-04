@@ -51,6 +51,79 @@ class FileSnapshot:
 
 FINALIZE_SCOPE_DOMAIN = "acf.finalize.scope.v1"
 FINALIZE_OPERATION_DOMAIN = "acf.finalize.operation.v1"
+CONTROL_V2_RECORD_DOMAIN = "acf.finalize.control-v2.v1"
+CONFIG_V2_RECORD_DOMAIN = "acf.finalize.config-v2.v1"
+MIGRATION_RECORD_DOMAIN = "acf.finalize.migration.v1"
+CONTROL_V2_RECORD_FIELDS = (
+    "schema_version",
+    "protocol_version",
+    "task_instance_id",
+    "migration_state",
+    "migration_id",
+    "preserved_generation",
+    "source_snapshot_digest",
+    "source_snapshot_locator",
+    "target_config_digest",
+    "target_config_locator",
+    "migration_receipt_digest",
+    "revision",
+)
+CONFIG_V2_RECORD_FIELDS = (
+    "schema_version",
+    "migration_id",
+    "task_instance_id",
+    "source_snapshot_digest",
+    "source_snapshot_locator",
+    "source_control_digest",
+    "source_config_projection_digest",
+    "mapping_version",
+    "mapping_digest",
+    "config_state",
+    "revision",
+    "config_locator",
+    "target_config_digest",
+    "task_id",
+    "title",
+    "objective",
+    "workspace_root",
+    "expected_branch",
+    "bootstrap_head",
+    "workstream_id",
+    "work_selection_mode",
+    "timing_profile",
+    "interval_minutes",
+    "lease_ttl_minutes",
+    "renew_interval_minutes",
+    "heartbeat_interval_minutes",
+    "stale_after_minutes",
+    "history_policy",
+    "created_at",
+    "updated_at",
+)
+MIGRATION_RECORD_FIELDS = (
+    "schema_version",
+    "migration_id",
+    "task_instance_id",
+    "source_control_digest",
+    "source_control_schema_version",
+    "source_config_projection_digest",
+    "mapping_version",
+    "mapping_digest",
+    "target_protocol_version",
+    "source_snapshot_digest",
+    "source_snapshot_locator",
+    "target_config_digest",
+    "target_config_locator",
+    "revision",
+    "state",
+    "staging_prefix",
+    "staged_control_digest",
+    "staged_receipt_digest",
+    "legacy_writer_matrix_digest",
+    "legacy_binary_manifest_digest",
+    "legacy_binary_manifest_locator",
+    "receipt_digest",
+)
 _SAFE_IDENTITY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
 
 
@@ -111,6 +184,41 @@ def canonical_domain_digest(domain: str, value: Any) -> str:
     except UnicodeEncodeError as exc:
         raise ContinuationCanonicalJsonError("canonical digest domain must be ASCII") from exc
     return hashlib.sha256(domain_bytes + b"\x00" + canonical_json_bytes(value)).hexdigest()
+
+
+def canonical_projection(record: Mapping[str, Any], fields: Iterable[str]) -> dict[str, Any]:
+    projection: dict[str, Any] = {}
+    missing: list[str] = []
+    for field in fields:
+        if field not in record:
+            missing.append(field)
+            continue
+        projection[field] = record[field]
+    if missing:
+        raise ContinuationCanonicalJsonError(
+            "canonical projection is missing required fields: " + ", ".join(missing)
+        )
+    return projection
+
+
+def canonical_projection_digest(
+    domain: str,
+    record: Mapping[str, Any],
+    fields: Iterable[str],
+) -> str:
+    return canonical_domain_digest(domain, canonical_projection(record, fields))
+
+
+def control_v2_record_digest(record: Mapping[str, Any]) -> str:
+    return canonical_projection_digest(CONTROL_V2_RECORD_DOMAIN, record, CONTROL_V2_RECORD_FIELDS)
+
+
+def config_v2_record_digest(record: Mapping[str, Any]) -> str:
+    return canonical_projection_digest(CONFIG_V2_RECORD_DOMAIN, record, CONFIG_V2_RECORD_FIELDS)
+
+
+def migration_record_digest(record: Mapping[str, Any]) -> str:
+    return canonical_projection_digest(MIGRATION_RECORD_DOMAIN, record, MIGRATION_RECORD_FIELDS)
 
 
 def finalize_scope_id(*, task_instance_id: str, lease_id: str, generation: int) -> str:
@@ -246,16 +354,27 @@ def restore_paths(snapshots: Iterable[FileSnapshot]) -> None:
 
 
 __all__ = [
+    "CONFIG_V2_RECORD_DOMAIN",
+    "CONFIG_V2_RECORD_FIELDS",
+    "CONTROL_V2_RECORD_DOMAIN",
+    "CONTROL_V2_RECORD_FIELDS",
     "ContinuationCanonicalJsonError",
     "ContinuationImmutableConflict",
     "ContinuationTransactionError",
     "FINALIZE_OPERATION_DOMAIN",
     "FINALIZE_SCOPE_DOMAIN",
     "FileSnapshot",
+    "MIGRATION_RECORD_DOMAIN",
+    "MIGRATION_RECORD_FIELDS",
     "caller_request_locator",
     "canonical_domain_digest",
     "canonical_json_bytes",
+    "canonical_projection",
+    "canonical_projection_digest",
+    "config_v2_record_digest",
+    "control_v2_record_digest",
     "finalize_scope_id",
+    "migration_record_digest",
     "operation_id",
     "publish_immutable_bytes",
     "restore_paths",

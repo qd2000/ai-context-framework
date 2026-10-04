@@ -861,6 +861,57 @@ class ContinuationExecutionTests(unittest.TestCase):
         with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
             continuation_transaction.canonical_json_bytes({"value": "\ud800"})
 
+    def test_protocol_v2_mutable_record_digest_uses_frozen_projection(self) -> None:
+        control = {
+            "schema_version": "acf.continuation.control-v2.v1",
+            "protocol_version": 2,
+            "task_instance_id": "task-instance-1",
+            "migration_state": "activating",
+            "migration_id": "migration-1",
+            "preserved_generation": 7,
+            "source_snapshot_digest": "source-snapshot",
+            "source_snapshot_locator": "migration/source-control.json",
+            "target_config_digest": "target-config",
+            "target_config_locator": "config-v2.json",
+            "migration_receipt_digest": None,
+            "revision": 1,
+            "record_digest": "ignored-self-digest",
+            "updated_at": "2026-10-04 15:00",
+        }
+        original = continuation_transaction.control_v2_record_digest(control)
+        self.assertEqual(
+            original,
+            continuation_transaction.control_v2_record_digest(
+                {**control, "record_digest": "different", "updated_at": "2026-10-04 15:01"}
+            ),
+        )
+        self.assertNotEqual(
+            original,
+            continuation_transaction.control_v2_record_digest({**control, "revision": 2}),
+        )
+        self.assertNotEqual(
+            original,
+            continuation_transaction.control_v2_record_digest(
+                {**control, "migration_state": "enabled"}
+            ),
+        )
+
+    def test_protocol_v2_mutable_record_digest_rejects_missing_projection_field(self) -> None:
+        control = {
+            field: f"value-{index}"
+            for index, field in enumerate(continuation_transaction.CONTROL_V2_RECORD_FIELDS)
+        }
+        control["protocol_version"] = 2
+        control["preserved_generation"] = 0
+        control["revision"] = 1
+        control["migration_receipt_digest"] = None
+        del control["task_instance_id"]
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "task_instance_id",
+        ):
+            continuation_transaction.control_v2_record_digest(control)
+
     def test_protocol_v2_caller_request_locator_is_task_instance_wide(self) -> None:
         self.assertEqual(
             "continuation/requests/req-1.json",
