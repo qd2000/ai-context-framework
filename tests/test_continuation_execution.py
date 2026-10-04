@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import acf
-from ai_context_framework import continuation_execution
+from ai_context_framework import continuation_execution, continuation_transaction
 from ai_context_framework.commands import continuation
 from ai_context_framework.commands import continuation_execution as continuation_execution_commands
 from ai_context_framework.commands import continuation_workspace as continuation_workspace_commands
@@ -819,6 +819,71 @@ class ContinuationExecutionTests(unittest.TestCase):
         self.assertEqual("expired", expired_doctor["lease"]["liveness"])
         self.assertEqual("lease_expiry", expired_doctor["lease"]["liveness_source"])
         self.assertFalse(expired_doctor["orphan_candidate"])
+
+    def test_protocol_v2_canonical_identity_golden_vectors(self) -> None:
+        scope_payload = {
+            "generation": 7,
+            "kind": "finalize-handoff",
+            "lease_id": "lease-1",
+            "task_instance_id": "task-1",
+        }
+        self.assertEqual(
+            b'{"generation":7,"kind":"finalize-handoff","lease_id":"lease-1","task_instance_id":"task-1"}',
+            continuation_transaction.canonical_json_bytes(scope_payload),
+        )
+        self.assertEqual(
+            "b3fa02bf4026db28aa38729e1b1fac7d5a145114c68e17d01f96b557fcadc48c",
+            continuation_transaction.finalize_scope_id(
+                task_instance_id="task-1",
+                lease_id="lease-1",
+                generation=7,
+            ),
+        )
+        self.assertEqual(
+            "41c7275e1c173d6bf11d36821a94912e740ba855395ab1acb0ab6dec2b851e5a",
+            continuation_transaction.operation_id(
+                task_instance_id="task-1",
+                lease_id="lease-1",
+                generation=7,
+                client_request_id="req-1",
+            ),
+        )
+        self.assertEqual(
+            b'{"text":"caf\xc3\xa9\\u000a"}',
+            continuation_transaction.canonical_json_bytes({"text": "caf\u00e9\n"}),
+        )
+
+    def test_protocol_v2_canonical_json_rejects_non_contract_values(self) -> None:
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.canonical_json_bytes({"value": 1.5})
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.canonical_json_bytes({1: "not-a-string-key"})
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.canonical_json_bytes({"value": "\ud800"})
+
+    def test_protocol_v2_caller_request_locator_is_task_instance_wide(self) -> None:
+        self.assertEqual(
+            "continuation/requests/req-1.json",
+            continuation_transaction.caller_request_locator("req-1"),
+        )
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.caller_request_locator("../req")
+
+    def test_protocol_v2_immutable_publication_replays_and_rejects_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "transactions" / "op-1" / "package.json"
+            first = b'{"schema_version":"acf.finalize.package.v1"}'
+            self.assertEqual(
+                "created",
+                continuation_transaction.publish_immutable_bytes(path, first),
+            )
+            self.assertEqual(
+                "replayed",
+                continuation_transaction.publish_immutable_bytes(path, first),
+            )
+            with self.assertRaises(continuation_transaction.ContinuationImmutableConflict):
+                continuation_transaction.publish_immutable_bytes(path, b"{}")
+            self.assertEqual(first, path.read_bytes())
 
 
 if __name__ == "__main__":
