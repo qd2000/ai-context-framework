@@ -1,5 +1,14 @@
 # WS027 公共合同有界回归
 
+2026-10-04 从 `5f8501817394c542c3ba464cc045e58e20335cf0` 重新核验全局 Task_Plan 针对 `3c72a1567` 的四项历史 P1。后续已有合同修复，本轮补足真实 v1 loader 默认值对照、checkpoint 每字段结构/摘要绑定、abort proof 状态交集与 orphan v2 namespace 反例；保留既有未跟踪 caller fixture helper。证据与交接见 [Four_P1_Reverification.md](Four_P1_Reverification.md)。
+
+```powershell
+uv run python -B docs/ai/reference/continuation-finalize/validation/four_p1_reverification.py
+$LASTEXITCODE
+```
+
+focused 4 tests 也由 closure test_19 调用；所有 task-state 输入仅在内存中，原生 schema 反例不重写 fixture，不作 Phase B/C 或 whole-Gate 通过声明。
+
 最新 whole-Gate P1 follow-up 新增完整 effect-journal coverage 与 original handoff final-state/public-outcome 映射 oracle：
 
 ```powershell

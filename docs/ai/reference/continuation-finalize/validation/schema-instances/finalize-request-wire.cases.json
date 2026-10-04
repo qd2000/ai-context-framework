@@ -31,7 +31,7 @@
     {
       "name": "caller-cannot-select-reconciling",
       "expected_valid": false,
-      "rationale": "Authority Plan v1 wire request没有 target_disposition；released_to_reconciling 只能由已授权 resolution 路径产生，caller 不能用额外字段直接选择。",
+      "rationale": "Authority Plan v1 wire request 没有 target_disposition，拒绝额外字段；合法 checkpoint.status=waiting_external/reconciling 的 original handoff 可按 fresh final-state/Effect Gate 映射为 released_to_reconciling。",
       "instance": {
         "schema_version": "acf.continuation.finalize-request.v1",
         "client_request_id": "req-1",

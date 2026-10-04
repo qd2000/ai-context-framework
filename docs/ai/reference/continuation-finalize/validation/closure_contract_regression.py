@@ -159,9 +159,9 @@ def checkpoint_retirements_valid(checkpoint, *, current_constraints, current_que
 
 
 def legacy_init_force_decision(*, control_version, lookup_complete, artifacts_known, active_transaction, lock_acquired,
-                              active_lease=False, unresolved_effect=False):
+                              active_lease=False, unresolved_effect=False, v2_authority_present=False):
     if (control_version not in ("v1", "absent") or not lookup_complete or not artifacts_known
-            or active_transaction or active_lease or unresolved_effect or not lock_acquired):
+            or active_transaction or active_lease or unresolved_effect or v2_authority_present or not lock_acquired):
         return "refuse_zero_namespace_writes"
     return "legacy_reset_allowed"
 
@@ -186,6 +186,14 @@ def acyclic_resolution_specs(ss):
 
 
 class ClosureRegression(unittest.TestCase):
+    def test_19_four_historical_p1_against_actual_v1_source(self):
+        if BASELINE:
+            self.skipTest("Current-v1 source parity is not a historical-object oracle")
+        import four_p1_reverification as p1
+        for name in unittest.defaultTestLoader.getTestCaseNames(p1.FourP1Reverification):
+            with self.subTest(case=name):
+                getattr(p1.FourP1Reverification(name), name)()
+
     maxDiff = 500
     def test_18_exact_p1_original_abort_and_resolution_reauthorization(self):
         import p1_contract_regression as p1

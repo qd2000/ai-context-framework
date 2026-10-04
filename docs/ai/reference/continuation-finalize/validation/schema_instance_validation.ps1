@@ -133,6 +133,31 @@ try {
     }
     if ($seen.Count -ne $expectedNames.Count) { throw 'Concrete/shared schema fixture inventory is incomplete' }
 
+    # Independent complete-checkpoint inventory, covering every omitted field.
+    # Generate in memory from fixed positive seeds; never rewrite fixture files.
+    $checkpointFields = @('status', 'stage', 'next_action', 'completed', 'constraints',
+        'supersede_constraints', 'evidence_refs', 'open_questions',
+        'resolve_open_questions', 'plan_refs', 'verification')
+    foreach ($name in @('checkpoint-payload', 'finalize-request-wire')) {
+        $bundle = Get-Content -LiteralPath (Join-Path $fixtureDirectory "$name.cases.json") -Raw | ConvertFrom-Json -AsHashtable
+        $seed = @($bundle.cases | Where-Object expected_valid -eq $true)[0].instance
+        Invoke-RecordCase "checkpoint/$name/positive-control" $name $seed $true
+        $fields = $checkpointFields
+        if ($name -eq 'checkpoint-payload') { $fields = @('schema_version') + $fields }
+        foreach ($field in $fields) {
+            $bad = Copy-Record $seed
+            $checkpoint = if ($name -eq 'checkpoint-payload') { $bad } else { $bad.checkpoint }
+            $checkpoint.Remove($field)
+            Invoke-RecordCase "checkpoint/$name/omitted-$field" $name $bad $false
+        }
+        foreach ($status in @('ready', 'blocked_human', 'paused', 'done')) {
+            $bad = Copy-Record $seed
+            $checkpoint = if ($name -eq 'checkpoint-payload') { $bad } else { $bad.checkpoint }
+            $checkpoint.status = $status
+            Invoke-RecordCase "checkpoint/$name/unsupported-$status" $name $bad $false
+        }
+    }
+
     # Reuse the checked-in legal original no-op; never invent an after locator.
     $packageCases = Get-Content -LiteralPath (Join-Path $fixtureDirectory 'transaction-package.cases.json') -Raw | ConvertFrom-Json -AsHashtable
     $sourceCase = @($packageCases.cases | Where-Object name -eq 'valid-preserve-present-optional')
