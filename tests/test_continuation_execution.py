@@ -1352,6 +1352,65 @@ class ContinuationExecutionTests(unittest.TestCase):
                 continuation_transaction.publish_immutable_bytes(path, b"{}")
             self.assertEqual(first, path.read_bytes())
 
+    def test_protocol_v2_immutable_publication_never_exposes_partial_final(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "transactions" / "op-1" / "package.json"
+            content = b'{"schema_version":"acf.finalize.package.v1","complete":true}'
+
+            def fail_after_prefix(fd: int, _: bytes) -> None:
+                os.write(fd, b'{"schema_version":"partial')
+                raise OSError("simulated crash-prefix write failure")
+
+            with patch.object(
+                continuation_transaction,
+                "_write_all",
+                side_effect=fail_after_prefix,
+            ):
+                with self.assertRaisesRegex(OSError, "simulated crash-prefix"):
+                    continuation_transaction.publish_immutable_bytes(path, content)
+
+            self.assertFalse(path.exists())
+            self.assertEqual(
+                "created",
+                continuation_transaction.publish_immutable_bytes(path, content),
+            )
+            self.assertEqual(content, path.read_bytes())
+
+    def test_protocol_v2_immutable_publication_race_preserves_first_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "transactions" / "op-1" / "package.json"
+            first = b'{"schema_version":"acf.finalize.package.v1","winner":1}'
+
+            def concurrent_publish(
+                _src: str | os.PathLike[str],
+                dst: str | os.PathLike[str],
+            ) -> None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(first)
+                raise FileExistsError(str(dst))
+
+            with patch.object(os, "link", side_effect=concurrent_publish):
+                self.assertEqual(
+                    "replayed",
+                    continuation_transaction.publish_immutable_bytes(path, first),
+                )
+            self.assertEqual(first, path.read_bytes())
+
+            conflict_path = Path(directory) / "transactions" / "op-2" / "package.json"
+
+            def conflicting_publish(
+                _src: str | os.PathLike[str],
+                dst: str | os.PathLike[str],
+            ) -> None:
+                conflict_path.parent.mkdir(parents=True, exist_ok=True)
+                conflict_path.write_bytes(b"different")
+                raise FileExistsError(str(dst))
+
+            with patch.object(os, "link", side_effect=conflicting_publish):
+                with self.assertRaises(continuation_transaction.ContinuationImmutableConflict):
+                    continuation_transaction.publish_immutable_bytes(conflict_path, first)
+            self.assertEqual(b"different", conflict_path.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

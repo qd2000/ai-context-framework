@@ -787,37 +787,62 @@ def _write_all(fd: int, content: bytes) -> None:
 def publish_immutable_bytes(path: Path, content: bytes) -> str:
     """Create one immutable artifact and verify exact-byte replay.
 
-    The final locator is created with O_EXCL. A crash may leave an incomplete
-    first publication, but recovery then fails closed on a byte mismatch
-    instead of replacing it. Higher-level Windows durability remains subject
-    to the dedicated Phase B/C hard-kill harness.
+    New bytes are first written and flushed to a same-directory staging file.
+    The final locator is then published with an atomic create-if-absent hard
+    link, so a process crash while writing can leave only an orphan staging
+    file, never a partial final artifact. Existing final bytes are replayed
+    exactly and are never replaced. Windows parent-directory durability still
+    has the Protocol v2 P-level limitation documented by the frozen contract.
     """
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     try:
-        fd = os.open(path, flags, 0o600)
-    except FileExistsError:
-        try:
-            existing = path.read_bytes()
-        except OSError as exc:
-            raise ContinuationImmutableConflict(path) from exc
+        existing = path.read_bytes()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise ContinuationImmutableConflict(path) from exc
+    else:
         if existing != content:
             raise ContinuationImmutableConflict(path)
         return "replayed"
+
+    temp_path = path.with_name(f".{path.name}.publish-{os.getpid()}-{time.time_ns()}")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     try:
-        _write_all(fd, content)
-        os.fsync(fd)
+        fd = os.open(temp_path, flags, 0o600)
+        try:
+            _write_all(fd, content)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+        try:
+            os.link(temp_path, path)
+        except FileExistsError:
+            try:
+                existing = path.read_bytes()
+            except OSError as exc:
+                raise ContinuationImmutableConflict(path) from exc
+            if existing != content:
+                raise ContinuationImmutableConflict(path)
+            return "replayed"
+        except OSError as exc:
+            raise ContinuationImmutableConflict(path) from exc
+
+        try:
+            reopened = path.read_bytes()
+        except OSError as exc:
+            raise ContinuationImmutableConflict(path) from exc
+        if reopened != content:
+            raise ContinuationImmutableConflict(path)
+        return "created"
     finally:
-        os.close(fd)
-    try:
-        reopened = path.read_bytes()
-    except OSError as exc:
-        raise ContinuationImmutableConflict(path) from exc
-    if reopened != content:
-        raise ContinuationImmutableConflict(path)
-    return "created"
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def snapshot_paths(paths: Iterable[Path]) -> list[FileSnapshot]:
