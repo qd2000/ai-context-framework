@@ -1165,6 +1165,60 @@ class ContinuationExecutionTests(unittest.TestCase):
                     persisted_at="2026-10-04T16:46:00+09:00",
                 )
 
+    @unittest.skipUnless(os.name == "nt", "Windows junction semantics")
+    def test_protocol_v2_caller_request_rejects_junction_before_read_or_write(self) -> None:
+        payload = {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "req-junction",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": "a" * 40,
+            "mode": "handoff",
+            "checkpoint": {
+                "schema_version": "acf.continuation.checkpoint-payload.v1",
+                "status": "running",
+                "stage": "phase-b",
+                "next_action": "continue",
+                "completed": [],
+                "constraints": [],
+                "supersede_constraints": [],
+                "evidence_refs": [],
+                "open_questions": [],
+                "resolve_open_questions": [],
+                "plan_refs": [],
+                "verification": [],
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
+            runtime_root = Path(directory)
+            continuation_dir = runtime_root / "continuation"
+            continuation_dir.mkdir()
+            requests_dir = continuation_dir / "requests"
+            outside_dir = Path(outside)
+            completed = subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(requests_dir), str(outside_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if completed.returncode != 0:
+                self.skipTest(
+                    f"junction creation unavailable: {completed.stderr or completed.stdout}"
+                )
+            try:
+                with self.assertRaises(continuation_transaction.ContinuationRequestInvalid):
+                    continuation_transaction.bind_caller_request_envelope(
+                        runtime_root,
+                        payload,
+                        persisted_at="2026-10-04T16:46:00+09:00",
+                    )
+                self.assertFalse((outside_dir / "req-junction.json").exists())
+            finally:
+                if requests_dir.exists():
+                    requests_dir.rmdir()
+
     def test_protocol_v2_immutable_publication_replays_and_rejects_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "transactions" / "op-1" / "package.json"

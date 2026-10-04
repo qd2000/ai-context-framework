@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -393,6 +394,74 @@ def caller_request_locator(client_request_id: str) -> str:
     return f"continuation/requests/{client_request_id}.json"
 
 
+def _runtime_locator_component_redirects(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction) and is_junction():
+        return True
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    attributes = int(getattr(metadata, "st_file_attributes", 0) or 0)
+    reparse_flag = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    return bool(attributes & reparse_flag)
+
+
+def _resolve_runtime_locator(runtime_root: Path, locator: str) -> Path:
+    """Resolve one protocol locator without permitting path redirection.
+
+    Safe-locator schemas are only the first layer.  Durable protocol reads and
+    writes must also reject filesystem aliases that can redirect a syntactically
+    valid task-local locator outside the runtime root.
+    """
+
+    if not isinstance(locator, str) or not locator or "\\" in locator:
+        raise ContinuationRequestInvalid("caller-request locator is not a safe relative path")
+    segments = locator.split("/")
+    if any(not segment or segment in {".", ".."} for segment in segments):
+        raise ContinuationRequestInvalid("caller-request locator contains an invalid path segment")
+    for segment in segments:
+        if ":" in segment or segment.endswith((" ", ".")):
+            raise ContinuationRequestInvalid("caller-request locator contains a Windows-unsafe path segment")
+        basename = segment.split(".", 1)[0].upper()
+        if basename in _WINDOWS_RESERVED_BASENAMES:
+            raise ContinuationRequestInvalid("caller-request locator contains a reserved path segment")
+
+    root = Path(os.path.abspath(os.fspath(runtime_root)))
+    candidate = root.joinpath(*segments)
+    try:
+        if _runtime_locator_component_redirects(root):
+            raise ContinuationRequestInvalid(
+                "caller-request runtime root cannot be a symbolic link, junction, or reparse point",
+                path=root,
+            )
+        current = root
+        for segment in segments:
+            current = current / segment
+            if _runtime_locator_component_redirects(current):
+                raise ContinuationRequestInvalid(
+                    "caller-request locator cannot traverse a symbolic link, junction, or reparse point",
+                    path=current,
+                )
+        resolved_root = root.resolve(strict=True)
+        resolved_candidate = candidate.resolve(strict=False)
+    except ContinuationRequestInvalid:
+        raise
+    except OSError as exc:
+        raise ContinuationRequestInvalid(
+            "caller-request locator cannot be validated",
+            path=candidate,
+        ) from exc
+    if resolved_candidate != resolved_root and not resolved_candidate.is_relative_to(resolved_root):
+        raise ContinuationRequestInvalid(
+            "caller-request locator resolves outside the runtime root",
+            path=candidate,
+        )
+    return candidate
+
+
 def build_caller_request_envelope(
     payload: Mapping[str, Any],
     *,
@@ -548,7 +617,7 @@ def bind_caller_request_envelope(
     """
 
     incoming = build_caller_request_envelope(payload, persisted_at=persisted_at)
-    path = Path(runtime_root) / incoming["request_file_locator"]
+    path = _resolve_runtime_locator(runtime_root, incoming["request_file_locator"])
     try:
         existing_bytes = path.read_bytes()
     except FileNotFoundError:
