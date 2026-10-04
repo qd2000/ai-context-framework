@@ -912,6 +912,134 @@ class ContinuationExecutionTests(unittest.TestCase):
         ):
             continuation_transaction.control_v2_record_digest(control)
 
+    def test_protocol_v2_request_and_candidate_digests_use_frozen_fields(self) -> None:
+        payload = {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": "a" * 40,
+            "mode": "handoff",
+            "checkpoint": {
+                "status": "running",
+                "stage": "phase-b",
+                "next_action": "continue",
+                "completed": [],
+                "constraints": [],
+                "supersede_constraints": [],
+                "evidence_refs": [],
+                "open_questions": [],
+                "resolve_open_questions": [],
+                "plan_refs": [],
+                "verification": [],
+            },
+        }
+        self.assertEqual(
+            continuation_transaction.canonical_domain_digest(
+                continuation_transaction.FINALIZE_REQUEST_DOMAIN,
+                payload,
+            ),
+            continuation_transaction.request_payload_digest(payload),
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "checkpoint",
+        ):
+            continuation_transaction.request_payload_digest(
+                {key: value for key, value in payload.items() if key != "checkpoint"}
+            )
+
+        marker = {
+            "schema_version": "acf.continuation.candidate-marker.v1",
+            "task_instance_id": "task-instance-1",
+            "operation_id": "operation-1",
+            "transaction_epoch": 3,
+            "package_digest": "package-1",
+            "guard_publication_digest": "guard-publication-1",
+            "marker_digest": "ignored-self",
+            "published_at": "2026-10-04T15:00:00+09:00",
+        }
+        original = continuation_transaction.candidate_marker_digest(marker)
+        self.assertEqual(
+            original,
+            continuation_transaction.candidate_marker_digest(
+                {**marker, "marker_digest": "different", "published_at": "later"}
+            ),
+        )
+        self.assertNotEqual(
+            original,
+            continuation_transaction.candidate_marker_digest(
+                {**marker, "transaction_epoch": 4}
+            ),
+        )
+
+    def test_protocol_v2_package_guard_and_receipt_digests_exclude_only_record_metadata(self) -> None:
+        package = {
+            "schema_version": "acf.continuation.transaction-package.v1",
+            "operation_id": "operation-1",
+            "targets": [],
+            "package_digest": "ignored-self",
+            "published_at": "2026-10-04T15:00:00+09:00",
+        }
+        package_digest = continuation_transaction.transaction_package_digest(package)
+        self.assertEqual(
+            package_digest,
+            continuation_transaction.transaction_package_digest(
+                {**package, "package_digest": "different", "published_at": "later"}
+            ),
+        )
+        self.assertNotEqual(
+            package_digest,
+            continuation_transaction.transaction_package_digest(
+                {**package, "targets": [{"logical_target": "state"}]}
+            ),
+        )
+
+        guard = {
+            "schema_version": "acf.continuation.transaction-guard.v1",
+            "operation_id": "operation-1",
+            "guard_revision": 0,
+            "state": "prepared",
+            "guard_digest": "ignored-self",
+            "updated_at": "2026-10-04T15:00:00+09:00",
+        }
+        guard_digest = continuation_transaction.transaction_guard_digest(guard)
+        self.assertEqual(
+            guard_digest,
+            continuation_transaction.transaction_guard_digest(
+                {**guard, "guard_digest": "different", "updated_at": "later"}
+            ),
+        )
+        self.assertNotEqual(
+            guard_digest,
+            continuation_transaction.transaction_guard_digest(
+                {**guard, "guard_revision": 1}
+            ),
+        )
+
+        receipt = {
+            "schema_version": "acf.continuation.terminal-receipt.v1",
+            "operation_id": "operation-1",
+            "domain_outcome": "owner_authorized_abort",
+            "receipt_digest": "ignored-self",
+            "published_at": "2026-10-04T15:00:00+09:00",
+        }
+        receipt_digest = continuation_transaction.terminal_receipt_digest(receipt)
+        self.assertEqual(
+            receipt_digest,
+            continuation_transaction.terminal_receipt_digest(
+                {**receipt, "receipt_digest": "different", "published_at": "later"}
+            ),
+        )
+        self.assertNotEqual(
+            receipt_digest,
+            continuation_transaction.terminal_receipt_digest(
+                {**receipt, "domain_outcome": "abandoned_before_guard"}
+            ),
+        )
+
     def test_protocol_v2_caller_request_locator_is_task_instance_wide(self) -> None:
         self.assertEqual(
             "continuation/requests/req-1.json",

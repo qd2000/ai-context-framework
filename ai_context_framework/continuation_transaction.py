@@ -51,9 +51,33 @@ class FileSnapshot:
 
 FINALIZE_SCOPE_DOMAIN = "acf.finalize.scope.v1"
 FINALIZE_OPERATION_DOMAIN = "acf.finalize.operation.v1"
+FINALIZE_REQUEST_DOMAIN = "acf.finalize.request.v1"
+CANDIDATE_MARKER_DOMAIN = "acf.finalize.candidate-marker.v1"
+TRANSACTION_PACKAGE_DOMAIN = "acf.finalize.package.v1"
+TRANSACTION_GUARD_DOMAIN = "acf.finalize.guard.v1"
+TERMINAL_RECEIPT_DOMAIN = "acf.finalize.receipt.v1"
 CONTROL_V2_RECORD_DOMAIN = "acf.finalize.control-v2.v1"
 CONFIG_V2_RECORD_DOMAIN = "acf.finalize.config-v2.v1"
 MIGRATION_RECORD_DOMAIN = "acf.finalize.migration.v1"
+REQUEST_PAYLOAD_FIELDS = (
+    "schema_version",
+    "task_instance_id",
+    "task_id",
+    "client_request_id",
+    "lease_id",
+    "generation",
+    "expected_head",
+    "mode",
+    "checkpoint",
+)
+CANDIDATE_MARKER_FIELDS = (
+    "schema_version",
+    "task_instance_id",
+    "operation_id",
+    "transaction_epoch",
+    "package_digest",
+    "guard_publication_digest",
+)
 CONTROL_V2_RECORD_FIELDS = (
     "schema_version",
     "protocol_version",
@@ -209,6 +233,54 @@ def canonical_projection_digest(
     return canonical_domain_digest(domain, canonical_projection(record, fields))
 
 
+def canonical_excluding_digest(
+    domain: str,
+    record: Mapping[str, Any],
+    excluded_fields: Iterable[str],
+) -> str:
+    excluded = set(excluded_fields)
+    return canonical_domain_digest(
+        domain,
+        {key: value for key, value in record.items() if key not in excluded},
+    )
+
+
+def request_payload_digest(payload: Mapping[str, Any]) -> str:
+    return canonical_projection_digest(FINALIZE_REQUEST_DOMAIN, payload, REQUEST_PAYLOAD_FIELDS)
+
+
+def candidate_marker_digest(record: Mapping[str, Any]) -> str:
+    return canonical_projection_digest(
+        CANDIDATE_MARKER_DOMAIN,
+        record,
+        CANDIDATE_MARKER_FIELDS,
+    )
+
+
+def transaction_package_digest(record: Mapping[str, Any]) -> str:
+    return canonical_excluding_digest(
+        TRANSACTION_PACKAGE_DOMAIN,
+        record,
+        ("package_digest", "published_at"),
+    )
+
+
+def transaction_guard_digest(record: Mapping[str, Any]) -> str:
+    return canonical_excluding_digest(
+        TRANSACTION_GUARD_DOMAIN,
+        record,
+        ("guard_digest", "updated_at"),
+    )
+
+
+def terminal_receipt_digest(record: Mapping[str, Any]) -> str:
+    return canonical_excluding_digest(
+        TERMINAL_RECEIPT_DOMAIN,
+        record,
+        ("receipt_digest", "published_at"),
+    )
+
+
 def control_v2_record_digest(record: Mapping[str, Any]) -> str:
     return canonical_projection_digest(CONTROL_V2_RECORD_DOMAIN, record, CONTROL_V2_RECORD_FIELDS)
 
@@ -354,6 +426,8 @@ def restore_paths(snapshots: Iterable[FileSnapshot]) -> None:
 
 
 __all__ = [
+    "CANDIDATE_MARKER_DOMAIN",
+    "CANDIDATE_MARKER_FIELDS",
     "CONFIG_V2_RECORD_DOMAIN",
     "CONFIG_V2_RECORD_FIELDS",
     "CONTROL_V2_RECORD_DOMAIN",
@@ -362,12 +436,19 @@ __all__ = [
     "ContinuationImmutableConflict",
     "ContinuationTransactionError",
     "FINALIZE_OPERATION_DOMAIN",
+    "FINALIZE_REQUEST_DOMAIN",
     "FINALIZE_SCOPE_DOMAIN",
     "FileSnapshot",
     "MIGRATION_RECORD_DOMAIN",
     "MIGRATION_RECORD_FIELDS",
+    "REQUEST_PAYLOAD_FIELDS",
+    "TERMINAL_RECEIPT_DOMAIN",
+    "TRANSACTION_GUARD_DOMAIN",
+    "TRANSACTION_PACKAGE_DOMAIN",
+    "candidate_marker_digest",
     "caller_request_locator",
     "canonical_domain_digest",
+    "canonical_excluding_digest",
     "canonical_json_bytes",
     "canonical_projection",
     "canonical_projection_digest",
@@ -377,6 +458,10 @@ __all__ = [
     "migration_record_digest",
     "operation_id",
     "publish_immutable_bytes",
+    "request_payload_digest",
     "restore_paths",
     "snapshot_paths",
+    "terminal_receipt_digest",
+    "transaction_guard_digest",
+    "transaction_package_digest",
 ]
