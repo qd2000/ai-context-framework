@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -950,6 +951,11 @@ class ContinuationExecutionTests(unittest.TestCase):
             continuation_transaction.request_payload_digest(
                 {key: value for key, value in payload.items() if key != "checkpoint"}
             )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "unexpected",
+        ):
+            continuation_transaction.request_payload_digest({**payload, "unexpected": "field"})
 
         marker = {
             "schema_version": "acf.continuation.candidate-marker.v1",
@@ -1047,6 +1053,117 @@ class ContinuationExecutionTests(unittest.TestCase):
         )
         with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
             continuation_transaction.caller_request_locator("../req")
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.caller_request_locator("req:ads")
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.caller_request_locator("NUL")
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.caller_request_locator("request.")
+
+    def test_protocol_v2_caller_request_envelope_binds_request_id_across_scope_changes(self) -> None:
+        payload = {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "req-1",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": "a" * 40,
+            "mode": "handoff",
+            "checkpoint": {
+                "schema_version": "acf.continuation.checkpoint-payload.v1",
+                "status": "running",
+                "stage": "phase-b",
+                "next_action": "continue",
+                "completed": [],
+                "constraints": [],
+                "supersede_constraints": [],
+                "evidence_refs": [],
+                "open_questions": [],
+                "resolve_open_questions": [],
+                "plan_refs": [],
+                "verification": [],
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            publication, first = continuation_transaction.bind_caller_request_envelope(
+                runtime_root,
+                payload,
+                persisted_at="2026-10-04T16:45:00+09:00",
+            )
+            self.assertEqual("created", publication)
+            self.assertEqual(
+                continuation_transaction.CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION,
+                first["schema_version"],
+            )
+            self.assertEqual(
+                continuation_transaction.canonical_json_bytes(payload),
+                base64.b64decode(first["canonical_request_bytes_b64"]),
+            )
+            locator = continuation_transaction.caller_request_locator("req-1")
+            path = runtime_root / locator
+            original_bytes = path.read_bytes()
+
+            replay, existing = continuation_transaction.bind_caller_request_envelope(
+                runtime_root,
+                payload,
+                persisted_at="2026-10-04T16:46:00+09:00",
+            )
+            self.assertEqual("replayed", replay)
+            self.assertEqual("2026-10-04T16:45:00+09:00", existing["persisted_at"])
+            self.assertEqual(original_bytes, path.read_bytes())
+
+            with self.assertRaises(continuation_transaction.ContinuationIdempotencyConflict):
+                continuation_transaction.bind_caller_request_envelope(
+                    runtime_root,
+                    {**payload, "generation": 8},
+                    persisted_at="2026-10-04T16:47:00+09:00",
+                )
+            self.assertEqual(original_bytes, path.read_bytes())
+
+    def test_protocol_v2_caller_request_corruption_fails_closed_before_replay(self) -> None:
+        payload = {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "req-corrupt",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": "a" * 40,
+            "mode": "handoff",
+            "checkpoint": {
+                "schema_version": "acf.continuation.checkpoint-payload.v1",
+                "status": "running",
+                "stage": None,
+                "next_action": None,
+                "completed": [],
+                "constraints": [],
+                "supersede_constraints": [],
+                "evidence_refs": [],
+                "open_questions": [],
+                "resolve_open_questions": [],
+                "plan_refs": [],
+                "verification": [],
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            envelope = continuation_transaction.build_caller_request_envelope(
+                payload,
+                persisted_at="2026-10-04T16:45:00+09:00",
+            )
+            envelope["request_digest"] = "0" * 64
+            path = runtime_root / continuation_transaction.caller_request_locator("req-corrupt")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(continuation_transaction.canonical_json_bytes(envelope))
+
+            with self.assertRaises(continuation_transaction.ContinuationRequestInvalid):
+                continuation_transaction.bind_caller_request_envelope(
+                    runtime_root,
+                    payload,
+                    persisted_at="2026-10-04T16:46:00+09:00",
+                )
 
     def test_protocol_v2_immutable_publication_replays_and_rejects_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

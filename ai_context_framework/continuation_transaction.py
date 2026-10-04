@@ -13,7 +13,10 @@ reconcile/recovery evidence remains authoritative for abnormal termination.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
+import json
 import os
 import re
 import time
@@ -42,6 +45,22 @@ class ContinuationImmutableConflict(RuntimeError):
         self.path = path
 
 
+class ContinuationRequestInvalid(RuntimeError):
+    """A durable caller-request envelope is malformed or self-inconsistent."""
+
+    def __init__(self, message: str, *, path: Path | None = None) -> None:
+        super().__init__(message)
+        self.path = path
+
+
+class ContinuationIdempotencyConflict(RuntimeError):
+    """A task-instance-wide client request ID is already bound to another request."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"client_request_id is already bound to a different request: {path}")
+        self.path = path
+
+
 @dataclass(frozen=True)
 class FileSnapshot:
     path: Path
@@ -49,6 +68,17 @@ class FileSnapshot:
     content: bytes | None
 
 
+CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION = "acf.continuation.caller-request-envelope.v1"
+CALLER_REQUEST_ENVELOPE_FIELDS = (
+    "schema_version",
+    "payload",
+    "request_digest",
+    "canonical_request_bytes_b64",
+    "finalize_scope_id",
+    "operation_id",
+    "request_file_locator",
+    "persisted_at",
+)
 FINALIZE_SCOPE_DOMAIN = "acf.finalize.scope.v1"
 FINALIZE_OPERATION_DOMAIN = "acf.finalize.operation.v1"
 FINALIZE_REQUEST_DOMAIN = "acf.finalize.request.v1"
@@ -148,7 +178,15 @@ MIGRATION_RECORD_FIELDS = (
     "legacy_binary_manifest_locator",
     "receipt_digest",
 )
-_SAFE_IDENTITY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
+_SAFE_LOCATOR_IDENTITY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$")
+_WINDOWS_RESERVED_BASENAMES = {
+    "AUX",
+    "CON",
+    "NUL",
+    "PRN",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
 
 
 def _canonical_string(value: str) -> str:
@@ -245,7 +283,28 @@ def canonical_excluding_digest(
     )
 
 
+def _require_exact_fields(
+    record: Mapping[str, Any],
+    fields: Iterable[str],
+    *,
+    label: str,
+) -> None:
+    expected = tuple(fields)
+    expected_set = set(expected)
+    missing = [field for field in expected if field not in record]
+    unexpected = [str(field) for field in record if field not in expected_set]
+    if not missing and not unexpected:
+        return
+    details: list[str] = []
+    if missing:
+        details.append("missing: " + ", ".join(missing))
+    if unexpected:
+        details.append("unexpected: " + ", ".join(sorted(unexpected)))
+    raise ContinuationCanonicalJsonError(f"{label} fields are invalid ({'; '.join(details)})")
+
+
 def request_payload_digest(payload: Mapping[str, Any]) -> str:
+    _require_exact_fields(payload, REQUEST_PAYLOAD_FIELDS, label="request payload")
     return canonical_projection_digest(FINALIZE_REQUEST_DOMAIN, payload, REQUEST_PAYLOAD_FIELDS)
 
 
@@ -324,9 +383,211 @@ def operation_id(
 
 
 def caller_request_locator(client_request_id: str) -> str:
-    if _SAFE_IDENTITY_RE.fullmatch(client_request_id) is None:
+    if _SAFE_LOCATOR_IDENTITY_RE.fullmatch(client_request_id) is None:
+        raise ContinuationCanonicalJsonError("client_request_id is not a safe locator identity")
+    if client_request_id.endswith("."):
+        raise ContinuationCanonicalJsonError("client_request_id has a Windows-unsafe trailing dot")
+    basename = client_request_id.split(".", 1)[0].upper()
+    if basename in _WINDOWS_RESERVED_BASENAMES:
         raise ContinuationCanonicalJsonError("client_request_id is not a safe identity")
     return f"continuation/requests/{client_request_id}.json"
+
+
+def build_caller_request_envelope(
+    payload: Mapping[str, Any],
+    *,
+    persisted_at: str,
+) -> dict[str, Any]:
+    """Build the frozen task-instance-wide caller-request binding.
+
+    The caller must already hold the task state lock and supply a normalized,
+    schema-validated handoff payload.  This helper rechecks the exact top-level
+    payload field set and all deterministic request/scope/operation identities
+    before any durable publication.
+    """
+
+    if not isinstance(persisted_at, str) or not persisted_at:
+        raise ContinuationRequestInvalid("caller-request persisted_at must be a non-empty string")
+    payload_copy = dict(payload)
+    try:
+        _require_exact_fields(payload_copy, REQUEST_PAYLOAD_FIELDS, label="request payload")
+        if payload_copy["mode"] != "handoff":
+            raise ContinuationCanonicalJsonError("Protocol v2 caller request mode must be handoff")
+        task_instance_id = payload_copy["task_instance_id"]
+        lease_id = payload_copy["lease_id"]
+        generation = payload_copy["generation"]
+        client_request_id = payload_copy["client_request_id"]
+        if not isinstance(task_instance_id, str) or not task_instance_id:
+            raise ContinuationCanonicalJsonError("task_instance_id must be a non-empty string")
+        if not isinstance(lease_id, str) or not lease_id:
+            raise ContinuationCanonicalJsonError("lease_id must be a non-empty string")
+        if type(generation) is not int or generation < 0:
+            raise ContinuationCanonicalJsonError("generation must be a non-negative integer")
+        if not isinstance(client_request_id, str):
+            raise ContinuationCanonicalJsonError("client_request_id must be a string")
+        request_digest = request_payload_digest(payload_copy)
+        canonical_request_bytes = canonical_json_bytes(payload_copy)
+        scope_id = finalize_scope_id(
+            task_instance_id=task_instance_id,
+            lease_id=lease_id,
+            generation=generation,
+        )
+        deterministic_operation_id = operation_id(
+            task_instance_id=task_instance_id,
+            lease_id=lease_id,
+            generation=generation,
+            client_request_id=client_request_id,
+        )
+        locator = caller_request_locator(client_request_id)
+    except ContinuationCanonicalJsonError as exc:
+        raise ContinuationRequestInvalid(str(exc)) from exc
+    return {
+        "schema_version": CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION,
+        "payload": payload_copy,
+        "request_digest": request_digest,
+        "canonical_request_bytes_b64": base64.b64encode(canonical_request_bytes).decode("ascii"),
+        "finalize_scope_id": scope_id,
+        "operation_id": deterministic_operation_id,
+        "request_file_locator": locator,
+        "persisted_at": persisted_at,
+    }
+
+
+def validate_caller_request_envelope(
+    record: Mapping[str, Any],
+    *,
+    path: Path | None = None,
+) -> dict[str, Any]:
+    """Recompute every durable caller-request identity and reject drift."""
+
+    try:
+        _require_exact_fields(record, CALLER_REQUEST_ENVELOPE_FIELDS, label="caller-request envelope")
+        if record["schema_version"] != CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION:
+            raise ContinuationCanonicalJsonError("caller-request envelope schema_version is invalid")
+        payload = record["payload"]
+        if not isinstance(payload, Mapping):
+            raise ContinuationCanonicalJsonError("caller-request payload must be an object")
+        expected = build_caller_request_envelope(
+            payload,
+            persisted_at=record["persisted_at"],
+        )
+        canonical_request_bytes_b64 = record["canonical_request_bytes_b64"]
+        if not isinstance(canonical_request_bytes_b64, str):
+            raise ContinuationCanonicalJsonError(
+                "canonical_request_bytes_b64 must be an ASCII base64 string"
+            )
+        try:
+            decoded_request = base64.b64decode(
+                canonical_request_bytes_b64.encode("ascii"),
+                validate=True,
+            )
+        except (UnicodeEncodeError, ValueError, binascii.Error) as exc:
+            raise ContinuationCanonicalJsonError(
+                "canonical_request_bytes_b64 is invalid"
+            ) from exc
+        canonical_request_bytes = canonical_json_bytes(dict(payload))
+        if decoded_request != canonical_request_bytes:
+            raise ContinuationCanonicalJsonError(
+                "canonical_request_bytes_b64 does not match payload canonical bytes"
+            )
+        for field in (
+            "request_digest",
+            "canonical_request_bytes_b64",
+            "finalize_scope_id",
+            "operation_id",
+            "request_file_locator",
+        ):
+            if record[field] != expected[field]:
+                raise ContinuationCanonicalJsonError(
+                    f"caller-request envelope {field} is inconsistent"
+                )
+    except (ContinuationCanonicalJsonError, ContinuationRequestInvalid) as exc:
+        if isinstance(exc, ContinuationRequestInvalid):
+            raise
+        raise ContinuationRequestInvalid(str(exc), path=path) from exc
+    return dict(record)
+
+
+def _decode_caller_request_envelope(content: bytes, *, path: Path) -> dict[str, Any]:
+    def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ContinuationRequestInvalid(
+                    f"caller-request envelope contains duplicate key: {key}",
+                    path=path,
+                )
+            result[key] = value
+        return result
+
+    try:
+        decoded = content.decode("utf-8")
+        record = json.loads(decoded, object_pairs_hook=reject_duplicate_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ContinuationRequestInvalid(
+            "caller-request envelope is not valid UTF-8 JSON",
+            path=path,
+        ) from exc
+    if not isinstance(record, Mapping):
+        raise ContinuationRequestInvalid("caller-request envelope must be an object", path=path)
+    return validate_caller_request_envelope(record, path=path)
+
+
+def bind_caller_request_envelope(
+    runtime_root: Path,
+    payload: Mapping[str, Any],
+    *,
+    persisted_at: str,
+) -> tuple[str, dict[str, Any]]:
+    """Create or replay the task-instance-wide request binding.
+
+    A valid existing record with the same canonical request is a replay even
+    when the new attempt carries a later persisted_at.  A valid existing
+    record bound to a different canonical request is an idempotency conflict.
+    Corrupt or self-inconsistent existing bytes fail closed as request-invalid.
+    """
+
+    incoming = build_caller_request_envelope(payload, persisted_at=persisted_at)
+    path = Path(runtime_root) / incoming["request_file_locator"]
+    try:
+        existing_bytes = path.read_bytes()
+    except FileNotFoundError:
+        incoming_bytes = canonical_json_bytes(incoming)
+        try:
+            publication = publish_immutable_bytes(path, incoming_bytes)
+        except ContinuationImmutableConflict:
+            try:
+                existing_bytes = path.read_bytes()
+            except OSError as exc:
+                raise ContinuationRequestInvalid(
+                    "caller-request publication result is indeterminate",
+                    path=path,
+                ) from exc
+        else:
+            return publication, incoming
+    except OSError as exc:
+        raise ContinuationRequestInvalid(
+            "caller-request envelope cannot be read",
+            path=path,
+        ) from exc
+
+    existing = _decode_caller_request_envelope(existing_bytes, path=path)
+    existing_payload = existing["payload"]
+    incoming_payload = incoming["payload"]
+    assert isinstance(existing_payload, Mapping)
+    assert isinstance(incoming_payload, Mapping)
+    same_binding = (
+        existing_payload["task_instance_id"] == incoming_payload["task_instance_id"]
+        and existing_payload["client_request_id"] == incoming_payload["client_request_id"]
+        and existing["request_digest"] == incoming["request_digest"]
+        and existing["canonical_request_bytes_b64"] == incoming["canonical_request_bytes_b64"]
+        and existing["finalize_scope_id"] == incoming["finalize_scope_id"]
+        and existing["operation_id"] == incoming["operation_id"]
+        and existing["request_file_locator"] == incoming["request_file_locator"]
+    )
+    if not same_binding:
+        raise ContinuationIdempotencyConflict(path)
+    return "replayed", existing
 
 
 def _write_all(fd: int, content: bytes) -> None:
@@ -426,6 +687,8 @@ def restore_paths(snapshots: Iterable[FileSnapshot]) -> None:
 
 
 __all__ = [
+    "CALLER_REQUEST_ENVELOPE_FIELDS",
+    "CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION",
     "CANDIDATE_MARKER_DOMAIN",
     "CANDIDATE_MARKER_FIELDS",
     "CONFIG_V2_RECORD_DOMAIN",
@@ -433,8 +696,12 @@ __all__ = [
     "CONTROL_V2_RECORD_DOMAIN",
     "CONTROL_V2_RECORD_FIELDS",
     "ContinuationCanonicalJsonError",
+    "ContinuationIdempotencyConflict",
     "ContinuationImmutableConflict",
+    "ContinuationRequestInvalid",
     "ContinuationTransactionError",
+    "bind_caller_request_envelope",
+    "build_caller_request_envelope",
     "FINALIZE_OPERATION_DOMAIN",
     "FINALIZE_REQUEST_DOMAIN",
     "FINALIZE_SCOPE_DOMAIN",
@@ -464,4 +731,5 @@ __all__ = [
     "terminal_receipt_digest",
     "transaction_guard_digest",
     "transaction_package_digest",
+    "validate_caller_request_envelope",
 ]
