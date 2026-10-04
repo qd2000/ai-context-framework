@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -1284,6 +1285,1118 @@ class ContinuationExecutionTests(unittest.TestCase):
             "revision-0",
         ):
             continuation_transaction.validate_initial_guard_publication(boolean_revision)
+
+    def test_protocol_v2_guard_publication_progression_preserves_frozen_marker_lineage(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-1",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial,
+            published_at="2026-10-04T15:00:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial,
+            updated_at="2026-10-04T15:00:03+09:00",
+        )
+        published = continuation_transaction.advance_guard_publication_to_published(
+            intent,
+            published_guard_digest="a" * 64,
+            updated_at="2026-10-04T15:00:04+09:00",
+        )
+
+        self.assertEqual(("not_attempted", 0), (initial["state"], initial["revision"]))
+        self.assertEqual(("publish_intent", 1), (intent["state"], intent["revision"]))
+        self.assertEqual(("published", 2), (published["state"], published["revision"]))
+        self.assertEqual(1, published["published_guard_revision"])
+        self.assertEqual("a" * 64, published["published_guard_digest"])
+        self.assertNotEqual(initial["record_digest"], intent["record_digest"])
+        self.assertNotEqual(intent["record_digest"], published["record_digest"])
+        for record in (initial, intent, published):
+            self.assertEqual(
+                initial["record_digest"],
+                continuation_transaction.initial_guard_publication_digest(record),
+            )
+            self.assertEqual(
+                record,
+                continuation_transaction.validate_candidate_publication_lineage(
+                    package,
+                    marker,
+                    record,
+                ),
+            )
+
+    def test_protocol_v2_guard_publication_progression_rejects_skips_and_boolean_revisions(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-1",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "only from publish_intent revision 1",
+        ):
+            continuation_transaction.advance_guard_publication_to_published(
+                initial,
+                published_guard_digest="a" * 64,
+                updated_at="2026-10-04T15:00:02+09:00",
+            )
+
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial,
+            updated_at="2026-10-04T15:00:02+09:00",
+        )
+        boolean_revision = {**intent, "revision": True}
+        boolean_revision["record_digest"] = continuation_transaction.guard_publication_digest(
+            boolean_revision
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "non-negative integer",
+        ):
+            continuation_transaction.validate_guard_publication_progress_record(boolean_revision)
+
+        published = continuation_transaction.advance_guard_publication_to_published(
+            intent,
+            published_guard_digest="a" * 64,
+            updated_at="2026-10-04T15:00:03+09:00",
+        )
+        boolean_guard_revision = {**published, "published_guard_revision": True}
+        boolean_guard_revision["record_digest"] = continuation_transaction.guard_publication_digest(
+            boolean_guard_revision
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "bind guard revision 1",
+        ):
+            continuation_transaction.validate_guard_publication_progress_record(
+                boolean_guard_revision
+            )
+
+    def test_protocol_v2_candidate_publication_lineage_rejects_identity_and_frozen_digest_drift(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-1",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial,
+            published_at="2026-10-04T15:00:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial,
+            updated_at="2026-10-04T15:00:03+09:00",
+        )
+
+        drifted_publication = {**intent, "package_digest": "b" * 64}
+        drifted_publication["record_digest"] = continuation_transaction.guard_publication_digest(
+            drifted_publication
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "guard publication package_digest does not match",
+        ):
+            continuation_transaction.validate_candidate_publication_lineage(
+                package,
+                marker,
+                drifted_publication,
+            )
+
+        drifted_marker = {**marker, "guard_publication_digest": "c" * 64}
+        drifted_marker["marker_digest"] = continuation_transaction.candidate_marker_digest(
+            drifted_marker
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "frozen initial publication",
+        ):
+            continuation_transaction.validate_candidate_publication_lineage(
+                package,
+                drifted_marker,
+                intent,
+            )
+
+    def test_protocol_v2_initial_guard_proposal_is_content_addressed_and_replayable(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:01:00+09:00",
+        )
+        self.assertEqual("prepared", guard["state"])
+        self.assertEqual("original", guard["active_plan_kind"])
+        self.assertEqual(1, guard["guard_revision"])
+        self.assertFalse(guard["commit_started"])
+        self.assertIsNone(guard["previous_guard_digest"])
+        self.assertEqual(package["original_plan_digest"], guard["active_plan_digest"])
+        self.assertEqual(package["package_digest"], guard["active_package_digest"])
+        locator = continuation_transaction.guard_history_locator(guard)
+        self.assertEqual(
+            f"guard-history/1/{guard['guard_digest']}.json",
+            locator,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            created, published_locator, replay_guard = (
+                continuation_transaction.publish_transaction_guard_proposal(
+                    runtime_root,
+                    guard,
+                )
+            )
+            self.assertEqual("created", created)
+            self.assertEqual(locator, published_locator)
+            self.assertEqual(guard, replay_guard)
+            path = runtime_root / locator
+            self.assertEqual(
+                continuation_transaction.canonical_json_bytes(guard),
+                path.read_bytes(),
+            )
+            replayed, replay_locator, replay_guard = (
+                continuation_transaction.publish_transaction_guard_proposal(
+                    runtime_root,
+                    guard,
+                )
+            )
+            self.assertEqual("replayed", replayed)
+            self.assertEqual(locator, replay_locator)
+            self.assertEqual(guard, replay_guard)
+
+    def test_protocol_v2_initial_guard_rejects_invalid_revision_predecessor_and_commit_state(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:01:00+09:00",
+        )
+
+        bad_previous = {**guard, "previous_guard_digest": "a" * 64}
+        bad_previous["guard_digest"] = continuation_transaction.transaction_guard_digest(
+            bad_previous
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "revision 1 cannot have previous_guard_digest",
+        ):
+            continuation_transaction.validate_transaction_guard(bad_previous)
+
+        bad_commit = {
+            **guard,
+            "commit_started": True,
+            "commit_started_at": "2026-10-04T15:01:01+09:00",
+        }
+        bad_commit["guard_digest"] = continuation_transaction.transaction_guard_digest(
+            bad_commit
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "prepared guard must use original plan before commit starts",
+        ):
+            continuation_transaction.validate_transaction_guard(bad_commit)
+
+        boolean_revision = {**guard, "guard_revision": True}
+        boolean_revision["guard_digest"] = continuation_transaction.transaction_guard_digest(
+            boolean_revision
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "non-negative integer",
+        ):
+            continuation_transaction.validate_transaction_guard(boolean_revision)
+
+    def test_protocol_v2_lookup_authority_guard_create_progression_is_monotonic(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:00:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:00:03+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:00:04+09:00",
+        )
+        authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:00:05+09:00",
+        )
+        publishing = continuation_transaction.build_initial_guard_lookup_pending(
+            authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator="guard.json",
+            updated_at="2026-10-04T15:00:06+09:00",
+        )
+        self.assertEqual("publishing", publishing["state"])
+        self.assertEqual(1, publishing["authority_revision"])
+        self.assertEqual(2, publishing["record_revision"])
+        self.assertEqual(
+            {
+                "operation_id": package["operation_id"],
+                "namespace": "guard",
+                "action": "create",
+                "record_locator": "guard.json",
+                "expected_record_digest": None,
+                "new_record_digest": guard["guard_digest"],
+                "staged_record_locator": continuation_transaction.guard_history_locator(guard),
+            },
+            publishing["pending"],
+        )
+
+        completed = continuation_transaction.complete_lookup_authority_publication(
+            publishing,
+            updated_at="2026-10-04T15:00:07+09:00",
+        )
+        self.assertEqual("clean", completed["state"])
+        self.assertIsNone(completed["pending"])
+        self.assertEqual(1, completed["authority_revision"])
+        self.assertEqual(3, completed["record_revision"])
+        self.assertNotEqual(authority["record_digest"], publishing["record_digest"])
+        self.assertNotEqual(publishing["record_digest"], completed["record_digest"])
+
+    def test_protocol_v2_initial_guard_lookup_pending_requires_publish_intent_and_exact_lineage(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:00:02+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:00:03+09:00",
+        )
+        authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:00:04+09:00",
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "publish_intent revision 1",
+        ):
+            continuation_transaction.build_initial_guard_lookup_pending(
+                authority,
+                package,
+                marker,
+                initial_publication,
+                guard,
+                live_guard_locator="guard.json",
+                updated_at="2026-10-04T15:00:05+09:00",
+            )
+
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:00:05+09:00",
+        )
+        wrong_guard = {**guard, "active_plan_digest": "a" * 64}
+        wrong_guard["guard_digest"] = continuation_transaction.transaction_guard_digest(
+            wrong_guard
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "active_plan_digest does not match",
+        ):
+            continuation_transaction.build_initial_guard_lookup_pending(
+                authority,
+                package,
+                marker,
+                intent,
+                wrong_guard,
+                live_guard_locator="guard.json",
+                updated_at="2026-10-04T15:00:06+09:00",
+            )
+
+    def test_protocol_v2_initial_guard_publication_durable_sequence_is_replay_safe(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:10:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:10:02+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:10:03+09:00",
+        )
+        initial_authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:10:04+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            self.assertEqual(
+                "created",
+                continuation_transaction.initialize_guard_publication_record(
+                    operation_root,
+                    initial_publication,
+                ),
+            )
+            self.assertEqual(
+                "created",
+                continuation_transaction.initialize_lookup_authority_record(
+                    runtime_root,
+                    initial_authority,
+                ),
+            )
+            proposal_state, proposal_locator, _ = (
+                continuation_transaction.publish_transaction_guard_proposal(
+                    operation_root,
+                    guard,
+                )
+            )
+            self.assertEqual("created", proposal_state)
+            self.assertEqual(
+                continuation_transaction.guard_history_locator(guard),
+                proposal_locator,
+            )
+
+            intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+                initial_publication,
+                updated_at="2026-10-04T15:10:05+09:00",
+            )
+            self.assertEqual(
+                "updated",
+                continuation_transaction.persist_guard_publication_cas(
+                    operation_root,
+                    initial_publication,
+                    intent,
+                ),
+            )
+            publishing_authority = continuation_transaction.build_initial_guard_lookup_pending(
+                initial_authority,
+                package,
+                marker,
+                intent,
+                guard,
+                live_guard_locator="guard.json",
+                updated_at="2026-10-04T15:10:06+09:00",
+            )
+            self.assertEqual(
+                "updated",
+                continuation_transaction.persist_lookup_authority_cas(
+                    runtime_root,
+                    initial_authority,
+                    publishing_authority,
+                ),
+            )
+            self.assertEqual(
+                "created",
+                continuation_transaction.publish_live_guard_from_lookup_pending(
+                    runtime_root,
+                    operation_root,
+                    publishing_authority,
+                    guard,
+                ),
+            )
+            self.assertEqual(
+                continuation_transaction.canonical_json_bytes(guard),
+                (runtime_root / "guard.json").read_bytes(),
+            )
+
+            clean_authority = continuation_transaction.complete_lookup_authority_publication(
+                publishing_authority,
+                updated_at="2026-10-04T15:10:07+09:00",
+            )
+            self.assertEqual(
+                "updated",
+                continuation_transaction.persist_lookup_authority_cas(
+                    runtime_root,
+                    publishing_authority,
+                    clean_authority,
+                ),
+            )
+            published = continuation_transaction.advance_guard_publication_to_published(
+                intent,
+                published_guard_digest=guard["guard_digest"],
+                updated_at="2026-10-04T15:10:08+09:00",
+            )
+            self.assertEqual(
+                "updated",
+                continuation_transaction.persist_guard_publication_cas(
+                    operation_root,
+                    intent,
+                    published,
+                ),
+            )
+
+            self.assertEqual(
+                continuation_transaction.canonical_json_bytes(clean_authority),
+                (runtime_root / "lookup-authority.json").read_bytes(),
+            )
+            self.assertEqual(
+                continuation_transaction.canonical_json_bytes(published),
+                (operation_root / "guard-publication.json").read_bytes(),
+            )
+            self.assertEqual(
+                "replayed",
+                continuation_transaction.persist_guard_publication_cas(
+                    operation_root,
+                    intent,
+                    published,
+                ),
+            )
+            self.assertEqual(
+                "replayed",
+                continuation_transaction.publish_live_guard_from_lookup_pending(
+                    runtime_root,
+                    operation_root,
+                    publishing_authority,
+                    guard,
+                ),
+            )
+
+    def test_protocol_v2_live_guard_publish_requires_exact_staged_proposal_and_cas_predecessor(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:11:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:11:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:11:03+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:11:04+09:00",
+        )
+        initial_authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:11:05+09:00",
+        )
+        publishing_authority = continuation_transaction.build_initial_guard_lookup_pending(
+            initial_authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator="guard.json",
+            updated_at="2026-10-04T15:11:06+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            continuation_transaction.initialize_lookup_authority_record(
+                runtime_root,
+                initial_authority,
+            )
+            continuation_transaction.persist_lookup_authority_cas(
+                runtime_root,
+                initial_authority,
+                publishing_authority,
+            )
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.publish_live_guard_from_lookup_pending(
+                    runtime_root,
+                    operation_root,
+                    publishing_authority,
+                    guard,
+                )
+            self.assertFalse((runtime_root / "guard.json").exists())
+
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                guard,
+            )
+            clean_authority = continuation_transaction.complete_lookup_authority_publication(
+                publishing_authority,
+                updated_at="2026-10-04T15:11:07+09:00",
+            )
+            continuation_transaction.persist_lookup_authority_cas(
+                runtime_root,
+                publishing_authority,
+                clean_authority,
+            )
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.persist_lookup_authority_cas(
+                    runtime_root,
+                    initial_authority,
+                    publishing_authority,
+                )
+
+    def test_protocol_v2_initial_guard_branch1_persists_only_exact_gated_pending(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:12:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:12:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:12:03+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:12:04+09:00",
+        )
+        initial_authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:12:05+09:00",
+        )
+        publishing_authority = continuation_transaction.build_initial_guard_lookup_pending(
+            initial_authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator="guard.json",
+            updated_at="2026-10-04T15:12:06+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            continuation_transaction.initialize_guard_publication_record(
+                operation_root,
+                initial_publication,
+            )
+            continuation_transaction.persist_guard_publication_cas(
+                operation_root,
+                initial_publication,
+                intent,
+            )
+            continuation_transaction.initialize_lookup_authority_record(
+                runtime_root,
+                initial_authority,
+            )
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                guard,
+            )
+            self.assertEqual(
+                "updated",
+                continuation_transaction.persist_initial_guard_pending_after_fresh_gates(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    initial_authority,
+                    publishing_authority,
+                    live_guard_locator="guard.json",
+                ),
+            )
+            self.assertEqual(
+                "replayed",
+                continuation_transaction.persist_initial_guard_pending_after_fresh_gates(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    initial_authority,
+                    publishing_authority,
+                    live_guard_locator="guard.json",
+                ),
+            )
+
+            (runtime_root / "state.json").write_bytes(b"third-state")
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.persist_initial_guard_pending_after_fresh_gates(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    initial_authority,
+                    publishing_authority,
+                    live_guard_locator="guard.json",
+                )
+            (runtime_root / "state.json").unlink()
+
+            wrong_successor = {
+                **publishing_authority,
+                "pending": {
+                    **publishing_authority["pending"],
+                    "new_record_digest": "f" * 64,
+                },
+            }
+            wrong_successor["record_digest"] = (
+                continuation_transaction.lookup_authority_record_digest(wrong_successor)
+            )
+            with self.assertRaisesRegex(
+                continuation_transaction.ContinuationCanonicalJsonError,
+                "exact initial guard successor",
+            ):
+                continuation_transaction.persist_initial_guard_pending_after_fresh_gates(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    initial_authority,
+                    wrong_successor,
+                    live_guard_locator="guard.json",
+                )
+
+    def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:13:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:13:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:13:03+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:13:04+09:00",
+        )
+        initial_authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:13:05+09:00",
+        )
+        publishing_authority = continuation_transaction.build_initial_guard_lookup_pending(
+            initial_authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator="guard.json",
+            updated_at="2026-10-04T15:13:06+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            continuation_transaction.initialize_guard_publication_record(
+                operation_root,
+                initial_publication,
+            )
+            continuation_transaction.persist_guard_publication_cas(
+                operation_root,
+                initial_publication,
+                intent,
+            )
+            continuation_transaction.initialize_lookup_authority_record(
+                runtime_root,
+                initial_authority,
+            )
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                guard,
+            )
+            continuation_transaction.persist_lookup_authority_cas(
+                runtime_root,
+                initial_authority,
+                publishing_authority,
+            )
+
+            live_result, lookup_result, clean_authority = (
+                continuation_transaction.resume_initial_guard_lookup_publication(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    publishing_authority,
+                    live_guard_locator="guard.json",
+                    completed_at="2026-10-04T15:13:07+09:00",
+                )
+            )
+            self.assertEqual(("created", "updated"), (live_result, lookup_result))
+            replay_live, replay_lookup, replay_clean = (
+                continuation_transaction.resume_initial_guard_lookup_publication(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    publishing_authority,
+                    live_guard_locator="guard.json",
+                    completed_at="2026-10-04T15:13:09+09:00",
+                )
+            )
+            self.assertEqual(("replayed", "replayed"), (replay_live, replay_lookup))
+            self.assertEqual(clean_authority, replay_clean)
+            self.assertEqual("2026-10-04T15:13:07+09:00", replay_clean["updated_at"])
+
+            publication_result, published = (
+                continuation_transaction.complete_initial_guard_publication_after_fresh_proof(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    clean_authority,
+                    live_guard_locator="guard.json",
+                    updated_at="2026-10-04T15:13:08+09:00",
+                )
+            )
+            self.assertEqual("updated", publication_result)
+            replay_result, replay_published = (
+                continuation_transaction.complete_initial_guard_publication_after_fresh_proof(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    clean_authority,
+                    live_guard_locator="guard.json",
+                    updated_at="2026-10-04T15:13:10+09:00",
+                )
+            )
+            self.assertEqual("replayed", replay_result)
+            self.assertEqual(published, replay_published)
+            self.assertEqual("2026-10-04T15:13:08+09:00", replay_published["updated_at"])
+
+            fresh_replay_result, fresh_replay_published = (
+                continuation_transaction.complete_initial_guard_publication_after_fresh_proof(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    published,
+                    guard,
+                    clean_authority,
+                    live_guard_locator="guard.json",
+                    updated_at="2026-10-04T15:13:11+09:00",
+                )
+            )
+            self.assertEqual("replayed", fresh_replay_result)
+            self.assertEqual(published, fresh_replay_published)
+
+    def test_protocol_v2_initial_guard_branch2_rechecks_publication_fence_before_live_write(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:14:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:14:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:14:03+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:14:04+09:00",
+        )
+        initial_authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:14:05+09:00",
+        )
+        publishing_authority = continuation_transaction.build_initial_guard_lookup_pending(
+            initial_authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator="guard.json",
+            updated_at="2026-10-04T15:14:06+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            continuation_transaction.initialize_guard_publication_record(
+                operation_root,
+                initial_publication,
+            )
+            continuation_transaction.persist_guard_publication_cas(
+                operation_root,
+                initial_publication,
+                intent,
+            )
+            continuation_transaction.initialize_lookup_authority_record(
+                runtime_root,
+                initial_authority,
+            )
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                guard,
+            )
+            continuation_transaction.persist_lookup_authority_cas(
+                runtime_root,
+                initial_authority,
+                publishing_authority,
+            )
+
+            stale_successor = continuation_transaction.advance_guard_publication_to_published(
+                intent,
+                published_guard_digest=guard["guard_digest"],
+                updated_at="2026-10-04T15:14:07+09:00",
+            )
+            continuation_transaction.persist_guard_publication_cas(
+                operation_root,
+                intent,
+                stale_successor,
+            )
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.resume_initial_guard_lookup_publication(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    publishing_authority,
+                    live_guard_locator="guard.json",
+                    completed_at="2026-10-04T15:14:08+09:00",
+                )
+            self.assertFalse((runtime_root / "guard.json").exists())
+
+    def test_protocol_v2_initial_guard_branch2_rechecks_lookup_authority_before_live_write(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:15:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:15:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:15:03+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:15:04+09:00",
+        )
+        initial_authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:15:05+09:00",
+        )
+        publishing_authority = continuation_transaction.build_initial_guard_lookup_pending(
+            initial_authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator="guard.json",
+            updated_at="2026-10-04T15:15:06+09:00",
+        )
+        stale_clean = continuation_transaction.complete_lookup_authority_publication(
+            publishing_authority,
+            updated_at="2026-10-04T15:15:07+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            continuation_transaction.initialize_guard_publication_record(
+                operation_root,
+                initial_publication,
+            )
+            continuation_transaction.persist_guard_publication_cas(
+                operation_root,
+                initial_publication,
+                intent,
+            )
+            continuation_transaction.initialize_lookup_authority_record(
+                runtime_root,
+                initial_authority,
+            )
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                guard,
+            )
+            continuation_transaction.persist_lookup_authority_cas(
+                runtime_root,
+                initial_authority,
+                publishing_authority,
+            )
+            continuation_transaction.persist_lookup_authority_cas(
+                runtime_root,
+                publishing_authority,
+                stale_clean,
+            )
+
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.resume_initial_guard_lookup_publication(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    publishing_authority,
+                    live_guard_locator="guard.json",
+                    completed_at="2026-10-04T15:15:08+09:00",
+                )
+            self.assertFalse((runtime_root / "guard.json").exists())
+
+    def test_protocol_v2_all_before_verifier_reopens_all_six_targets(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+
+            self.assertEqual(
+                (
+                    "state.json",
+                    "rounds.json",
+                    "workspace.json",
+                    "last_run.json",
+                    "coordination.json",
+                    "lease.json",
+                ),
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    package,
+                ),
+            )
+
+            (runtime_root / "state.json").write_bytes(b"third-state")
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    package,
+                )
+
+    def test_protocol_v2_all_before_verifier_requires_exact_immutable_before_blob(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        before_bytes = b'{"status":"running"}\n'
+        target = dict(package["targets"][0])
+        target.update(
+            {
+                "before_state": "present",
+                "before_digest": continuation_transaction.workspace_content_digest(
+                    before_bytes
+                ),
+                "before_blob_locator": "blobs/before-state.json",
+            }
+        )
+        package["targets"] = [target, *package["targets"][1:]]
+        package["package_digest"] = continuation_transaction.transaction_package_digest(package)
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            blob_path = operation_root / "blobs" / "before-state.json"
+            blob_path.parent.mkdir(parents=True)
+            blob_path.write_bytes(before_bytes)
+            (runtime_root / "state.json").write_bytes(before_bytes)
+
+            verified = continuation_transaction.verify_transaction_targets_all_before(
+                runtime_root,
+                operation_root,
+                package,
+            )
+            self.assertEqual("state.json", verified[0])
+
+            raw_target = {
+                **target,
+                "before_digest": hashlib.sha256(before_bytes).hexdigest(),
+            }
+            raw_package = {
+                **package,
+                "targets": [raw_target, *package["targets"][1:]],
+            }
+            raw_package["package_digest"] = (
+                continuation_transaction.transaction_package_digest(raw_package)
+            )
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    raw_package,
+                )
+
+            (runtime_root / "state.json").write_bytes(b'{"status":"third"}\n')
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    package,
+                )
+
+            (runtime_root / "state.json").write_bytes(before_bytes)
+            blob_path.write_bytes(b"corrupt")
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    package,
+                )
 
     def test_protocol_v2_caller_request_locator_is_task_instance_wide(self) -> None:
         self.assertEqual(

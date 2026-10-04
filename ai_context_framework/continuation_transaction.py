@@ -47,6 +47,14 @@ class ContinuationImmutableConflict(RuntimeError):
         self.path = path
 
 
+class ContinuationCasConflict(RuntimeError):
+    """A mutable Protocol v2 record no longer matches the expected CAS bytes."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"continuation CAS precondition does not match current bytes: {path}")
+        self.path = path
+
+
 class ContinuationRequestInvalid(RuntimeError):
     """A durable caller-request envelope is malformed or self-inconsistent."""
 
@@ -91,6 +99,7 @@ TERMINAL_RECEIPT_DOMAIN = "acf.finalize.receipt.v1"
 CONTROL_V2_RECORD_DOMAIN = "acf.finalize.control-v2.v1"
 CONFIG_V2_RECORD_DOMAIN = "acf.finalize.config-v2.v1"
 MIGRATION_RECORD_DOMAIN = "acf.finalize.migration.v1"
+WORKSPACE_CONTENT_DOMAIN = "acf.finalize.workspace-content.v1"
 REQUEST_PAYLOAD_FIELDS = (
     "schema_version",
     "task_instance_id",
@@ -158,6 +167,65 @@ GUARD_PUBLICATION_DIGEST_FIELDS = (
 GUARD_PUBLICATION_RECORD_FIELDS = GUARD_PUBLICATION_DIGEST_FIELDS + (
     "record_digest",
     "updated_at",
+)
+TRANSACTION_GUARD_SCHEMA_VERSION = "acf.continuation.transaction-guard.v1"
+TRANSACTION_GUARD_RECORD_FIELDS = (
+    "schema_version",
+    "operation_id",
+    "finalize_scope_id",
+    "client_request_id",
+    "lease_id",
+    "generation",
+    "transaction_epoch",
+    "guard_revision",
+    "guard_digest",
+    "state",
+    "active_plan_kind",
+    "active_plan_digest",
+    "resolution_id",
+    "commit_started",
+    "commit_started_at",
+    "updated_at",
+    "active_package_digest",
+    "consumed_reauthorization_digest",
+    "previous_guard_digest",
+)
+TRANSACTION_GUARD_STATES = frozenset(
+    {
+        "prepared",
+        "committing",
+        "needs_recovery",
+        "needs_workspace_review",
+        "resolution_candidate",
+        "resolution_prepared",
+        "resolution_committing",
+        "needs_review",
+    }
+)
+LOOKUP_AUTHORITY_SCHEMA_VERSION = "acf.continuation.lookup-authority.v1"
+LOOKUP_AUTHORITY_DOMAIN = "acf.finalize.lookup-authority.v1"
+LOOKUP_AUTHORITY_DIGEST_FIELDS = (
+    "schema_version",
+    "task_instance_id",
+    "authority_epoch",
+    "authority_revision",
+    "record_revision",
+    "state",
+    "pending",
+    "last_guard_cancellation",
+)
+LOOKUP_AUTHORITY_RECORD_FIELDS = LOOKUP_AUTHORITY_DIGEST_FIELDS + (
+    "record_digest",
+    "updated_at",
+)
+LOOKUP_PENDING_FIELDS = (
+    "operation_id",
+    "namespace",
+    "action",
+    "record_locator",
+    "expected_record_digest",
+    "new_record_digest",
+    "staged_record_locator",
 )
 TRANSACTION_PACKAGE_SCHEMA_VERSION = "acf.continuation.transaction-package.v1"
 TRANSACTION_PACKAGE_FIELDS = (
@@ -463,6 +531,16 @@ def canonical_domain_digest(domain: str, value: Any) -> str:
     return hashlib.sha256(domain_bytes + b"\x00" + canonical_json_bytes(value)).hexdigest()
 
 
+def workspace_content_digest(content: bytes) -> str:
+    """Hash exact workspace bytes using the frozen Protocol v2 file-content domain."""
+
+    if not isinstance(content, bytes):
+        raise ContinuationCanonicalJsonError("workspace content digest requires exact bytes")
+    return hashlib.sha256(
+        WORKSPACE_CONTENT_DOMAIN.encode("ascii") + b"\x00" + content
+    ).hexdigest()
+
+
 def canonical_projection(record: Mapping[str, Any], fields: Iterable[str]) -> dict[str, Any]:
     projection: dict[str, Any] = {}
     missing: list[str] = []
@@ -743,8 +821,10 @@ def build_initial_guard_publication(
     return record
 
 
-def validate_initial_guard_publication(record: Mapping[str, Any]) -> dict[str, Any]:
-    """Validate the exact revision-0 publication proof bound into a candidate marker."""
+def validate_guard_publication_progress_record(
+    record: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate the normal non-cancelled guard-publication progression."""
 
     if not isinstance(record, Mapping):
         raise ContinuationCanonicalJsonError("guard publication must be an object")
@@ -755,24 +835,140 @@ def validate_initial_guard_publication(record: Mapping[str, Any]) -> dict[str, A
     _require_safe_identity(record["operation_id"], label="operation_id")
     _require_safe_identity(record["transaction_epoch"], label="transaction_epoch")
     _require_digest(record["package_digest"], label="package_digest")
+    revision = _require_non_negative_integer(record["revision"], label="guard publication revision")
+    state = record["state"]
+    if state == "not_attempted":
+        if revision != 0:
+            raise ContinuationCanonicalJsonError(
+                "not_attempted guard publication must have revision 0"
+            )
+        if record["published_guard_revision"] is not None or record["published_guard_digest"] is not None:
+            raise ContinuationCanonicalJsonError(
+                "not_attempted guard publication cannot already bind a guard"
+            )
+    elif state == "publish_intent":
+        if revision != 1:
+            raise ContinuationCanonicalJsonError(
+                "publish_intent guard publication must have revision 1"
+            )
+        if record["published_guard_revision"] is not None or record["published_guard_digest"] is not None:
+            raise ContinuationCanonicalJsonError(
+                "publish_intent guard publication cannot already bind a guard"
+            )
+    elif state == "published":
+        if revision != 2:
+            raise ContinuationCanonicalJsonError(
+                "published guard publication must have revision 2"
+            )
+        if type(record["published_guard_revision"]) is not int or record["published_guard_revision"] != 1:
+            raise ContinuationCanonicalJsonError(
+                "published guard publication must bind guard revision 1"
+            )
+        _require_digest(record["published_guard_digest"], label="published_guard_digest")
+    elif state == "cancelled":
+        raise ContinuationCanonicalJsonError(
+            "cancelled guard publication requires the external cancellation contract"
+        )
+    else:
+        raise ContinuationCanonicalJsonError("guard publication state is invalid")
+    if record["initial_guard_cancellation"] is not None:
+        raise ContinuationCanonicalJsonError(
+            "non-cancelled guard publication cannot carry initial_guard_cancellation"
+        )
+    _require_digest(record["record_digest"], label="guard publication record_digest")
+    _require_timestamp(record["updated_at"], label="guard publication updated_at")
+    if record["record_digest"] != guard_publication_digest(record):
+        raise ContinuationCanonicalJsonError(
+            "guard publication record_digest does not match content"
+        )
+    return dict(record)
+
+
+def validate_initial_guard_publication(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the exact revision-0 publication proof bound into a candidate marker."""
+
     if (
-        record["state"] != "not_attempted"
-        or type(record["revision"]) is not int
-        or record["revision"] != 0
+        isinstance(record, Mapping)
+        and (
+            record.get("state") != "not_attempted"
+            or type(record.get("revision")) is not int
+            or record.get("revision") != 0
+        )
     ):
         raise ContinuationCanonicalJsonError(
             "candidate marker requires the initial not_attempted revision-0 publication proof"
         )
-    if record["published_guard_revision"] is not None or record["published_guard_digest"] is not None:
-        raise ContinuationCanonicalJsonError("initial guard publication cannot already bind a guard")
-    if record["initial_guard_cancellation"] is not None:
-        raise ContinuationCanonicalJsonError("initial guard publication cannot already be cancelled")
-    _require_digest(record["record_digest"], label="guard publication record_digest")
-    _require_timestamp(record["updated_at"], label="guard publication updated_at")
-    expected_digest = guard_publication_digest(record)
-    if record["record_digest"] != expected_digest:
-        raise ContinuationCanonicalJsonError("guard publication record_digest does not match content")
-    return dict(record)
+    return validate_guard_publication_progress_record(record)
+
+
+def advance_guard_publication_to_publish_intent(
+    record: Mapping[str, Any],
+    *,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Advance revision 0 to the durable first-guard publication intent."""
+
+    current = validate_initial_guard_publication(record)
+    _require_timestamp(updated_at, label="guard publication updated_at")
+    advanced = {
+        **current,
+        "state": "publish_intent",
+        "revision": 1,
+        "published_guard_revision": None,
+        "published_guard_digest": None,
+        "initial_guard_cancellation": None,
+        "updated_at": updated_at,
+    }
+    advanced["record_digest"] = guard_publication_digest(advanced)
+    return validate_guard_publication_progress_record(advanced)
+
+
+def advance_guard_publication_to_published(
+    record: Mapping[str, Any],
+    *,
+    published_guard_digest: str,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Bind the first durable live guard after publish-intent is durable."""
+
+    current = validate_guard_publication_progress_record(record)
+    if current["state"] != "publish_intent" or current["revision"] != 1:
+        raise ContinuationCanonicalJsonError(
+            "guard publication can become published only from publish_intent revision 1"
+        )
+    _require_digest(published_guard_digest, label="published_guard_digest")
+    _require_timestamp(updated_at, label="guard publication updated_at")
+    advanced = {
+        **current,
+        "state": "published",
+        "revision": 2,
+        "published_guard_revision": 1,
+        "published_guard_digest": published_guard_digest,
+        "initial_guard_cancellation": None,
+        "updated_at": updated_at,
+    }
+    advanced["record_digest"] = guard_publication_digest(advanced)
+    return validate_guard_publication_progress_record(advanced)
+
+
+def initial_guard_publication_digest(record: Mapping[str, Any]) -> str:
+    """Reconstruct the frozen revision-0 digest from a later publication state."""
+
+    current = validate_guard_publication_progress_record(record)
+    return guard_publication_digest(
+        {
+            "schema_version": current["schema_version"],
+            "task_instance_id": current["task_instance_id"],
+            "operation_id": current["operation_id"],
+            "transaction_epoch": current["transaction_epoch"],
+            "package_digest": current["package_digest"],
+            "state": "not_attempted",
+            "revision": 0,
+            "published_guard_revision": None,
+            "published_guard_digest": None,
+            "initial_guard_cancellation": None,
+        }
+    )
 
 
 def build_candidate_marker(
@@ -820,6 +1016,1036 @@ def validate_candidate_marker(record: Mapping[str, Any]) -> dict[str, Any]:
     if record["marker_digest"] != candidate_marker_digest(record):
         raise ContinuationCanonicalJsonError("candidate marker marker_digest does not match content")
     return dict(record)
+
+
+def validate_candidate_publication_lineage(
+    package: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    current_publication: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate candidate identity plus frozen and current publication lineage."""
+
+    package = validate_transaction_package(package)
+    marker = validate_candidate_marker(marker)
+    publication = validate_guard_publication_progress_record(current_publication)
+    for field in ("task_instance_id", "operation_id", "transaction_epoch", "package_digest"):
+        if marker[field] != package[field]:
+            raise ContinuationCanonicalJsonError(
+                f"candidate marker {field} does not match transaction package"
+            )
+        if publication[field] != package[field]:
+            raise ContinuationCanonicalJsonError(
+                f"guard publication {field} does not match transaction package"
+            )
+    if marker["guard_publication_digest"] != initial_guard_publication_digest(publication):
+        raise ContinuationCanonicalJsonError(
+            "candidate marker guard_publication_digest does not match frozen initial publication"
+        )
+    return publication
+
+
+def validate_transaction_guard(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the frozen transaction-guard schema and digest invariants."""
+
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("transaction guard must be an object")
+    _require_exact_fields(record, TRANSACTION_GUARD_RECORD_FIELDS, label="transaction guard")
+    if record["schema_version"] != TRANSACTION_GUARD_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("transaction guard schema_version is invalid")
+    for field in (
+        "operation_id",
+        "finalize_scope_id",
+        "client_request_id",
+        "lease_id",
+        "transaction_epoch",
+    ):
+        _require_safe_identity(record[field], label=field)
+    _require_non_negative_integer(record["generation"], label="generation")
+    revision = _require_non_negative_integer(record["guard_revision"], label="guard_revision")
+    if revision < 1:
+        raise ContinuationCanonicalJsonError("guard_revision must be at least 1")
+    _require_digest(record["guard_digest"], label="guard_digest")
+    state = record["state"]
+    if state not in TRANSACTION_GUARD_STATES:
+        raise ContinuationCanonicalJsonError("transaction guard state is invalid")
+    active_plan_kind = record["active_plan_kind"]
+    if active_plan_kind not in {"original", "resolution"}:
+        raise ContinuationCanonicalJsonError("transaction guard active_plan_kind is invalid")
+    _require_digest(record["active_plan_digest"], label="active_plan_digest")
+    _require_digest(record["active_package_digest"], label="active_package_digest")
+    resolution_id = record["resolution_id"]
+    if active_plan_kind == "original":
+        if resolution_id is not None:
+            raise ContinuationCanonicalJsonError("original transaction guard cannot carry resolution_id")
+        if record["consumed_reauthorization_digest"] is not None:
+            raise ContinuationCanonicalJsonError(
+                "original transaction guard cannot carry consumed_reauthorization_digest"
+            )
+    else:
+        _require_identity(resolution_id, label="resolution_id")
+        if record["consumed_reauthorization_digest"] is not None:
+            _require_digest(
+                record["consumed_reauthorization_digest"],
+                label="consumed_reauthorization_digest",
+            )
+    commit_started = record["commit_started"]
+    if type(commit_started) is not bool:
+        raise ContinuationCanonicalJsonError("commit_started must be boolean")
+    if commit_started:
+        _require_timestamp(record["commit_started_at"], label="commit_started_at")
+    elif record["commit_started_at"] is not None:
+        raise ContinuationCanonicalJsonError(
+            "commit_started_at must be null while commit_started is false"
+        )
+    if state == "prepared":
+        if active_plan_kind != "original" or commit_started:
+            raise ContinuationCanonicalJsonError(
+                "prepared guard must use original plan before commit starts"
+            )
+    if state == "committing":
+        if active_plan_kind != "original" or not commit_started:
+            raise ContinuationCanonicalJsonError(
+                "committing guard must use original plan with commit started"
+            )
+    if state in {"resolution_prepared", "resolution_committing"}:
+        if active_plan_kind != "resolution" or resolution_id is None:
+            raise ContinuationCanonicalJsonError(
+                "resolution guard state requires an active resolution plan"
+            )
+    previous_guard_digest = record["previous_guard_digest"]
+    if revision == 1:
+        if previous_guard_digest is not None:
+            raise ContinuationCanonicalJsonError(
+                "guard revision 1 cannot have previous_guard_digest"
+            )
+    else:
+        _require_digest(previous_guard_digest, label="previous_guard_digest")
+    _require_timestamp(record["updated_at"], label="transaction guard updated_at")
+    if record["guard_digest"] != transaction_guard_digest(record):
+        raise ContinuationCanonicalJsonError("transaction guard guard_digest does not match content")
+    return dict(record)
+
+
+def build_initial_transaction_guard(
+    package: Mapping[str, Any],
+    *,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Build the unique revision-1 prepared/original guard proposal for a package."""
+
+    package = validate_transaction_package(package)
+    _require_timestamp(updated_at, label="transaction guard updated_at")
+    guard: dict[str, Any] = {
+        "schema_version": TRANSACTION_GUARD_SCHEMA_VERSION,
+        "operation_id": package["operation_id"],
+        "finalize_scope_id": package["finalize_scope_id"],
+        "client_request_id": package["client_request_id"],
+        "lease_id": package["lease_id"],
+        "generation": package["generation"],
+        "transaction_epoch": package["transaction_epoch"],
+        "guard_revision": 1,
+        "guard_digest": "0" * 64,
+        "state": "prepared",
+        "active_plan_kind": "original",
+        "active_plan_digest": package["original_plan_digest"],
+        "resolution_id": None,
+        "commit_started": False,
+        "commit_started_at": None,
+        "updated_at": updated_at,
+        "active_package_digest": package["package_digest"],
+        "consumed_reauthorization_digest": None,
+        "previous_guard_digest": None,
+    }
+    guard["guard_digest"] = transaction_guard_digest(guard)
+    return validate_transaction_guard(guard)
+
+
+def guard_history_locator(record: Mapping[str, Any]) -> str:
+    """Return the content-addressed immutable proposal locator for one guard revision."""
+
+    guard = validate_transaction_guard(record)
+    return f"guard-history/{guard['guard_revision']}/{guard['guard_digest']}.json"
+
+
+def publish_transaction_guard_proposal(
+    runtime_root: Path,
+    record: Mapping[str, Any],
+) -> tuple[str, str, dict[str, Any]]:
+    """Create-or-replay an immutable content-addressed guard-history proposal."""
+
+    guard = validate_transaction_guard(record)
+    locator = guard_history_locator(guard)
+    path = _resolve_runtime_locator(Path(runtime_root), locator)
+    publication = publish_immutable_bytes(path, canonical_json_bytes(guard))
+    return publication, locator, guard
+
+
+def lookup_authority_record_digest(record: Mapping[str, Any]) -> str:
+    return canonical_projection_digest(
+        LOOKUP_AUTHORITY_DOMAIN,
+        record,
+        LOOKUP_AUTHORITY_DIGEST_FIELDS,
+    )
+
+
+def _validate_lookup_pending(pending: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(pending, Mapping):
+        raise ContinuationCanonicalJsonError("lookup-authority pending must be an object")
+    _require_exact_fields(pending, LOOKUP_PENDING_FIELDS, label="lookup-authority pending")
+    _require_safe_identity(pending["operation_id"], label="lookup pending operation_id")
+    namespace = pending["namespace"]
+    if namespace not in {"candidate", "guard", "receipt"}:
+        raise ContinuationCanonicalJsonError("lookup pending namespace is invalid")
+    action = pending["action"]
+    if action not in {"create", "update", "delete"}:
+        raise ContinuationCanonicalJsonError("lookup pending action is invalid")
+    _require_safe_locator(pending["record_locator"], label="lookup pending record_locator")
+    expected = pending["expected_record_digest"]
+    new_digest = pending["new_record_digest"]
+    staged = pending["staged_record_locator"]
+    if action == "create":
+        if expected is not None:
+            raise ContinuationCanonicalJsonError(
+                "lookup create pending requires null expected_record_digest"
+            )
+        _require_digest(new_digest, label="lookup pending new_record_digest")
+        _require_safe_locator(staged, label="lookup pending staged_record_locator")
+    elif action == "update":
+        _require_digest(expected, label="lookup pending expected_record_digest")
+        _require_digest(new_digest, label="lookup pending new_record_digest")
+        _require_safe_locator(staged, label="lookup pending staged_record_locator")
+    else:
+        _require_digest(expected, label="lookup pending expected_record_digest")
+        if new_digest is not None or staged is not None:
+            raise ContinuationCanonicalJsonError(
+                "lookup delete pending requires null new digest and staged locator"
+            )
+    return dict(pending)
+
+
+def validate_lookup_authority(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate lookup-authority schema, monotonic counters and self digest."""
+
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("lookup authority must be an object")
+    _require_exact_fields(record, LOOKUP_AUTHORITY_RECORD_FIELDS, label="lookup authority")
+    if record["schema_version"] != LOOKUP_AUTHORITY_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("lookup authority schema_version is invalid")
+    _require_safe_identity(record["task_instance_id"], label="task_instance_id")
+    authority_epoch = _require_non_negative_integer(record["authority_epoch"], label="authority_epoch")
+    if authority_epoch < 1:
+        raise ContinuationCanonicalJsonError("authority_epoch must be at least 1")
+    _require_non_negative_integer(record["authority_revision"], label="authority_revision")
+    record_revision = _require_non_negative_integer(record["record_revision"], label="record_revision")
+    if record_revision < 1:
+        raise ContinuationCanonicalJsonError("record_revision must be at least 1")
+    state = record["state"]
+    if state not in {"clean", "publishing", "needs_review"}:
+        raise ContinuationCanonicalJsonError("lookup authority state is invalid")
+    pending = record["pending"]
+    if state == "clean":
+        if pending is not None:
+            raise ContinuationCanonicalJsonError("clean lookup authority cannot carry pending")
+    elif state == "publishing":
+        _validate_lookup_pending(pending)
+    elif pending is not None:
+        _validate_lookup_pending(pending)
+    cancellation = record["last_guard_cancellation"]
+    if cancellation is not None:
+        if not isinstance(cancellation, Mapping):
+            raise ContinuationCanonicalJsonError(
+                "last_guard_cancellation must be an object or null"
+            )
+        _require_exact_fields(
+            cancellation,
+            ("record_locator", "record_digest"),
+            label="last_guard_cancellation",
+        )
+        _require_safe_locator(
+            cancellation["record_locator"],
+            label="last_guard_cancellation record_locator",
+        )
+        _require_digest(
+            cancellation["record_digest"],
+            label="last_guard_cancellation record_digest",
+        )
+    _require_digest(record["record_digest"], label="lookup authority record_digest")
+    _require_timestamp(record["updated_at"], label="lookup authority updated_at")
+    if record["record_digest"] != lookup_authority_record_digest(record):
+        raise ContinuationCanonicalJsonError(
+            "lookup authority record_digest does not match content"
+        )
+    return dict(record)
+
+
+def build_initial_lookup_authority(
+    *,
+    task_instance_id: str,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Build the clean epoch-1/revision-0 namespace publication authority."""
+
+    _require_safe_identity(task_instance_id, label="task_instance_id")
+    _require_timestamp(updated_at, label="lookup authority updated_at")
+    record: dict[str, Any] = {
+        "schema_version": LOOKUP_AUTHORITY_SCHEMA_VERSION,
+        "task_instance_id": task_instance_id,
+        "authority_epoch": 1,
+        "authority_revision": 0,
+        "record_revision": 1,
+        "state": "clean",
+        "pending": None,
+        "last_guard_cancellation": None,
+        "record_digest": "0" * 64,
+        "updated_at": updated_at,
+    }
+    record["record_digest"] = lookup_authority_record_digest(record)
+    return validate_lookup_authority(record)
+
+
+def advance_lookup_authority_to_publishing_create(
+    record: Mapping[str, Any],
+    *,
+    operation_id: str,
+    namespace: str,
+    record_locator: str,
+    new_record_digest: str,
+    staged_record_locator: str,
+    updated_at: str,
+) -> dict[str, Any]:
+    """CAS-shape transition from clean to one create publication intent."""
+
+    current = validate_lookup_authority(record)
+    if current["state"] != "clean":
+        raise ContinuationCanonicalJsonError(
+            "lookup authority can begin publication only from clean"
+        )
+    pending = _validate_lookup_pending(
+        {
+            "operation_id": operation_id,
+            "namespace": namespace,
+            "action": "create",
+            "record_locator": record_locator,
+            "expected_record_digest": None,
+            "new_record_digest": new_record_digest,
+            "staged_record_locator": staged_record_locator,
+        }
+    )
+    _require_timestamp(updated_at, label="lookup authority updated_at")
+    advanced = {
+        **current,
+        "authority_revision": current["authority_revision"] + 1,
+        "record_revision": current["record_revision"] + 1,
+        "state": "publishing",
+        "pending": pending,
+        "updated_at": updated_at,
+    }
+    advanced["record_digest"] = lookup_authority_record_digest(advanced)
+    return validate_lookup_authority(advanced)
+
+
+def complete_lookup_authority_publication(
+    record: Mapping[str, Any],
+    *,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Complete one already-durable publication intent without advancing authority twice."""
+
+    current = validate_lookup_authority(record)
+    if current["state"] != "publishing" or current["pending"] is None:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority completion requires a publishing pending record"
+        )
+    _require_timestamp(updated_at, label="lookup authority updated_at")
+    completed = {
+        **current,
+        "record_revision": current["record_revision"] + 1,
+        "state": "clean",
+        "pending": None,
+        "updated_at": updated_at,
+    }
+    completed["record_digest"] = lookup_authority_record_digest(completed)
+    return validate_lookup_authority(completed)
+
+
+def build_initial_guard_lookup_pending(
+    authority: Mapping[str, Any],
+    package: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    publication: Mapping[str, Any],
+    guard: Mapping[str, Any],
+    *,
+    live_guard_locator: str,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Bind the exact initial guard proposal into lookup-authority guard/create pending."""
+
+    package = validate_transaction_package(package)
+    marker = validate_candidate_marker(marker)
+    publication = validate_candidate_publication_lineage(package, marker, publication)
+    if publication["state"] != "publish_intent" or publication["revision"] != 1:
+        raise ContinuationCanonicalJsonError(
+            "initial guard lookup pending requires durable publish_intent revision 1"
+        )
+    guard = validate_transaction_guard(guard)
+    if guard["guard_revision"] != 1 or guard["state"] != "prepared":
+        raise ContinuationCanonicalJsonError(
+            "initial guard lookup pending requires prepared guard revision 1"
+        )
+    _validate_initial_guard_package_binding(package, guard)
+    authority = validate_lookup_authority(authority)
+    if authority["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority task_instance_id does not match transaction package"
+        )
+    return advance_lookup_authority_to_publishing_create(
+        authority,
+        operation_id=package["operation_id"],
+        namespace="guard",
+        record_locator=live_guard_locator,
+        new_record_digest=guard["guard_digest"],
+        staged_record_locator=guard_history_locator(guard),
+        updated_at=updated_at,
+    )
+
+
+def _validate_initial_guard_package_binding(
+    package: Mapping[str, Any],
+    guard: Mapping[str, Any],
+) -> dict[str, Any]:
+    package = validate_transaction_package(package)
+    guard = validate_transaction_guard(guard)
+    if guard["guard_revision"] != 1 or guard["state"] != "prepared":
+        raise ContinuationCanonicalJsonError(
+            "initial guard requires prepared guard revision 1"
+        )
+    expected_bindings = {
+        "operation_id": package["operation_id"],
+        "finalize_scope_id": package["finalize_scope_id"],
+        "client_request_id": package["client_request_id"],
+        "lease_id": package["lease_id"],
+        "generation": package["generation"],
+        "transaction_epoch": package["transaction_epoch"],
+        "active_plan_digest": package["original_plan_digest"],
+        "active_package_digest": package["package_digest"],
+    }
+    for field, expected in expected_bindings.items():
+        if guard[field] != expected:
+            raise ContinuationCanonicalJsonError(
+                f"initial guard {field} does not match transaction package"
+            )
+    return guard
+
+
+def _validate_existing_initial_guard_pending(
+    authority: Mapping[str, Any],
+    package: Mapping[str, Any],
+    guard: Mapping[str, Any],
+    *,
+    live_guard_locator: str,
+) -> dict[str, Any]:
+    authority = validate_lookup_authority(authority)
+    package = validate_transaction_package(package)
+    guard = _validate_initial_guard_package_binding(package, guard)
+    if authority["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority task_instance_id does not match transaction package"
+        )
+    if authority["state"] != "publishing" or authority["pending"] is None:
+        raise ContinuationCanonicalJsonError(
+            "initial guard recovery requires exact publishing guard/create pending"
+        )
+    pending = _validate_lookup_pending(authority["pending"])
+    expected_pending = {
+        "operation_id": package["operation_id"],
+        "namespace": "guard",
+        "action": "create",
+        "record_locator": live_guard_locator,
+        "expected_record_digest": None,
+        "new_record_digest": guard["guard_digest"],
+        "staged_record_locator": guard_history_locator(guard),
+    }
+    if pending != expected_pending:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority pending does not match the initial guard proposal"
+        )
+    return authority
+
+
+def initialize_guard_publication_record(
+    operation_root: Path,
+    record: Mapping[str, Any],
+    *,
+    locator: str = "guard-publication.json",
+) -> str:
+    """Create-or-replay the durable revision-0 guard-publication record."""
+
+    publication = validate_initial_guard_publication(record)
+    path = _resolve_runtime_locator(Path(operation_root), locator)
+    return publish_immutable_bytes(path, canonical_json_bytes(publication))
+
+
+def initialize_lookup_authority_record(
+    runtime_root: Path,
+    record: Mapping[str, Any],
+    *,
+    locator: str = "lookup-authority.json",
+) -> str:
+    """Create-or-replay the initial clean lookup-authority record.
+
+    The caller remains responsible for the frozen Protocol v2 prerequisite
+    that the v2 namespace has been independently proven empty before first
+    initialization.
+    """
+
+    authority = validate_lookup_authority(record)
+    if (
+        authority["authority_epoch"] != 1
+        or authority["authority_revision"] != 0
+        or authority["record_revision"] != 1
+        or authority["state"] != "clean"
+        or authority["pending"] is not None
+    ):
+        raise ContinuationCanonicalJsonError(
+            "lookup-authority initialization requires clean epoch-1 revision-0/record-1"
+        )
+    path = _resolve_runtime_locator(Path(runtime_root), locator)
+    return publish_immutable_bytes(path, canonical_json_bytes(authority))
+
+
+def _cas_replace_canonical_bytes(
+    path: Path,
+    *,
+    expected_bytes: bytes,
+    replacement_bytes: bytes,
+) -> str:
+    """Replace one mutable record only from exact expected canonical bytes.
+
+    This helper assumes the caller already holds the task state lock required
+    by Protocol v2.  It also recognizes response-loss replay: if the durable
+    bytes already equal the requested replacement, no second write occurs.
+    """
+
+    try:
+        current = path.read_bytes()
+    except OSError as exc:
+        raise ContinuationCasConflict(path) from exc
+    if current == replacement_bytes:
+        return "replayed"
+    if current != expected_bytes:
+        raise ContinuationCasConflict(path)
+    _atomic_write_bytes(path, replacement_bytes)
+    try:
+        reopened = path.read_bytes()
+    except OSError as exc:
+        raise ContinuationCasConflict(path) from exc
+    if reopened != replacement_bytes:
+        raise ContinuationCasConflict(path)
+    return "updated"
+
+
+def persist_guard_publication_cas(
+    operation_root: Path,
+    expected: Mapping[str, Any],
+    replacement: Mapping[str, Any],
+    *,
+    locator: str = "guard-publication.json",
+) -> str:
+    """Durably CAS the normal guard-publication 0→1→2 progression."""
+
+    before = validate_guard_publication_progress_record(expected)
+    after = validate_guard_publication_progress_record(replacement)
+    for field in ("task_instance_id", "operation_id", "transaction_epoch", "package_digest"):
+        if before[field] != after[field]:
+            raise ContinuationCanonicalJsonError(
+                f"guard-publication CAS cannot change {field}"
+            )
+    transition = (
+        before["state"],
+        before["revision"],
+        after["state"],
+        after["revision"],
+    )
+    if transition not in {
+        ("not_attempted", 0, "publish_intent", 1),
+        ("publish_intent", 1, "published", 2),
+    }:
+        raise ContinuationCanonicalJsonError(
+            "guard-publication CAS transition is not permitted"
+        )
+    path = _resolve_runtime_locator(Path(operation_root), locator)
+    return _cas_replace_canonical_bytes(
+        path,
+        expected_bytes=canonical_json_bytes(before),
+        replacement_bytes=canonical_json_bytes(after),
+    )
+
+
+def persist_lookup_authority_cas(
+    runtime_root: Path,
+    expected: Mapping[str, Any],
+    replacement: Mapping[str, Any],
+    *,
+    locator: str = "lookup-authority.json",
+) -> str:
+    """Durably CAS one normal lookup-authority publish/complete transition."""
+
+    before = validate_lookup_authority(expected)
+    after = validate_lookup_authority(replacement)
+    if before["task_instance_id"] != after["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup-authority CAS cannot change task_instance_id"
+        )
+    if before["authority_epoch"] != after["authority_epoch"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup-authority CAS cannot change authority_epoch"
+        )
+    if before["last_guard_cancellation"] != after["last_guard_cancellation"]:
+        raise ContinuationCanonicalJsonError(
+            "normal lookup-authority publication cannot change cancellation head"
+        )
+    if before["state"] == "clean" and after["state"] == "publishing":
+        if (
+            after["authority_revision"] != before["authority_revision"] + 1
+            or after["record_revision"] != before["record_revision"] + 1
+            or after["pending"] is None
+        ):
+            raise ContinuationCanonicalJsonError(
+                "lookup-authority publish CAS counters are invalid"
+            )
+    elif before["state"] == "publishing" and after["state"] == "clean":
+        if (
+            after["authority_revision"] != before["authority_revision"]
+            or after["record_revision"] != before["record_revision"] + 1
+            or after["pending"] is not None
+        ):
+            raise ContinuationCanonicalJsonError(
+                "lookup-authority completion CAS counters are invalid"
+            )
+    else:
+        raise ContinuationCanonicalJsonError(
+            "lookup-authority CAS transition is not permitted"
+        )
+    path = _resolve_runtime_locator(Path(runtime_root), locator)
+    return _cas_replace_canonical_bytes(
+        path,
+        expected_bytes=canonical_json_bytes(before),
+        replacement_bytes=canonical_json_bytes(after),
+    )
+
+
+def publish_live_guard_from_lookup_pending(
+    runtime_root: Path,
+    operation_root: Path,
+    authority: Mapping[str, Any],
+    guard: Mapping[str, Any],
+) -> str:
+    """Consume an exact durable guard/create pending into the live guard file.
+
+    Only the authoritative artifact publication is performed here.  The
+    caller must persist the publishing lookup-authority before this call and
+    persist the deterministic clean successor afterwards while holding the
+    same task state lock.
+    """
+
+    authority = validate_lookup_authority(authority)
+    if authority["state"] != "publishing" or authority["pending"] is None:
+        raise ContinuationCanonicalJsonError(
+            "live guard publication requires publishing lookup authority"
+        )
+    pending = _validate_lookup_pending(authority["pending"])
+    if pending["namespace"] != "guard" or pending["action"] != "create":
+        raise ContinuationCanonicalJsonError(
+            "live guard publication requires guard/create pending"
+        )
+    if pending["expected_record_digest"] is not None:
+        raise ContinuationCanonicalJsonError(
+            "initial live guard create requires null expected digest"
+        )
+    guard = validate_transaction_guard(guard)
+    if pending["operation_id"] != guard["operation_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup pending operation_id does not match guard"
+        )
+    if pending["new_record_digest"] != guard["guard_digest"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup pending new_record_digest does not match guard"
+        )
+    expected_staged = guard_history_locator(guard)
+    if pending["staged_record_locator"] != expected_staged:
+        raise ContinuationCanonicalJsonError(
+            "lookup pending staged_record_locator does not match guard proposal"
+        )
+    guard_bytes = canonical_json_bytes(guard)
+    staged_path = _resolve_runtime_locator(Path(operation_root), expected_staged)
+    try:
+        staged_bytes = staged_path.read_bytes()
+    except OSError as exc:
+        raise ContinuationCasConflict(staged_path) from exc
+    if staged_bytes != guard_bytes:
+        raise ContinuationCasConflict(staged_path)
+    live_path = _resolve_runtime_locator(Path(runtime_root), pending["record_locator"])
+    return publish_immutable_bytes(live_path, guard_bytes)
+
+
+def _require_exact_artifact_bytes(path: Path, expected: bytes) -> None:
+    try:
+        current = path.read_bytes()
+    except OSError as exc:
+        raise ContinuationCasConflict(path) from exc
+    if current != expected:
+        raise ContinuationCasConflict(path)
+
+
+def _read_canonical_record(path: Path) -> tuple[dict[str, Any], bytes]:
+    """Read one mutable Protocol v2 record without accepting non-canonical JSON."""
+
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise ContinuationCasConflict(path) from exc
+
+    def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        record: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in record:
+                raise ContinuationCanonicalJsonError(
+                    f"mutable record contains duplicate key: {key}"
+                )
+            record[key] = value
+        return record
+
+    try:
+        decoded = content.decode("utf-8")
+        record = json.loads(decoded, object_pairs_hook=reject_duplicate_keys)
+    except (UnicodeDecodeError, json.JSONDecodeError, ContinuationCanonicalJsonError) as exc:
+        raise ContinuationCasConflict(path) from exc
+    if not isinstance(record, Mapping):
+        raise ContinuationCasConflict(path)
+    candidate = dict(record)
+    try:
+        if canonical_json_bytes(candidate) != content:
+            raise ContinuationCasConflict(path)
+    except ContinuationCanonicalJsonError as exc:
+        raise ContinuationCasConflict(path) from exc
+    return candidate, content
+
+
+def verify_transaction_targets_all_before(
+    runtime_root: Path,
+    operation_root: Path,
+    package: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """Reopen every canonical business target and prove the package before-image.
+
+    Protocol v2 recovery must compare the current filesystem state with the
+    immutable package witnesses; a cached ``all_before`` boolean is not
+    sufficient.  Present before-images are verified against their immutable
+    blob bytes and SHA-256 digest before those bytes are compared with the live
+    target.  Absent before-images require the live target to remain absent.
+
+    This helper is deliberately read-only.  It is suitable for use while the
+    caller holds the task state lock, but it does not itself prove owner,
+    workspace, Effect, receipt, or concurrent-writer conditions.
+    """
+
+    package = validate_transaction_package(package)
+    verified: list[str] = []
+    for target in package["targets"]:
+        logical_target = str(target["logical_target"])
+        live_path = _resolve_runtime_locator(Path(runtime_root), logical_target)
+        if target["before_state"] == "absent":
+            if live_path.exists():
+                raise ContinuationCasConflict(live_path)
+            verified.append(logical_target)
+            continue
+
+        blob_locator = target["before_blob_locator"]
+        if not isinstance(blob_locator, str):
+            raise ContinuationCanonicalJsonError(
+                "present transaction before-image requires a blob locator"
+            )
+        blob_path = _resolve_runtime_locator(Path(operation_root), blob_locator)
+        try:
+            expected_bytes = blob_path.read_bytes()
+        except OSError as exc:
+            raise ContinuationCasConflict(blob_path) from exc
+        expected_digest = str(target["before_digest"])
+        if workspace_content_digest(expected_bytes) != expected_digest:
+            raise ContinuationCasConflict(blob_path)
+        try:
+            current_bytes = live_path.read_bytes()
+        except OSError as exc:
+            raise ContinuationCasConflict(live_path) from exc
+        if current_bytes != expected_bytes:
+            raise ContinuationCasConflict(live_path)
+        verified.append(logical_target)
+
+    return tuple(verified)
+
+
+def persist_initial_guard_pending_after_fresh_gates(
+    runtime_root: Path,
+    operation_root: Path,
+    package: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    publication: Mapping[str, Any],
+    guard: Mapping[str, Any],
+    authority: Mapping[str, Any],
+    publishing_authority: Mapping[str, Any],
+    *,
+    live_guard_locator: str,
+) -> str:
+    """Persist branch-1 guard/create pending after the caller's fresh gates pass.
+
+    This helper deliberately accepts no boolean "authorized" flag.  The caller
+    must hold the task state lock and independently satisfy Protocol §3.1
+    branch-1 owner/capability/workspace/effect/business-target gates before
+    constructing the supplied publishing_authority successor.  This function
+    only revalidates exact durable lineage and persists that exact successor.
+    """
+
+    package = validate_transaction_package(package)
+    marker = validate_candidate_marker(marker)
+    publication = validate_candidate_publication_lineage(package, marker, publication)
+    if publication["state"] != "publish_intent" or publication["revision"] != 1:
+        raise ContinuationCanonicalJsonError(
+            "initial guard pending persistence requires publish_intent revision 1"
+        )
+    guard = _validate_initial_guard_package_binding(package, guard)
+    authority = validate_lookup_authority(authority)
+    successor = validate_lookup_authority(publishing_authority)
+    expected_successor = build_initial_guard_lookup_pending(
+        authority,
+        package,
+        marker,
+        publication,
+        guard,
+        live_guard_locator=live_guard_locator,
+        updated_at=successor["updated_at"],
+    )
+    if canonical_json_bytes(successor) != canonical_json_bytes(expected_successor):
+        raise ContinuationCanonicalJsonError(
+            "publishing lookup authority is not the exact initial guard successor"
+        )
+
+    publication_path = _resolve_runtime_locator(
+        Path(operation_root),
+        package["guard_publication_locator"],
+    )
+    _require_exact_artifact_bytes(
+        publication_path,
+        canonical_json_bytes(publication),
+    )
+    proposal_path = _resolve_runtime_locator(
+        Path(operation_root),
+        guard_history_locator(guard),
+    )
+    _require_exact_artifact_bytes(proposal_path, canonical_json_bytes(guard))
+    live_path = _resolve_runtime_locator(Path(runtime_root), live_guard_locator)
+    if live_path.exists():
+        raise ContinuationCasConflict(live_path)
+    verify_transaction_targets_all_before(runtime_root, operation_root, package)
+    return persist_lookup_authority_cas(
+        runtime_root,
+        authority,
+        successor,
+    )
+
+
+def resume_initial_guard_lookup_publication(
+    runtime_root: Path,
+    operation_root: Path,
+    package: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    publication: Mapping[str, Any],
+    guard: Mapping[str, Any],
+    authority: Mapping[str, Any],
+    *,
+    live_guard_locator: str,
+    completed_at: str,
+) -> tuple[str, str, dict[str, Any]]:
+    """Complete Protocol §3.1 branch 2 without changing guard bytes.
+
+    The caller must hold the same task state lock.  Immediately before the live
+    guard create/replay, this helper rechecks the exact durable publish-intent
+    fence so a cancelled/stale publication cannot consume the staged guard.
+    """
+
+    package = validate_transaction_package(package)
+    marker = validate_candidate_marker(marker)
+    publication = validate_candidate_publication_lineage(package, marker, publication)
+    if publication["state"] != "publish_intent" or publication["revision"] != 1:
+        raise ContinuationCanonicalJsonError(
+            "initial guard lookup recovery requires publish_intent revision 1"
+        )
+    guard = _validate_initial_guard_package_binding(package, guard)
+    authority = _validate_existing_initial_guard_pending(
+        authority,
+        package,
+        guard,
+        live_guard_locator=live_guard_locator,
+    )
+    publication_path = _resolve_runtime_locator(
+        Path(operation_root),
+        package["guard_publication_locator"],
+    )
+    _require_exact_artifact_bytes(
+        publication_path,
+        canonical_json_bytes(publication),
+    )
+    verify_transaction_targets_all_before(runtime_root, operation_root, package)
+
+    lookup_path = _resolve_runtime_locator(Path(runtime_root), "lookup-authority.json")
+    durable_authority_record, durable_authority_bytes = _read_canonical_record(lookup_path)
+    try:
+        durable_authority = validate_lookup_authority(durable_authority_record)
+    except ContinuationCanonicalJsonError as exc:
+        raise ContinuationCasConflict(lookup_path) from exc
+
+    authority_bytes = canonical_json_bytes(authority)
+    guard_bytes = canonical_json_bytes(guard)
+    live_path = _resolve_runtime_locator(Path(runtime_root), live_guard_locator)
+    if durable_authority_bytes != authority_bytes:
+        if durable_authority["state"] != "clean" or durable_authority["pending"] is not None:
+            raise ContinuationCasConflict(lookup_path)
+        expected_replayed_clean = complete_lookup_authority_publication(
+            authority,
+            updated_at=durable_authority["updated_at"],
+        )
+        if canonical_json_bytes(expected_replayed_clean) != durable_authority_bytes:
+            raise ContinuationCasConflict(lookup_path)
+        _require_exact_artifact_bytes(live_path, guard_bytes)
+        return "replayed", "replayed", durable_authority
+
+    live_result = publish_live_guard_from_lookup_pending(
+        runtime_root,
+        operation_root,
+        authority,
+        guard,
+    )
+    clean = complete_lookup_authority_publication(
+        authority,
+        updated_at=completed_at,
+    )
+    lookup_result = persist_lookup_authority_cas(
+        runtime_root,
+        authority,
+        clean,
+    )
+    return live_result, lookup_result, clean
+
+
+def complete_initial_guard_publication_after_fresh_proof(
+    runtime_root: Path,
+    operation_root: Path,
+    package: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    publication: Mapping[str, Any],
+    guard: Mapping[str, Any],
+    authority: Mapping[str, Any],
+    *,
+    live_guard_locator: str,
+    updated_at: str,
+) -> tuple[str, dict[str, Any]]:
+    """Perform only Protocol §3.1 branch-3 metadata completion.
+
+    The caller must already hold the task state lock and complete the full
+    branch-3 fresh proof: receipt absence, six all-before targets, current
+    workspace/HEAD/effect evidence and concurrent-writer exclusion.  This
+    helper accepts no synthetic proof flag; it verifies the durable lineage,
+    exact proposal/live-guard bytes and clean lookup state, then performs only
+    the publish_intent/1 -> published/2 CAS.  A response-loss replay preserves
+    the first durable published bytes.
+    """
+
+    package = validate_transaction_package(package)
+    marker = validate_candidate_marker(marker)
+    publication = validate_candidate_publication_lineage(package, marker, publication)
+    guard = _validate_initial_guard_package_binding(package, guard)
+
+    publication_path = _resolve_runtime_locator(
+        Path(operation_root),
+        package["guard_publication_locator"],
+    )
+    durable_publication_record, durable_publication_bytes = _read_canonical_record(
+        publication_path
+    )
+    try:
+        durable_publication = validate_candidate_publication_lineage(
+            package,
+            marker,
+            durable_publication_record,
+        )
+    except ContinuationCanonicalJsonError as exc:
+        raise ContinuationCasConflict(publication_path) from exc
+
+    if publication["state"] == "published" and publication["revision"] == 2:
+        if (
+            publication["published_guard_revision"] != 1
+            or publication["published_guard_digest"] != guard["guard_digest"]
+            or durable_publication_bytes != canonical_json_bytes(publication)
+        ):
+            raise ContinuationCasConflict(publication_path)
+        return "replayed", publication
+    if publication["state"] != "publish_intent" or publication["revision"] != 1:
+        raise ContinuationCanonicalJsonError(
+            "initial guard metadata completion requires publish_intent revision 1 or exact published revision 2 replay"
+        )
+
+    intent_bytes = canonical_json_bytes(publication)
+    if durable_publication_bytes != intent_bytes:
+        if (
+            durable_publication["state"] != "published"
+            or durable_publication["revision"] != 2
+            or durable_publication["published_guard_revision"] != 1
+            or durable_publication["published_guard_digest"] != guard["guard_digest"]
+        ):
+            raise ContinuationCasConflict(publication_path)
+        expected_replayed_publication = advance_guard_publication_to_published(
+            publication,
+            published_guard_digest=guard["guard_digest"],
+            updated_at=durable_publication["updated_at"],
+        )
+        if canonical_json_bytes(expected_replayed_publication) != durable_publication_bytes:
+            raise ContinuationCasConflict(publication_path)
+        return "replayed", durable_publication
+
+    authority = validate_lookup_authority(authority)
+    if authority["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority task_instance_id does not match transaction package"
+        )
+    if authority["state"] != "clean" or authority["pending"] is not None:
+        raise ContinuationCanonicalJsonError(
+            "initial guard metadata completion requires clean lookup authority"
+        )
+
+    proposal_path = _resolve_runtime_locator(
+        Path(operation_root),
+        guard_history_locator(guard),
+    )
+    guard_bytes = canonical_json_bytes(guard)
+    _require_exact_artifact_bytes(proposal_path, guard_bytes)
+    live_path = _resolve_runtime_locator(Path(runtime_root), live_guard_locator)
+    _require_exact_artifact_bytes(live_path, guard_bytes)
+    lookup_path = _resolve_runtime_locator(Path(runtime_root), "lookup-authority.json")
+    _require_exact_artifact_bytes(
+        lookup_path,
+        canonical_json_bytes(authority),
+    )
+
+    published = advance_guard_publication_to_published(
+        publication,
+        published_guard_digest=guard["guard_digest"],
+        updated_at=updated_at,
+    )
+    result = persist_guard_publication_cas(
+        operation_root,
+        publication,
+        published,
+    )
+    return result, published
 
 
 def transaction_package_digest(record: Mapping[str, Any]) -> str:
@@ -1303,12 +2529,17 @@ __all__ = [
     "CONTROL_V2_RECORD_DOMAIN",
     "CONTROL_V2_RECORD_FIELDS",
     "ContinuationCanonicalJsonError",
+    "ContinuationCasConflict",
     "ContinuationIdempotencyConflict",
     "ContinuationImmutableConflict",
     "ContinuationRequestInvalid",
     "ContinuationTransactionError",
+    "advance_guard_publication_to_publish_intent",
+    "advance_guard_publication_to_published",
     "bind_caller_request_envelope",
     "build_caller_request_envelope",
+    "initialize_guard_publication_record",
+    "initialize_lookup_authority_record",
     "FINALIZE_OPERATION_DOMAIN",
     "FINALIZE_REQUEST_DOMAIN",
     "FINALIZE_SCOPE_DOMAIN",
@@ -1317,16 +2548,28 @@ __all__ = [
     "GUARD_PUBLICATION_DOMAIN",
     "GUARD_PUBLICATION_RECORD_FIELDS",
     "GUARD_PUBLICATION_SCHEMA_VERSION",
+    "LOOKUP_AUTHORITY_DIGEST_FIELDS",
+    "LOOKUP_AUTHORITY_DOMAIN",
+    "LOOKUP_AUTHORITY_RECORD_FIELDS",
+    "LOOKUP_AUTHORITY_SCHEMA_VERSION",
+    "LOOKUP_PENDING_FIELDS",
     "MIGRATION_RECORD_DOMAIN",
     "MIGRATION_RECORD_FIELDS",
+    "WORKSPACE_CONTENT_DOMAIN",
     "REQUEST_PAYLOAD_FIELDS",
     "TERMINAL_RECEIPT_DOMAIN",
     "TRANSACTION_GUARD_DOMAIN",
+    "TRANSACTION_GUARD_RECORD_FIELDS",
+    "TRANSACTION_GUARD_SCHEMA_VERSION",
+    "TRANSACTION_GUARD_STATES",
     "TRANSACTION_PACKAGE_DOMAIN",
     "TRANSACTION_PACKAGE_FIELDS",
     "TRANSACTION_PACKAGE_SCHEMA_VERSION",
     "build_candidate_marker",
+    "build_initial_guard_lookup_pending",
     "build_initial_guard_publication",
+    "build_initial_lookup_authority",
+    "build_initial_transaction_guard",
     "candidate_marker_digest",
     "caller_request_locator",
     "canonical_domain_digest",
@@ -1334,21 +2577,39 @@ __all__ = [
     "canonical_json_bytes",
     "canonical_projection",
     "canonical_projection_digest",
+    "complete_initial_guard_publication_after_fresh_proof",
     "config_v2_record_digest",
     "control_v2_record_digest",
     "finalize_scope_id",
     "guard_publication_digest",
+    "guard_history_locator",
+    "initial_guard_publication_digest",
     "migration_record_digest",
+    "lookup_authority_record_digest",
+    "persist_guard_publication_cas",
+    "persist_initial_guard_pending_after_fresh_gates",
+    "persist_lookup_authority_cas",
+    "publish_live_guard_from_lookup_pending",
     "operation_id",
     "publish_immutable_bytes",
+    "publish_transaction_guard_proposal",
     "request_payload_digest",
+    "resume_initial_guard_lookup_publication",
     "restore_paths",
     "snapshot_paths",
     "terminal_receipt_digest",
     "transaction_guard_digest",
     "transaction_package_digest",
+    "advance_lookup_authority_to_publishing_create",
+    "complete_lookup_authority_publication",
     "validate_transaction_package",
     "validate_candidate_marker",
+    "validate_candidate_publication_lineage",
     "validate_caller_request_envelope",
+    "validate_guard_publication_progress_record",
     "validate_initial_guard_publication",
+    "validate_lookup_authority",
+    "validate_transaction_guard",
+    "verify_transaction_targets_all_before",
+    "workspace_content_digest",
 ]
