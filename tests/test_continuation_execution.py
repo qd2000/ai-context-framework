@@ -1514,6 +1514,46 @@ class ContinuationExecutionTests(unittest.TestCase):
         ):
             continuation_transaction.validate_transaction_guard(boolean_revision)
 
+        bad_resolution_candidate = {
+            **guard,
+            "state": "resolution_candidate",
+            "active_plan_kind": "resolution",
+            "resolution_id": "resolution-1",
+        }
+        bad_resolution_candidate["guard_digest"] = (
+            continuation_transaction.transaction_guard_digest(
+                bad_resolution_candidate
+            )
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "resolution_candidate guard must use original plan",
+        ):
+            continuation_transaction.validate_transaction_guard(
+                bad_resolution_candidate
+            )
+
+        bad_resolution_committing = {
+            **guard,
+            "state": "resolution_committing",
+            "active_plan_kind": "resolution",
+            "resolution_id": "resolution-1",
+            "commit_started": False,
+            "commit_started_at": None,
+        }
+        bad_resolution_committing["guard_digest"] = (
+            continuation_transaction.transaction_guard_digest(
+                bad_resolution_committing
+            )
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "resolution_committing guard requires commit_started true",
+        ):
+            continuation_transaction.validate_transaction_guard(
+                bad_resolution_committing
+            )
+
     def test_protocol_v2_lookup_authority_guard_create_progression_is_monotonic(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(
@@ -1546,7 +1586,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             marker,
             intent,
             guard,
-            live_guard_locator="guard.json",
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
             updated_at="2026-10-04T15:00:06+09:00",
         )
         self.assertEqual("publishing", publishing["state"])
@@ -1557,7 +1597,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                 "operation_id": package["operation_id"],
                 "namespace": "guard",
                 "action": "create",
-                "record_locator": "guard.json",
+                "record_locator": continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 "expected_record_digest": None,
                 "new_record_digest": guard["guard_digest"],
                 "staged_record_locator": continuation_transaction.guard_history_locator(guard),
@@ -1575,6 +1615,95 @@ class ContinuationExecutionTests(unittest.TestCase):
         self.assertEqual(3, completed["record_revision"])
         self.assertNotEqual(authority["record_digest"], publishing["record_digest"])
         self.assertNotEqual(publishing["record_digest"], completed["record_digest"])
+
+    def test_protocol_v2_initial_guard_requires_canonical_live_guard_locator(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:00:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:00:03+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:00:04+09:00",
+        )
+        authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-04T15:00:05+09:00",
+        )
+
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "transaction guard locator must be transaction-guard.json",
+        ):
+            continuation_transaction.build_initial_guard_lookup_pending(
+                authority,
+                package,
+                marker,
+                intent,
+                guard,
+                live_guard_locator="state.json",
+                updated_at="2026-10-04T15:00:06+09:00",
+            )
+
+        publishing = continuation_transaction.build_initial_guard_lookup_pending(
+            authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            updated_at="2026-10-04T15:00:06+09:00",
+        )
+        malicious = {
+            **publishing,
+            "pending": {
+                **publishing["pending"],
+                "record_locator": "state.json",
+            },
+        }
+        malicious["record_digest"] = (
+            continuation_transaction.lookup_authority_record_digest(malicious)
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                guard,
+            )
+            business_path = runtime_root / "state.json"
+            business_path.write_bytes(b"business-state")
+            with self.assertRaisesRegex(
+                continuation_transaction.ContinuationCanonicalJsonError,
+                "transaction guard locator must be transaction-guard.json",
+            ):
+                continuation_transaction.publish_live_guard_from_lookup_pending(
+                    runtime_root,
+                    operation_root,
+                    malicious,
+                    guard,
+                )
+            self.assertEqual(b"business-state", business_path.read_bytes())
+            self.assertFalse(
+                (
+                    runtime_root
+                    / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+                ).exists()
+            )
 
     def test_protocol_v2_initial_guard_lookup_pending_requires_publish_intent_and_exact_lineage(self) -> None:
         package = self._protocol_v2_transaction_package()
@@ -1608,7 +1737,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                 marker,
                 initial_publication,
                 guard,
-                live_guard_locator="guard.json",
+                live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 updated_at="2026-10-04T15:00:05+09:00",
             )
 
@@ -1630,7 +1759,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                 marker,
                 intent,
                 wrong_guard,
-                live_guard_locator="guard.json",
+                live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 updated_at="2026-10-04T15:00:06+09:00",
             )
 
@@ -1705,7 +1834,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                 marker,
                 intent,
                 guard,
-                live_guard_locator="guard.json",
+                live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 updated_at="2026-10-04T15:10:06+09:00",
             )
             self.assertEqual(
@@ -1727,7 +1856,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             )
             self.assertEqual(
                 continuation_transaction.canonical_json_bytes(guard),
-                (runtime_root / "guard.json").read_bytes(),
+                (runtime_root / continuation_transaction.TRANSACTION_GUARD_LOCATOR).read_bytes(),
             )
 
             clean_authority = continuation_transaction.complete_lookup_authority_publication(
@@ -1814,7 +1943,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             marker,
             intent,
             guard,
-            live_guard_locator="guard.json",
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
             updated_at="2026-10-04T15:11:06+09:00",
         )
 
@@ -1838,7 +1967,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     publishing_authority,
                     guard,
                 )
-            self.assertFalse((runtime_root / "guard.json").exists())
+            self.assertFalse((runtime_root / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists())
 
             continuation_transaction.publish_transaction_guard_proposal(
                 operation_root,
@@ -1892,7 +2021,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             marker,
             intent,
             guard,
-            live_guard_locator="guard.json",
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
             updated_at="2026-10-04T15:12:06+09:00",
         )
 
@@ -1928,7 +2057,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     guard,
                     initial_authority,
                     publishing_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 ),
             )
             self.assertEqual(
@@ -1942,7 +2071,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     guard,
                     initial_authority,
                     publishing_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 ),
             )
 
@@ -1957,7 +2086,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     guard,
                     initial_authority,
                     publishing_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 )
             (runtime_root / "state.json").unlink()
 
@@ -1984,7 +2113,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     guard,
                     initial_authority,
                     wrong_successor,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 )
 
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
@@ -2019,7 +2148,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             marker,
             intent,
             guard,
-            live_guard_locator="guard.json",
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
             updated_at="2026-10-04T15:13:06+09:00",
         )
 
@@ -2059,7 +2188,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     intent,
                     guard,
                     publishing_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                     completed_at="2026-10-04T15:13:07+09:00",
                 )
             )
@@ -2073,7 +2202,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     intent,
                     guard,
                     publishing_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                     completed_at="2026-10-04T15:13:09+09:00",
                 )
             )
@@ -2090,7 +2219,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     intent,
                     guard,
                     clean_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                     updated_at="2026-10-04T15:13:08+09:00",
                 )
             )
@@ -2104,7 +2233,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     intent,
                     guard,
                     clean_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                     updated_at="2026-10-04T15:13:10+09:00",
                 )
             )
@@ -2121,12 +2250,71 @@ class ContinuationExecutionTests(unittest.TestCase):
                     published,
                     guard,
                     clean_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                     updated_at="2026-10-04T15:13:11+09:00",
                 )
             )
             self.assertEqual("replayed", fresh_replay_result)
             self.assertEqual(published, fresh_replay_published)
+
+            snapshot_paths = (
+                operation_root / continuation_transaction.guard_history_locator(guard),
+                runtime_root / continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                runtime_root / "lookup-authority.json",
+            )
+            for publication_input in (intent, published):
+                for snapshot_path in snapshot_paths:
+                    with self.subTest(
+                        publication_state=publication_input["state"],
+                        snapshot=snapshot_path.name,
+                    ):
+                        original_bytes = snapshot_path.read_bytes()
+                        snapshot_path.write_bytes(b"corrupt-snapshot")
+                        try:
+                            with self.assertRaises(
+                                continuation_transaction.ContinuationCasConflict
+                            ):
+                                continuation_transaction.complete_initial_guard_publication_after_fresh_proof(
+                                    runtime_root,
+                                    operation_root,
+                                    package,
+                                    marker,
+                                    publication_input,
+                                    guard,
+                                    clean_authority,
+                                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                                    updated_at="2026-10-04T15:13:12+09:00",
+                                )
+                        finally:
+                            snapshot_path.write_bytes(original_bytes)
+
+            drifted_guard = {
+                **guard,
+                "updated_at": "2026-10-04T15:13:13+09:00",
+            }
+            self.assertEqual(
+                guard["guard_digest"],
+                continuation_transaction.transaction_guard_digest(drifted_guard),
+            )
+            for publication_input in (intent, published):
+                with self.subTest(
+                    publication_state=publication_input["state"],
+                    drift="initial_guard_updated_at",
+                ):
+                    with self.assertRaises(
+                        continuation_transaction.ContinuationCasConflict
+                    ):
+                        continuation_transaction.complete_initial_guard_publication_after_fresh_proof(
+                            runtime_root,
+                            operation_root,
+                            package,
+                            marker,
+                            publication_input,
+                            drifted_guard,
+                            clean_authority,
+                            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                            updated_at="2026-10-04T15:13:14+09:00",
+                        )
 
     def test_protocol_v2_initial_guard_branch2_rechecks_publication_fence_before_live_write(self) -> None:
         package = self._protocol_v2_transaction_package()
@@ -2160,7 +2348,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             marker,
             intent,
             guard,
-            live_guard_locator="guard.json",
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
             updated_at="2026-10-04T15:14:06+09:00",
         )
 
@@ -2210,10 +2398,10 @@ class ContinuationExecutionTests(unittest.TestCase):
                     intent,
                     guard,
                     publishing_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                     completed_at="2026-10-04T15:14:08+09:00",
                 )
-            self.assertFalse((runtime_root / "guard.json").exists())
+            self.assertFalse((runtime_root / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists())
 
     def test_protocol_v2_initial_guard_branch2_rechecks_lookup_authority_before_live_write(self) -> None:
         package = self._protocol_v2_transaction_package()
@@ -2247,7 +2435,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             marker,
             intent,
             guard,
-            live_guard_locator="guard.json",
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
             updated_at="2026-10-04T15:15:06+09:00",
         )
         stale_clean = continuation_transaction.complete_lookup_authority_publication(
@@ -2296,10 +2484,10 @@ class ContinuationExecutionTests(unittest.TestCase):
                     intent,
                     guard,
                     publishing_authority,
-                    live_guard_locator="guard.json",
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                     completed_at="2026-10-04T15:15:08+09:00",
                 )
-            self.assertFalse((runtime_root / "guard.json").exists())
+            self.assertFalse((runtime_root / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists())
 
     def test_protocol_v2_all_before_verifier_reopens_all_six_targets(self) -> None:
         package = self._protocol_v2_transaction_package()
