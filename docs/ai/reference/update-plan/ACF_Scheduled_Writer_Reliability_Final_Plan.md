@@ -291,16 +291,31 @@ task_instance_id
 
 它在 init/migration 时生成，防止 task-id 被复用后历史定位混淆。
 
+所有身份摘要统一使用 ADR-0008 与 Schema Catalog 冻结的版本化 typed JSON 编码：
+
+```text
+identity_digest(domain_tag, typed_projection) = lowercase_hex(SHA-256(
+  ASCII(domain_tag) || 0x00 || canonical_json_utf8(typed_projection)
+))
+```
+
+`canonical_json_utf8` 遵循 ADR-0008 的唯一字节规则；每个 identity 的 domain、schema version 和 typed projection 字段以 Schema Catalog 为唯一清单。禁止用字段字符串拼接或未分隔的 `+` 拼接计算身份。
+
 ## 5.2 Finalize Scope
 
 ```text
-finalize_scope_id = hash(
-  task_instance_id
-  + lease_id
-  + generation
-  + kind=finalize-handoff
+finalize_scope_id = identity_digest(
+  "acf.finalize.scope.v1",
+  {
+    "task_instance_id": task_instance_id,
+    "lease_id": lease_id,
+    "generation": generation,
+    "kind": "finalize-handoff"
+  }
 )
 ```
+
+投影字段类型、canonical bytes 和 domain 必须与 Schema Catalog 的 `finalize_scope_id` projection 及 golden vector 完全一致。
 
 合同：
 
@@ -331,13 +346,18 @@ client_request_id
 只有全部 blocking preflight 通过后才创建：
 
 ```text
-operation_id = hash(
-  task_instance_id
-  + lease_id
-  + generation
-  + client_request_id
+operation_id = identity_digest(
+  "acf.finalize.operation.v1",
+  {
+    "task_instance_id": task_instance_id,
+    "lease_id": lease_id,
+    "generation": generation,
+    "client_request_id": client_request_id
+  }
 )
 ```
+
+该 typed projection 与 `finalize_scope_id` 独立，不包含 `kind`；domain、字段类型、canonical bytes 和 SHA-256 输出必须与 Schema Catalog 的 `operation_id` projection 及 golden vector 完全一致。
 
 preflight rejected：
 
@@ -375,12 +395,7 @@ deterministic operation locator inputs
 其中：
 
 ```text
-operation_id = hash(
-  task_instance_id
-  + lease_id
-  + generation
-  + client_request_id
-)
+operation_id 按 §5.4 的唯一 typed projection 计算；此处不定义第二种编码。
 ```
 
 `lease_id` 是非秘密定位字段，必须与 request 一起持久保存。仅保存 generation 和 request ID 不足以在 receipt index 缺失时精确推导历史 operation。
@@ -1038,7 +1053,7 @@ Recovery executor：
 6. rename/copy原路径和目标路径；
 7. symlink target；
 8. `stat_only_paths`；
-9. submodule identity/status，如仓库存在submodule；
+9. `workspace-components.submodule` typed component；v1 必须为空数组，见下方固定边界；
 10. canonical snapshot version。
 
 不能只依赖HEAD或工作树文件内容。
@@ -1052,7 +1067,9 @@ Recovery executor：
 - symlink target变化；
 - stat-only变化；
 - HEAD变化；
-- submodule变化（如适用）。
+- 任意 submodule entry 或 Git index gitlink（mode `160000`）的 fail-closed 检查。
+
+**v1 submodule/gitlink 固定边界：** v1 明确不支持 submodule。candidate marker、guard-publication record 或 transaction guard 发布之前，prepared evidence 与每次 fresh preflight/recovery observation 都必须验证 `workspace-components.submodule` 严格为 `[]`，且 Git index 中不存在 mode `160000`。任何 submodule entry（无论 clean/dirty、initialized/uninitialized 或其 HEAD/index 状态）及任何 gitlink 都必须 fail-closed；不得删除 entry、伪造空数组、仅比较 path/head/index_head/dirty，或递归采样后放行。拒绝必须发生在任何 candidate/guard publication 前，且为零 formal-operation/business writes。未来 submodule 支持必须作为版本化合同变更，重新冻结对应 schema、typed projection/domain、恢复规则与 golden vectors；实现不得自行放宽 v1。
 
 ## 15.3 恢复前重核
 

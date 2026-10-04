@@ -1,6 +1,17 @@
 # WS027 公共合同有界回归
 
-最新 checkpoint 从 `e3cf9015a2b9e279117342f9ee37b11450683827` 仅修复 reviewer `exec_01d2b460b7f740eda4c0c2a616682e9b` 的两项 P1：file leaf/content witness 统一 frozen domain，父摘要自底向上更新；v1 prepare/recovery 拒绝任何 submodule/gitlink。当前 native schema 验证为 36 concrete schemas + common、345 instances、5 copy assertions、3 dialect probes。新增 focused 5项及起始 HEAD 精确两项失败负控见 [Workspace_Content_Submodule_Evidence.md](Workspace_Content_Submodule_Evidence.md)。ADR-0008 保持 Proposed，等待 fresh independent whole-Gate review。
+当前 Authority Plan follow-up 的起始 HEAD 为 `4328d53043d0a48480225a1c90375ebd77ce924d`。Authority Plan §5 的 scope/operation IDs 现在逐项引用 ADR-0008 与 Schema Catalog 的 domain-separated canonical typed JSON projections；§15 明确 v1 在 candidate marker、guard-publication record 或 transaction guard 发布前拒绝任何 submodule/gitlink，未来支持须版本化。`authority_plan_regression.py` 固定两项断言并从指定 Git object 读取 baseline：
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/authority_plan_regression.py
+$LASTEXITCODE
+uv run python docs/ai/reference/continuation-finalize/validation/authority_plan_regression.py --baseline-ref 4328d53043d0a48480225a1c90375ebd77ce924d
+$LASTEXITCODE
+```
+
+预期 exit=0、1；baseline 必须恰有两项 finding assertions 失败且 errors=0。该回归只核对合同文本与其权威投影，不能证明运行时实现、Phase B/C 或 Gate B0 通过。
+
+上一 checkpoint 从 `e3cf9015a2b9e279117342f9ee37b11450683827` 仅修复 reviewer `exec_01d2b460b7f740eda4c0c2a616682e9b` 的两项 P1：file leaf/content witness 统一 frozen domain，父摘要自底向上更新；v1 prepare/recovery 拒绝任何 submodule/gitlink。当前 native schema 验证为 36 concrete schemas + common、345 instances、5 copy assertions、3 dialect probes。新增 focused 5项及起始 HEAD 精确两项失败负控见 [Workspace_Content_Submodule_Evidence.md](Workspace_Content_Submodule_Evidence.md)。ADR-0008 保持 Proposed，等待 fresh independent whole-Gate review。
 
 ```powershell
 uv run python docs/ai/reference/continuation-finalize/validation/workspace_content_regression.py
