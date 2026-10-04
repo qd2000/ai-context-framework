@@ -136,6 +136,92 @@ CANDIDATE_MARKER_FIELDS = (
     "package_digest",
     "guard_publication_digest",
 )
+CANDIDATE_MARKER_SCHEMA_VERSION = "acf.continuation.candidate-marker.v1"
+CANDIDATE_MARKER_RECORD_FIELDS = CANDIDATE_MARKER_FIELDS + (
+    "marker_digest",
+    "published_at",
+)
+GUARD_PUBLICATION_SCHEMA_VERSION = "acf.continuation.guard-publication.v1"
+GUARD_PUBLICATION_DOMAIN = "acf.finalize.guard-publication.v1"
+GUARD_PUBLICATION_DIGEST_FIELDS = (
+    "schema_version",
+    "task_instance_id",
+    "operation_id",
+    "transaction_epoch",
+    "package_digest",
+    "state",
+    "revision",
+    "published_guard_revision",
+    "published_guard_digest",
+    "initial_guard_cancellation",
+)
+GUARD_PUBLICATION_RECORD_FIELDS = GUARD_PUBLICATION_DIGEST_FIELDS + (
+    "record_digest",
+    "updated_at",
+)
+TRANSACTION_PACKAGE_SCHEMA_VERSION = "acf.continuation.transaction-package.v1"
+TRANSACTION_PACKAGE_FIELDS = (
+    "schema_version",
+    "operation_id",
+    "finalize_scope_id",
+    "task_instance_id",
+    "task_id",
+    "client_request_id",
+    "request_digest",
+    "lease_id",
+    "generation",
+    "expected_head",
+    "transaction_epoch",
+    "package_digest",
+    "credential_verifier_digest",
+    "effect_contract_digest",
+    "effect_snapshot_digest",
+    "effect_snapshot_locator",
+    "original_plan_digest",
+    "original_plan_locator",
+    "target_manifest_digest",
+    "targets",
+    "prepared_workspace_fingerprint",
+    "prepared_workspace_snapshot_digest",
+    "reservation_id",
+    "durability_level",
+    "storage_reservation_bytes",
+    "cleanup_intent_source",
+    "guard_publication_locator",
+    "published_at",
+    "prepared_workspace_snapshot_locator",
+)
+TRANSACTION_TARGET_FIELDS = (
+    "logical_target",
+    "classification",
+    "path_safety",
+    "ordinal",
+    "disposition",
+    "before_state",
+    "before_digest",
+    "before_blob_locator",
+    "after_state",
+    "after_digest",
+    "after_blob_locator",
+)
+CLEANUP_INTENT_SOURCE_FIELDS = (
+    "owner_context_id",
+    "owner_context_digest",
+    "runner_id",
+    "handoff_obligation_id",
+    "handoff_payload_digest",
+    "handoff_payload_locator",
+    "cleanup_intent_digest",
+)
+TRANSACTION_TARGET_LAYOUT = (
+    ("state.json", frozenset({"write_after"})),
+    ("rounds.json", frozenset({"write_after", "preserve_current"})),
+    ("workspace.json", frozenset({"write_after", "preserve_current"})),
+    ("last_run.json", frozenset({"write_after"})),
+    ("coordination.json", frozenset({"write_after", "preserve_current"})),
+    ("lease.json", frozenset({"delete_after"})),
+)
+TRANSACTION_DURABILITY_LEVELS = frozenset({"E", "P", "R", "L"})
 CONTROL_V2_RECORD_FIELDS = (
     "schema_version",
     "protocol_version",
@@ -228,6 +314,24 @@ _WINDOWS_RESERVED_BASENAMES = {
 def _require_safe_identity(value: Any, *, label: str) -> str:
     if not isinstance(value, str) or _SAFE_IDENTITY_RE.fullmatch(value) is None:
         raise ContinuationCanonicalJsonError(f"{label} must match safe_identity")
+    return value
+
+
+def _require_identity(value: Any, *, label: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 256:
+        raise ContinuationCanonicalJsonError(f"{label} must be a non-empty string up to 256 characters")
+    return value
+
+
+def _require_safe_locator(value: Any, *, label: str) -> str:
+    if not isinstance(value, str) or _SAFE_LOCATOR_RE.fullmatch(value) is None:
+        raise ContinuationCanonicalJsonError(f"{label} must match safe_locator")
+    return value
+
+
+def _require_non_negative_integer(value: Any, *, label: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ContinuationCanonicalJsonError(f"{label} must be a non-negative integer")
     return value
 
 
@@ -425,6 +529,297 @@ def candidate_marker_digest(record: Mapping[str, Any]) -> str:
         record,
         CANDIDATE_MARKER_FIELDS,
     )
+
+
+def guard_publication_digest(record: Mapping[str, Any]) -> str:
+    return canonical_projection_digest(
+        GUARD_PUBLICATION_DOMAIN,
+        record,
+        GUARD_PUBLICATION_DIGEST_FIELDS,
+    )
+
+
+def _validate_nullable_safe_identity(value: Any, *, label: str) -> None:
+    if value is not None:
+        _require_safe_identity(value, label=label)
+
+
+def _validate_nullable_digest(value: Any, *, label: str) -> None:
+    if value is not None:
+        _require_digest(value, label=label)
+
+
+def _validate_nullable_safe_locator(value: Any, *, label: str) -> None:
+    if value is not None:
+        _require_safe_locator(value, label=label)
+
+
+def _validate_transaction_target(
+    target: Any,
+    *,
+    ordinal: int,
+    logical_target: str,
+    allowed_dispositions: frozenset[str],
+) -> None:
+    label = f"transaction package target {ordinal}"
+    if not isinstance(target, Mapping):
+        raise ContinuationCanonicalJsonError(f"{label} must be an object")
+    _require_exact_fields(target, TRANSACTION_TARGET_FIELDS, label=label)
+    if target["logical_target"] != logical_target:
+        raise ContinuationCanonicalJsonError(f"{label} logical_target is invalid")
+    if target["classification"] != "canonical_state":
+        raise ContinuationCanonicalJsonError(f"{label} classification is invalid")
+    if target["path_safety"] != "allowlisted":
+        raise ContinuationCanonicalJsonError(f"{label} path_safety is invalid")
+    if type(target["ordinal"]) is not int or target["ordinal"] != ordinal:
+        raise ContinuationCanonicalJsonError(f"{label} ordinal is invalid")
+    disposition = target["disposition"]
+    if not isinstance(disposition, str) or disposition not in allowed_dispositions:
+        raise ContinuationCanonicalJsonError(f"{label} disposition is invalid")
+
+    before_state = target["before_state"]
+    if not isinstance(before_state, str) or before_state not in {"present", "absent"}:
+        raise ContinuationCanonicalJsonError(f"{label} before_state is invalid")
+    if before_state == "present":
+        _require_digest(target["before_digest"], label=f"{label} before_digest")
+        _require_safe_locator(
+            target["before_blob_locator"], label=f"{label} before_blob_locator"
+        )
+    elif target["before_digest"] is not None or target["before_blob_locator"] is not None:
+        raise ContinuationCanonicalJsonError(
+            f"{label} absent before_state requires null digest and locator"
+        )
+
+    after_state = target["after_state"]
+    if not isinstance(after_state, str) or after_state not in {"present", "absent"}:
+        raise ContinuationCanonicalJsonError(f"{label} after_state is invalid")
+    if disposition == "write_after":
+        if after_state != "present":
+            raise ContinuationCanonicalJsonError(f"{label} write_after requires present after_state")
+        _require_digest(target["after_digest"], label=f"{label} after_digest")
+        _require_safe_locator(target["after_blob_locator"], label=f"{label} after_blob_locator")
+    elif disposition == "delete_after":
+        if (
+            after_state != "absent"
+            or target["after_digest"] is not None
+            or target["after_blob_locator"] is not None
+        ):
+            raise ContinuationCanonicalJsonError(
+                f"{label} delete_after requires absent state and null after evidence"
+            )
+    else:
+        if target["after_blob_locator"] is not None:
+            raise ContinuationCanonicalJsonError(
+                f"{label} preserve_current requires a null after_blob_locator"
+            )
+        if after_state == "present":
+            _require_digest(target["after_digest"], label=f"{label} after_digest")
+        elif target["after_digest"] is not None:
+            raise ContinuationCanonicalJsonError(
+                f"{label} absent after_state requires a null after_digest"
+            )
+
+
+def _validate_cleanup_intent_source(source: Any) -> None:
+    if not isinstance(source, Mapping):
+        raise ContinuationCanonicalJsonError("cleanup_intent_source must be an object")
+    _require_exact_fields(
+        source,
+        CLEANUP_INTENT_SOURCE_FIELDS,
+        label="cleanup_intent_source",
+    )
+    _validate_nullable_safe_identity(source["owner_context_id"], label="owner_context_id")
+    _validate_nullable_digest(source["owner_context_digest"], label="owner_context_digest")
+    _validate_nullable_safe_identity(source["runner_id"], label="runner_id")
+    _validate_nullable_safe_identity(
+        source["handoff_obligation_id"], label="handoff_obligation_id"
+    )
+    _validate_nullable_digest(source["handoff_payload_digest"], label="handoff_payload_digest")
+    _validate_nullable_safe_locator(
+        source["handoff_payload_locator"], label="handoff_payload_locator"
+    )
+    _require_digest(source["cleanup_intent_digest"], label="cleanup_intent_digest")
+
+
+def validate_transaction_package(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the frozen top-level and nested transaction-package v1 contract."""
+
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("transaction package must be an object")
+    _require_exact_fields(record, TRANSACTION_PACKAGE_FIELDS, label="transaction package")
+    if record["schema_version"] != TRANSACTION_PACKAGE_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("transaction package schema_version is invalid")
+    for field in (
+        "operation_id",
+        "finalize_scope_id",
+        "task_instance_id",
+        "task_id",
+        "client_request_id",
+        "lease_id",
+        "transaction_epoch",
+    ):
+        _require_safe_identity(record[field], label=field)
+    _require_non_negative_integer(record["generation"], label="generation")
+    expected_head = record["expected_head"]
+    if not isinstance(expected_head, str) or _EXPECTED_HEAD_RE.fullmatch(expected_head) is None:
+        raise ContinuationCanonicalJsonError("expected_head must be lowercase 40-64 hex")
+    for field in (
+        "request_digest",
+        "package_digest",
+        "credential_verifier_digest",
+        "effect_contract_digest",
+        "effect_snapshot_digest",
+        "original_plan_digest",
+        "target_manifest_digest",
+        "prepared_workspace_fingerprint",
+        "prepared_workspace_snapshot_digest",
+    ):
+        _require_digest(record[field], label=field)
+    for field in ("effect_snapshot_locator", "original_plan_locator"):
+        _require_safe_locator(record[field], label=field)
+
+    targets = record["targets"]
+    if not isinstance(targets, list) or len(targets) != len(TRANSACTION_TARGET_LAYOUT):
+        raise ContinuationCanonicalJsonError("transaction package targets must contain exactly six items")
+    for ordinal, (logical_target, dispositions) in enumerate(TRANSACTION_TARGET_LAYOUT):
+        _validate_transaction_target(
+            targets[ordinal],
+            ordinal=ordinal,
+            logical_target=logical_target,
+            allowed_dispositions=dispositions,
+        )
+    if len({canonical_json_bytes(target) for target in targets}) != len(targets):
+        raise ContinuationCanonicalJsonError("transaction package targets must be unique")
+
+    _require_identity(record["reservation_id"], label="reservation_id")
+    if (
+        not isinstance(record["durability_level"], str)
+        or record["durability_level"] not in TRANSACTION_DURABILITY_LEVELS
+    ):
+        raise ContinuationCanonicalJsonError("durability_level is invalid")
+    _require_non_negative_integer(
+        record["storage_reservation_bytes"], label="storage_reservation_bytes"
+    )
+    _validate_cleanup_intent_source(record["cleanup_intent_source"])
+    if record["guard_publication_locator"] != "guard-publication.json":
+        raise ContinuationCanonicalJsonError("guard_publication_locator is invalid")
+    if record["prepared_workspace_snapshot_locator"] != "prepared-workspace-components.json":
+        raise ContinuationCanonicalJsonError("prepared_workspace_snapshot_locator is invalid")
+    _require_timestamp(record["published_at"], label="transaction package published_at")
+    if record["package_digest"] != transaction_package_digest(record):
+        raise ContinuationCanonicalJsonError("transaction package package_digest does not match content")
+    return dict(record)
+
+
+def build_initial_guard_publication(
+    *,
+    task_instance_id: str,
+    operation_id: str,
+    transaction_epoch: str,
+    package_digest: str,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Build the frozen revision-0 proof that no live guard was published yet."""
+
+    _require_safe_identity(task_instance_id, label="task_instance_id")
+    _require_safe_identity(operation_id, label="operation_id")
+    _require_safe_identity(transaction_epoch, label="transaction_epoch")
+    _require_digest(package_digest, label="package_digest")
+    _require_timestamp(updated_at, label="guard publication updated_at")
+    record: dict[str, Any] = {
+        "schema_version": GUARD_PUBLICATION_SCHEMA_VERSION,
+        "task_instance_id": task_instance_id,
+        "operation_id": operation_id,
+        "transaction_epoch": transaction_epoch,
+        "package_digest": package_digest,
+        "state": "not_attempted",
+        "revision": 0,
+        "published_guard_revision": None,
+        "published_guard_digest": None,
+        "initial_guard_cancellation": None,
+    }
+    record["record_digest"] = guard_publication_digest(record)
+    record["updated_at"] = updated_at
+    return record
+
+
+def validate_initial_guard_publication(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the exact revision-0 publication proof bound into a candidate marker."""
+
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("guard publication must be an object")
+    _require_exact_fields(record, GUARD_PUBLICATION_RECORD_FIELDS, label="guard publication")
+    if record["schema_version"] != GUARD_PUBLICATION_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("guard publication schema_version is invalid")
+    _require_safe_identity(record["task_instance_id"], label="task_instance_id")
+    _require_safe_identity(record["operation_id"], label="operation_id")
+    _require_safe_identity(record["transaction_epoch"], label="transaction_epoch")
+    _require_digest(record["package_digest"], label="package_digest")
+    if (
+        record["state"] != "not_attempted"
+        or type(record["revision"]) is not int
+        or record["revision"] != 0
+    ):
+        raise ContinuationCanonicalJsonError(
+            "candidate marker requires the initial not_attempted revision-0 publication proof"
+        )
+    if record["published_guard_revision"] is not None or record["published_guard_digest"] is not None:
+        raise ContinuationCanonicalJsonError("initial guard publication cannot already bind a guard")
+    if record["initial_guard_cancellation"] is not None:
+        raise ContinuationCanonicalJsonError("initial guard publication cannot already be cancelled")
+    _require_digest(record["record_digest"], label="guard publication record_digest")
+    _require_timestamp(record["updated_at"], label="guard publication updated_at")
+    expected_digest = guard_publication_digest(record)
+    if record["record_digest"] != expected_digest:
+        raise ContinuationCanonicalJsonError("guard publication record_digest does not match content")
+    return dict(record)
+
+
+def build_candidate_marker(
+    package: Mapping[str, Any],
+    initial_guard_publication: Mapping[str, Any],
+    *,
+    published_at: str,
+) -> dict[str, Any]:
+    """Build the immutable formal-operation marker from package and revision-0 lineage."""
+
+    package = validate_transaction_package(package)
+    publication = validate_initial_guard_publication(initial_guard_publication)
+    for field in ("task_instance_id", "operation_id", "transaction_epoch", "package_digest"):
+        if publication[field] != package[field]:
+            raise ContinuationCanonicalJsonError(
+                f"guard publication {field} does not match transaction package"
+            )
+    _require_timestamp(published_at, label="candidate marker published_at")
+    marker: dict[str, Any] = {
+        "schema_version": CANDIDATE_MARKER_SCHEMA_VERSION,
+        "task_instance_id": package["task_instance_id"],
+        "operation_id": package["operation_id"],
+        "transaction_epoch": package["transaction_epoch"],
+        "package_digest": package["package_digest"],
+        "guard_publication_digest": publication["record_digest"],
+    }
+    marker["marker_digest"] = candidate_marker_digest(marker)
+    marker["published_at"] = published_at
+    return marker
+
+
+def validate_candidate_marker(record: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("candidate marker must be an object")
+    _require_exact_fields(record, CANDIDATE_MARKER_RECORD_FIELDS, label="candidate marker")
+    if record["schema_version"] != CANDIDATE_MARKER_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("candidate marker schema_version is invalid")
+    _require_safe_identity(record["task_instance_id"], label="task_instance_id")
+    _require_safe_identity(record["operation_id"], label="operation_id")
+    _require_safe_identity(record["transaction_epoch"], label="transaction_epoch")
+    _require_digest(record["package_digest"], label="package_digest")
+    _require_digest(record["guard_publication_digest"], label="guard_publication_digest")
+    _require_digest(record["marker_digest"], label="marker_digest")
+    _require_timestamp(record["published_at"], label="candidate marker published_at")
+    if record["marker_digest"] != candidate_marker_digest(record):
+        raise ContinuationCanonicalJsonError("candidate marker marker_digest does not match content")
+    return dict(record)
 
 
 def transaction_package_digest(record: Mapping[str, Any]) -> str:
@@ -901,6 +1296,8 @@ __all__ = [
     "CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION",
     "CANDIDATE_MARKER_DOMAIN",
     "CANDIDATE_MARKER_FIELDS",
+    "CANDIDATE_MARKER_RECORD_FIELDS",
+    "CANDIDATE_MARKER_SCHEMA_VERSION",
     "CONFIG_V2_RECORD_DOMAIN",
     "CONFIG_V2_RECORD_FIELDS",
     "CONTROL_V2_RECORD_DOMAIN",
@@ -916,12 +1313,20 @@ __all__ = [
     "FINALIZE_REQUEST_DOMAIN",
     "FINALIZE_SCOPE_DOMAIN",
     "FileSnapshot",
+    "GUARD_PUBLICATION_DIGEST_FIELDS",
+    "GUARD_PUBLICATION_DOMAIN",
+    "GUARD_PUBLICATION_RECORD_FIELDS",
+    "GUARD_PUBLICATION_SCHEMA_VERSION",
     "MIGRATION_RECORD_DOMAIN",
     "MIGRATION_RECORD_FIELDS",
     "REQUEST_PAYLOAD_FIELDS",
     "TERMINAL_RECEIPT_DOMAIN",
     "TRANSACTION_GUARD_DOMAIN",
     "TRANSACTION_PACKAGE_DOMAIN",
+    "TRANSACTION_PACKAGE_FIELDS",
+    "TRANSACTION_PACKAGE_SCHEMA_VERSION",
+    "build_candidate_marker",
+    "build_initial_guard_publication",
     "candidate_marker_digest",
     "caller_request_locator",
     "canonical_domain_digest",
@@ -932,6 +1337,7 @@ __all__ = [
     "config_v2_record_digest",
     "control_v2_record_digest",
     "finalize_scope_id",
+    "guard_publication_digest",
     "migration_record_digest",
     "operation_id",
     "publish_immutable_bytes",
@@ -941,5 +1347,8 @@ __all__ = [
     "terminal_receipt_digest",
     "transaction_guard_digest",
     "transaction_package_digest",
+    "validate_transaction_package",
+    "validate_candidate_marker",
     "validate_caller_request_envelope",
+    "validate_initial_guard_publication",
 ]

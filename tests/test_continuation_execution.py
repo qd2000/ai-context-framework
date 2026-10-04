@@ -74,6 +74,82 @@ class ContinuationExecutionTests(unittest.TestCase):
             index += 1
         return normalized
 
+    @staticmethod
+    def _protocol_v2_transaction_package(
+        *,
+        operation_id: str = "operation-1",
+        transaction_epoch: str = "epoch-3",
+    ) -> dict[str, object]:
+        target_contracts = (
+            ("state.json", "write_after"),
+            ("rounds.json", "preserve_current"),
+            ("workspace.json", "preserve_current"),
+            ("last_run.json", "write_after"),
+            ("coordination.json", "preserve_current"),
+            ("lease.json", "delete_after"),
+        )
+        targets: list[dict[str, object]] = []
+        for ordinal, (logical_target, disposition) in enumerate(target_contracts):
+            writes_after = disposition == "write_after"
+            targets.append(
+                {
+                    "logical_target": logical_target,
+                    "classification": "canonical_state",
+                    "path_safety": "allowlisted",
+                    "ordinal": ordinal,
+                    "disposition": disposition,
+                    "before_state": "absent",
+                    "before_digest": None,
+                    "before_blob_locator": None,
+                    "after_state": "present" if writes_after else "absent",
+                    "after_digest": (f"{ordinal + 1:x}" * 64) if writes_after else None,
+                    "after_blob_locator": (
+                        f"blobs/after-{logical_target}" if writes_after else None
+                    ),
+                }
+            )
+        package: dict[str, object] = {
+            "schema_version": "acf.continuation.transaction-package.v1",
+            "operation_id": operation_id,
+            "finalize_scope_id": "finalize-scope-1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "request-1",
+            "request_digest": "1" * 64,
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": "a" * 40,
+            "transaction_epoch": transaction_epoch,
+            "package_digest": "0" * 64,
+            "credential_verifier_digest": "2" * 64,
+            "effect_contract_digest": "3" * 64,
+            "effect_snapshot_digest": "4" * 64,
+            "effect_snapshot_locator": "evidence/effect-snapshot.json",
+            "original_plan_digest": "5" * 64,
+            "original_plan_locator": "evidence/original-plan.json",
+            "target_manifest_digest": "6" * 64,
+            "targets": targets,
+            "prepared_workspace_fingerprint": "7" * 64,
+            "prepared_workspace_snapshot_digest": "8" * 64,
+            "reservation_id": "reservation-1",
+            "durability_level": "E",
+            "storage_reservation_bytes": 4096,
+            "cleanup_intent_source": {
+                "owner_context_id": None,
+                "owner_context_digest": None,
+                "runner_id": None,
+                "handoff_obligation_id": None,
+                "handoff_payload_digest": None,
+                "handoff_payload_locator": None,
+                "cleanup_intent_digest": "9" * 64,
+            },
+            "guard_publication_locator": "guard-publication.json",
+            "published_at": "2026-10-04T15:00:00+09:00",
+            "prepared_workspace_snapshot_locator": "prepared-workspace-components.json",
+        }
+        package["package_digest"] = continuation_transaction.transaction_package_digest(package)
+        return package
+
     def run_raw_json(self, args: list[str], *, already_json: bool = False) -> tuple[int, dict[str, object], str]:
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -961,7 +1037,7 @@ class ContinuationExecutionTests(unittest.TestCase):
             "schema_version": "acf.continuation.candidate-marker.v1",
             "task_instance_id": "task-instance-1",
             "operation_id": "operation-1",
-            "transaction_epoch": 3,
+            "transaction_epoch": "epoch-3",
             "package_digest": "package-1",
             "guard_publication_digest": "guard-publication-1",
             "marker_digest": "ignored-self",
@@ -977,7 +1053,7 @@ class ContinuationExecutionTests(unittest.TestCase):
         self.assertNotEqual(
             original,
             continuation_transaction.candidate_marker_digest(
-                {**marker, "transaction_epoch": 4}
+                {**marker, "transaction_epoch": "epoch-4"}
             ),
         )
 
@@ -1045,6 +1121,169 @@ class ContinuationExecutionTests(unittest.TestCase):
                 {**receipt, "domain_outcome": "abandoned_before_guard"}
             ),
         )
+
+    def test_protocol_v2_candidate_marker_binds_initial_guard_publication_lineage(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        self.assertEqual(package, continuation_transaction.validate_transaction_package(package))
+        publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-1",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            publication,
+            published_at="2026-10-04T15:00:02+09:00",
+        )
+
+        self.assertEqual("not_attempted", publication["state"])
+        self.assertEqual(0, publication["revision"])
+        self.assertEqual(publication["record_digest"], marker["guard_publication_digest"])
+        self.assertEqual(
+            marker,
+            continuation_transaction.validate_candidate_marker(marker),
+        )
+
+        later_publication = {
+            **publication,
+            "state": "published",
+            "revision": 2,
+            "published_guard_revision": 1,
+            "published_guard_digest": "a" * 64,
+            "updated_at": "2026-10-04T15:05:00+09:00",
+        }
+        later_publication["record_digest"] = continuation_transaction.guard_publication_digest(
+            later_publication
+        )
+        self.assertNotEqual(
+            publication["record_digest"],
+            later_publication["record_digest"],
+        )
+        self.assertEqual(publication["record_digest"], marker["guard_publication_digest"])
+
+    def test_protocol_v2_candidate_marker_rejects_noninitial_or_mismatched_lineage(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-1",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+
+        noninitial = {**publication, "state": "publish_intent", "revision": 1}
+        noninitial["record_digest"] = continuation_transaction.guard_publication_digest(noninitial)
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "revision-0",
+        ):
+            continuation_transaction.build_candidate_marker(
+                package,
+                noninitial,
+                published_at="2026-10-04T15:00:02+09:00",
+            )
+
+        mismatched = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-2",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "operation_id does not match",
+        ):
+            continuation_transaction.build_candidate_marker(
+                package,
+                mismatched,
+                published_at="2026-10-04T15:00:02+09:00",
+            )
+
+        bad_package = {**package, "transaction_epoch": "epoch-4"}
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "package_digest does not match",
+        ):
+            continuation_transaction.build_candidate_marker(
+                bad_package,
+                publication,
+                published_at="2026-10-04T15:00:02+09:00",
+            )
+
+    def test_protocol_v2_candidate_marker_rejects_invalid_package_contract(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-1",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+
+        incomplete_package = {
+            key: value
+            for key, value in package.items()
+            if key != "prepared_workspace_snapshot_locator"
+        }
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "transaction package fields are invalid",
+        ):
+            continuation_transaction.build_candidate_marker(
+                incomplete_package,
+                publication,
+                published_at="2026-10-04T15:00:02+09:00",
+            )
+
+        wrong_version = {**package, "schema_version": "acf.continuation.transaction-package.v0"}
+        wrong_version["package_digest"] = continuation_transaction.transaction_package_digest(
+            wrong_version
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "schema_version is invalid",
+        ):
+            continuation_transaction.build_candidate_marker(
+                wrong_version,
+                publication,
+                published_at="2026-10-04T15:00:02+09:00",
+            )
+
+        integer_epoch = {**package, "transaction_epoch": 3}
+        integer_epoch["package_digest"] = continuation_transaction.transaction_package_digest(
+            integer_epoch
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "transaction_epoch must match safe_identity",
+        ):
+            continuation_transaction.build_candidate_marker(
+                integer_epoch,
+                publication,
+                published_at="2026-10-04T15:00:02+09:00",
+            )
+
+    def test_protocol_v2_initial_guard_publication_rejects_boolean_revision(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id="task-instance-1",
+            operation_id="operation-1",
+            transaction_epoch="epoch-3",
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:00:01+09:00",
+        )
+        boolean_revision = {**publication, "revision": False}
+        boolean_revision["record_digest"] = continuation_transaction.guard_publication_digest(
+            boolean_revision
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "revision-0",
+        ):
+            continuation_transaction.validate_initial_guard_publication(boolean_revision)
 
     def test_protocol_v2_caller_request_locator_is_task_instance_wide(self) -> None:
         self.assertEqual(
