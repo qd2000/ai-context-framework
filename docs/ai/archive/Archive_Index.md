@@ -84,6 +84,7 @@
 | 2026-09-30 | workstream | WS024 | active/workstreams/WS024.md | `archive/workstreams/WS024.md` | Done | v0.0.3.102 release, PyPI publication, canonical global installation, and merge closeout verified |
 | 2026-10-03 | workstream | WS025 | active/workstreams/WS025.md | `archive/workstreams/WS025.md` | Done | Phase A merged as 06f44ac; approved terminal closeout after verified artifact handoff |
 | 2026-10-03 | workstream | WS026 | active/workstreams/WS026.md | `archive/workstreams/WS026.md` | Done | Curated handoff completed; equivalent fixture fix preserved in master; branch retained |
+| 2026-10-04 | workstream | WS027 | active/workstreams/WS027.md | `archive/workstreams/WS027.md` | Done | Gate B0 contracts passed independent review and were integrated into master as 8c4bab99a1610f53f867bf2612b2f6f2e7a1bedc. |
 <!-- ACF:ARCHIVE:INDEX-GENERATED:END -->
 
 | 日期 | 类型 | ID | 原路径 | 归档路径 | 状态 | 原因 |

@@ -40,7 +40,7 @@ Scheduled Writer 控制面可靠性增强
 
 ## 当前焦点
 
-T002
+T003
 
 ---
 
@@ -49,7 +49,8 @@ T002
 | ID | 状态 | 子任务 | 依赖 | 输出物 | 证据 | 下一步 |
 |---|---|---|---|---|---|---|
 | T001 | Done | Phase A release exception-atomic hardening | 无。 | Release write-set source map, atomic plan/executor, and fault-injection tests | Phase A merged as 06f44ac; WS025 archived and source worktree closed; WS026 equivalent fixture preserved in master, curated-handoff retired with branch preserved, marked Done and archived. | Completed; proceed to T002 Gate B0 contract freeze. |
-| T002 | Active | Gate B0 finalize transaction contract freeze | T001 Done | ADR, JSON Schema catalog, protocol state machine, migration/legacy/durability contracts, deterministic Test Contract, and independent Gate B0 review | WS027 candidate 50553757f6a6552c2075096fb6a3abde17114c85 passed the fresh independent whole-Gate review (GATE_B0_PASS); all 17 frozen contracts accepted, historical four P1 blockers closed, ADR-0008 Active, no open P0/P1. | Integrate WS027 through the ACF-managed merge path while preserving the Primary Task_Plan checkpoint; then complete Done/archive/worktree close and create the Phase B Durable Finalize Infrastructure Workstream. Do not start Phase B/C before the Gate B0 candidate is formally integrated. |
+| T002 | Done | Gate B0 finalize transaction contract freeze | T001 Done | ADR, JSON Schema catalog, protocol state machine, migration/legacy/durability contracts, deterministic Test Contract, and independent Gate B0 review | Gate B0 passed independent whole-Gate review; WS027 was integrated into master as 8c4bab99a1610f53f867bf2612b2f6f2e7a1bedc, marked Done, archived, and its source worktree was closed. | Completed; proceed to T003 Phase B durable finalize infrastructure. |
+| T003 | Active | Phase B durable finalize infrastructure | T002 Done | Protocol v2, task_instance_id, resumable migration, transaction package/guard/terminal receipt, direct lookup and repair, recover/abort/resolve, workspace resolution package, storage/legacy/durability tests | Gate B0 contracts are frozen and integrated; ADR-0008 is Active. Phase B implementation has not started. | Create a single Phase B Maintenance Workstream and dedicated worktree, then begin source mapping and implementation against the frozen Gate B0 contracts. Keep overlapping continuation core files serial; do not start Phase C before the Phase B gate passes. |
 
 ---
 
