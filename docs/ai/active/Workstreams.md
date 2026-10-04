@@ -18,7 +18,7 @@ Active
 
 | ID | 状态 | 标题 | Owner | 写入范围 | 依赖 | 输出物 | 详情 |
 |---|---|---|---|---|---|---|---|
-| WS027 | Active | Gate B0 finalize transaction contract freeze | Scheduled Writer Supervisor | 详情(4 项) |  | Gate B0 frozen contract artifacts | active/workstreams/WS027.md |
+| WS027 | ReadyToMerge | Gate B0 finalize transaction contract freeze | Scheduled Writer Supervisor | 详情(4 项) |  | Gate B0 frozen contract artifacts | active/workstreams/WS027.md |
 
 ---
 
