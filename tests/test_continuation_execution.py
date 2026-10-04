@@ -1165,6 +1165,123 @@ class ContinuationExecutionTests(unittest.TestCase):
                     persisted_at="2026-10-04T16:46:00+09:00",
                 )
 
+    def test_protocol_v2_existing_caller_request_requires_full_typed_schema(self) -> None:
+        payload = {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "req-typed",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": "a" * 40,
+            "mode": "handoff",
+            "checkpoint": {
+                "schema_version": "acf.continuation.checkpoint-payload.v1",
+                "status": "running",
+                "stage": "phase-b",
+                "next_action": "continue",
+                "completed": [],
+                "constraints": [],
+                "supersede_constraints": [],
+                "evidence_refs": [],
+                "open_questions": [],
+                "resolve_open_questions": [],
+                "plan_refs": [],
+                "verification": [],
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            envelope = continuation_transaction.build_caller_request_envelope(
+                payload,
+                persisted_at="2026-10-04T16:45:00+09:00",
+            )
+            invalid_payload = {
+                **payload,
+                "checkpoint": {**payload["checkpoint"], "status": "done"},
+            }
+            envelope["payload"] = invalid_payload
+            envelope["request_digest"] = continuation_transaction.request_payload_digest(
+                invalid_payload
+            )
+            envelope["canonical_request_bytes_b64"] = base64.b64encode(
+                continuation_transaction.canonical_json_bytes(invalid_payload)
+            ).decode("ascii")
+            path = runtime_root / continuation_transaction.caller_request_locator("req-typed")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(continuation_transaction.canonical_json_bytes(envelope))
+
+            with self.assertRaisesRegex(
+                continuation_transaction.ContinuationRequestInvalid,
+                "checkpoint status",
+            ):
+                continuation_transaction.bind_caller_request_envelope(
+                    runtime_root,
+                    payload,
+                    persisted_at="2026-10-04T16:46:00+09:00",
+                )
+
+            envelope = continuation_transaction.build_caller_request_envelope(
+                payload,
+                persisted_at="2026-10-04T16:45:00+09:00",
+            )
+            envelope["persisted_at"] = "garbage"
+            path.write_bytes(continuation_transaction.canonical_json_bytes(envelope))
+            with self.assertRaisesRegex(
+                continuation_transaction.ContinuationRequestInvalid,
+                "RFC3339",
+            ):
+                continuation_transaction.bind_caller_request_envelope(
+                    runtime_root,
+                    payload,
+                    persisted_at="2026-10-04T16:46:00+09:00",
+                )
+
+    def test_protocol_v2_misplaced_caller_request_is_request_invalid(self) -> None:
+        payload = {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "req-a",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": "a" * 40,
+            "mode": "handoff",
+            "checkpoint": {
+                "schema_version": "acf.continuation.checkpoint-payload.v1",
+                "status": "running",
+                "stage": "phase-b",
+                "next_action": "continue",
+                "completed": [],
+                "constraints": [],
+                "supersede_constraints": [],
+                "evidence_refs": [],
+                "open_questions": [],
+                "resolve_open_questions": [],
+                "plan_refs": [],
+                "verification": [],
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            envelope = continuation_transaction.build_caller_request_envelope(
+                payload,
+                persisted_at="2026-10-04T16:45:00+09:00",
+            )
+            wrong_path = runtime_root / continuation_transaction.caller_request_locator("req-b")
+            wrong_path.parent.mkdir(parents=True)
+            wrong_path.write_bytes(continuation_transaction.canonical_json_bytes(envelope))
+
+            with self.assertRaisesRegex(
+                continuation_transaction.ContinuationRequestInvalid,
+                "locator identity",
+            ):
+                continuation_transaction.bind_caller_request_envelope(
+                    runtime_root,
+                    {**payload, "client_request_id": "req-b"},
+                    persisted_at="2026-10-04T16:46:00+09:00",
+                )
+
     @unittest.skipUnless(os.name == "nt", "Windows junction semantics")
     def test_protocol_v2_caller_request_rejects_junction_before_read_or_write(self) -> None:
         payload = {

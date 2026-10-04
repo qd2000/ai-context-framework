@@ -22,6 +22,7 @@ import re
 import stat
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -100,6 +101,32 @@ REQUEST_PAYLOAD_FIELDS = (
     "expected_head",
     "mode",
     "checkpoint",
+)
+REQUEST_PAYLOAD_SCHEMA_VERSION = "acf.continuation.request-payload.v1"
+CHECKPOINT_PAYLOAD_SCHEMA_VERSION = "acf.continuation.checkpoint-payload.v1"
+CHECKPOINT_PAYLOAD_FIELDS = (
+    "schema_version",
+    "status",
+    "stage",
+    "next_action",
+    "completed",
+    "constraints",
+    "supersede_constraints",
+    "evidence_refs",
+    "open_questions",
+    "resolve_open_questions",
+    "plan_refs",
+    "verification",
+)
+CHECKPOINT_TEXT_LIST_FIELDS = (
+    "completed",
+    "constraints",
+    "supersede_constraints",
+    "evidence_refs",
+    "open_questions",
+    "resolve_open_questions",
+    "plan_refs",
+    "verification",
 )
 CANDIDATE_MARKER_FIELDS = (
     "schema_version",
@@ -180,6 +207,14 @@ MIGRATION_RECORD_FIELDS = (
     "receipt_digest",
 )
 _SAFE_LOCATOR_IDENTITY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$")
+_SAFE_IDENTITY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$")
+_SAFE_LOCATOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,1023}$")
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+_EXPECTED_HEAD_RE = re.compile(r"^[0-9a-f]{40,64}$")
+_RFC3339_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+)
+_CHECKPOINT_STATUSES = {"running", "waiting_external", "reconciling"}
 _WINDOWS_RESERVED_BASENAMES = {
     "AUX",
     "CON",
@@ -188,6 +223,81 @@ _WINDOWS_RESERVED_BASENAMES = {
     *(f"COM{index}" for index in range(1, 10)),
     *(f"LPT{index}" for index in range(1, 10)),
 }
+
+
+def _require_safe_identity(value: Any, *, label: str) -> str:
+    if not isinstance(value, str) or _SAFE_IDENTITY_RE.fullmatch(value) is None:
+        raise ContinuationCanonicalJsonError(f"{label} must match safe_identity")
+    return value
+
+
+def _require_digest(value: Any, *, label: str) -> str:
+    if not isinstance(value, str) or _DIGEST_RE.fullmatch(value) is None:
+        raise ContinuationCanonicalJsonError(f"{label} must be a lowercase SHA-256 digest")
+    return value
+
+
+def _require_timestamp(value: Any, *, label: str) -> str:
+    if not isinstance(value, str) or _RFC3339_RE.fullmatch(value) is None:
+        raise ContinuationCanonicalJsonError(f"{label} must be an RFC3339 date-time")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ContinuationCanonicalJsonError(f"{label} must be an RFC3339 date-time") from exc
+    if parsed.tzinfo is None:
+        raise ContinuationCanonicalJsonError(f"{label} must include a timezone")
+    return value
+
+
+def _validate_checkpoint_payload(checkpoint: Any) -> None:
+    if not isinstance(checkpoint, Mapping):
+        raise ContinuationCanonicalJsonError("checkpoint must be an object")
+    _require_exact_fields(checkpoint, CHECKPOINT_PAYLOAD_FIELDS, label="checkpoint payload")
+    if checkpoint["schema_version"] != CHECKPOINT_PAYLOAD_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("checkpoint schema_version is invalid")
+    status = checkpoint["status"]
+    if status is not None and status not in _CHECKPOINT_STATUSES:
+        raise ContinuationCanonicalJsonError("checkpoint status is invalid")
+    for field in ("stage", "next_action"):
+        value = checkpoint[field]
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value or len(value) > 512:
+            raise ContinuationCanonicalJsonError(
+                f"checkpoint {field} must be null or a non-empty string up to 512 characters"
+            )
+    for field in CHECKPOINT_TEXT_LIST_FIELDS:
+        value = checkpoint[field]
+        if not isinstance(value, list):
+            raise ContinuationCanonicalJsonError(f"checkpoint {field} must be an array")
+        if len(value) > 64:
+            raise ContinuationCanonicalJsonError(f"checkpoint {field} exceeds 64 items")
+        for item in value:
+            if not isinstance(item, str) or not item or len(item) > 4096:
+                raise ContinuationCanonicalJsonError(
+                    f"checkpoint {field} items must be non-empty strings up to 4096 characters"
+                )
+        if len(set(value)) != len(value):
+            raise ContinuationCanonicalJsonError(f"checkpoint {field} items must be unique strings")
+
+
+def _validate_request_payload(payload: Mapping[str, Any]) -> None:
+    _require_exact_fields(payload, REQUEST_PAYLOAD_FIELDS, label="request payload")
+    if payload["schema_version"] != REQUEST_PAYLOAD_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("request payload schema_version is invalid")
+    _require_safe_identity(payload["task_instance_id"], label="task_instance_id")
+    _require_safe_identity(payload["task_id"], label="task_id")
+    _require_safe_identity(payload["client_request_id"], label="client_request_id")
+    _require_safe_identity(payload["lease_id"], label="lease_id")
+    generation = payload["generation"]
+    if type(generation) is not int or generation < 0:
+        raise ContinuationCanonicalJsonError("generation must be a non-negative integer")
+    expected_head = payload["expected_head"]
+    if not isinstance(expected_head, str) or _EXPECTED_HEAD_RE.fullmatch(expected_head) is None:
+        raise ContinuationCanonicalJsonError("expected_head must be lowercase 40-64 hex")
+    if payload["mode"] != "handoff":
+        raise ContinuationCanonicalJsonError("Protocol v2 caller request mode must be handoff")
+    _validate_checkpoint_payload(payload["checkpoint"])
 
 
 def _canonical_string(value: str) -> str:
@@ -479,21 +589,12 @@ def build_caller_request_envelope(
         raise ContinuationRequestInvalid("caller-request persisted_at must be a non-empty string")
     payload_copy = dict(payload)
     try:
-        _require_exact_fields(payload_copy, REQUEST_PAYLOAD_FIELDS, label="request payload")
-        if payload_copy["mode"] != "handoff":
-            raise ContinuationCanonicalJsonError("Protocol v2 caller request mode must be handoff")
+        _require_timestamp(persisted_at, label="caller-request persisted_at")
+        _validate_request_payload(payload_copy)
         task_instance_id = payload_copy["task_instance_id"]
         lease_id = payload_copy["lease_id"]
         generation = payload_copy["generation"]
         client_request_id = payload_copy["client_request_id"]
-        if not isinstance(task_instance_id, str) or not task_instance_id:
-            raise ContinuationCanonicalJsonError("task_instance_id must be a non-empty string")
-        if not isinstance(lease_id, str) or not lease_id:
-            raise ContinuationCanonicalJsonError("lease_id must be a non-empty string")
-        if type(generation) is not int or generation < 0:
-            raise ContinuationCanonicalJsonError("generation must be a non-negative integer")
-        if not isinstance(client_request_id, str):
-            raise ContinuationCanonicalJsonError("client_request_id must be a string")
         request_digest = request_payload_digest(payload_copy)
         canonical_request_bytes = canonical_json_bytes(payload_copy)
         scope_id = finalize_scope_id(
@@ -533,6 +634,13 @@ def validate_caller_request_envelope(
         _require_exact_fields(record, CALLER_REQUEST_ENVELOPE_FIELDS, label="caller-request envelope")
         if record["schema_version"] != CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION:
             raise ContinuationCanonicalJsonError("caller-request envelope schema_version is invalid")
+        _require_digest(record["request_digest"], label="request_digest")
+        _require_safe_identity(record["finalize_scope_id"], label="finalize_scope_id")
+        _require_safe_identity(record["operation_id"], label="operation_id")
+        request_file_locator = record["request_file_locator"]
+        if not isinstance(request_file_locator, str) or _SAFE_LOCATOR_RE.fullmatch(request_file_locator) is None:
+            raise ContinuationCanonicalJsonError("request_file_locator must match safe_locator")
+        _require_timestamp(record["persisted_at"], label="caller-request persisted_at")
         payload = record["payload"]
         if not isinstance(payload, Mapping):
             raise ContinuationCanonicalJsonError("caller-request payload must be an object")
@@ -541,9 +649,12 @@ def validate_caller_request_envelope(
             persisted_at=record["persisted_at"],
         )
         canonical_request_bytes_b64 = record["canonical_request_bytes_b64"]
-        if not isinstance(canonical_request_bytes_b64, str):
+        if (
+            not isinstance(canonical_request_bytes_b64, str)
+            or not 4 <= len(canonical_request_bytes_b64) <= 1048576
+        ):
             raise ContinuationCanonicalJsonError(
-                "canonical_request_bytes_b64 must be an ASCII base64 string"
+                "canonical_request_bytes_b64 must be a bounded ASCII base64 string"
             )
         try:
             decoded_request = base64.b64decode(
@@ -645,6 +756,11 @@ def bind_caller_request_envelope(
     incoming_payload = incoming["payload"]
     assert isinstance(existing_payload, Mapping)
     assert isinstance(incoming_payload, Mapping)
+    if existing["request_file_locator"] != incoming["request_file_locator"]:
+        raise ContinuationRequestInvalid(
+            "caller-request envelope locator identity does not match the requested locator",
+            path=path,
+        )
     same_binding = (
         existing_payload["task_instance_id"] == incoming_payload["task_instance_id"]
         and existing_payload["client_request_id"] == incoming_payload["client_request_id"]
