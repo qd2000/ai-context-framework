@@ -34,7 +34,7 @@
       "additionalProperties": false,
       "required": ["status", "stage", "next_action", "completed", "constraints", "supersede_constraints", "evidence_refs", "open_questions", "resolve_open_questions", "plan_refs", "verification"],
       "properties": {
-        "status": {"anyOf": [{"enum": ["ready", "running", "waiting_external", "reconciling", "blocked_human", "paused", "done"]}, {"type": "null"}]},
+        "status": {"anyOf": [{"enum": ["running", "waiting_external", "reconciling"]}, {"type": "null"}]},
         "stage": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
         "next_action": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
         "completed": {"$ref": "#/$defs/text_list"},

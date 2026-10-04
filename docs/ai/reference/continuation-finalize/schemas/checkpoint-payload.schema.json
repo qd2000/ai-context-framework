@@ -20,7 +20,7 @@
   ],
   "properties": {
     "schema_version": {"const": "acf.continuation.checkpoint-payload.v1"},
-    "status": {"anyOf": [{"enum": ["ready", "running", "waiting_external", "reconciling", "blocked_human", "paused", "done"]}, {"type": "null"}]},
+    "status": {"anyOf": [{"enum": ["running", "waiting_external", "reconciling"]}, {"type": "null"}]},
     "stage": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
     "next_action": {"anyOf": [{"type": "string", "minLength": 1, "maxLength": 512}, {"type": "null"}]},
     "completed": {"$ref": "#/$defs/text_list"},

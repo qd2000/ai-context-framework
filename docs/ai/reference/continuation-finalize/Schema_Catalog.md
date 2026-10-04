@@ -32,6 +32,7 @@
 | cleanup intent | acf.finalize.cleanup-intent.v1 | own guard clear 前 durable 的 exact responsibility identity |
 | guard publication record | acf.finalize.guard-publication.v1 | 候选 package 绑定的 guard never-published/intent/published lineage |
 | effect contract | acf.finalize.effect-contract.v1 | external effect 对 proposed state 的授权条件 |
+| effect journal projection | acf.finalize.effect-journal.v1 | complete bounded journal coverage projection；不是单条 effect observation |
 | effect snapshot | acf.finalize.effect-snapshot.v1 | fresh external effect evidence snapshot |
 | control v2 | acf.finalize.control-v2.v1 | mutable migration/continuation authority |
 | migration source-control snapshot | acf.finalize.migration-source-control.v1 / acf.finalize.migration-source-snapshot.v1 | exact typed v1 source 与独立 snapshot identity |
@@ -63,7 +64,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 |---|---|---|
 | shared types | schemas/common.schema.json | ID、digest、state 与分离的运行期/terminal domain-outcome 枚举 |
 | finalize-handoff wire request | schemas/finalize-request-wire.schema.json | Authority Plan §27.1 API wire contract；checkpoint 使用原始字段形状、不含 nested schema_version；normalize 后才注入 durable checkpoint 固定版本；caller 不能直接选择 reconciling disposition |
-| handoff checkpoint | schemas/checkpoint-payload.schema.json | complete typed checkpoint input；嵌入 request 而不是另行提交 |
+| handoff checkpoint | schemas/checkpoint-payload.schema.json | complete typed checkpoint input；嵌入 request 而不是另行提交；非 null status 仅 running/waiting_external/reconciling |
 | guard publication | schemas/guard-publication.schema.json | candidate marker 的 never-published positive proof 与 guard lineage |
 | initial publication cancellation | schemas/initial-guard-cancellation.schema.json | 外部批准/audit；publication cancelled pointer 证明消费，receipt 证明终态 |
 | storage measurement | schemas/storage-measurement.schema.json | typed NTFS free-space input；exact measurement locator/digest 绑定 reservation ledger |
@@ -87,7 +88,7 @@ Typed tuple identity 先编码为带字段名的 JSON object 再 hash，禁止�
 | resolution authority | schemas/resolution-authority.schema.json | externally verifiable authorization binding；digest 本身不等于 authenticity |
 | authority evidence | schemas/authority-evidence.schema.json | trust-root/key/policy/revocation snapshot；只保存非秘密 verification material |
 | effect contract | schemas/effect-contract.schema.json | effect kind 可接受 proposed state 的唯一 typed contract |
-| effect snapshot | schemas/effect-snapshot.schema.json | 当前 durable effect observation、external identity、responsibility、terminality；operation-result.effect_observation 可复用该完整 typed shape 报告当前 fresh 观察 |
+| effect snapshot | schemas/effect-snapshot.schema.json | 完整 bounded effect journal 的 revision/digest/count 覆盖证明 + v1 至多一个 unresolved effect 的 typed 摘要；operation-result.effect_observation 可复用该完整 typed shape 报告当前 fresh 观察 |
 | cleanup | schemas/cleanup.schema.json | post-terminal hygiene/progress；精确绑定 task-instance/operation/epoch/receipt |
 | workspace fingerprint | schemas/workspace-fingerprint.schema.json | stable workspace sample components + fingerprint digest |
 | storage reservation | schemas/reservation.schema.json | durable preflight/operation-owned capacity reservation |
@@ -117,6 +118,7 @@ common.domain_outcome 可描述运行中的 blocker；terminal-receipt 与 opera
 | authority_digest | 下述 Closure authority record 投影；signature_payload 另排除 signature_b64 与 authority_digest |
 | authority_evidence_digest | authority-evidence 中除 evidence_digest 外全部字段 |
 | effect_contract_digest | effect-contract 中除 contract_digest 外全部字段 |
+| effect_journal_digest | SHA-256(acf.finalize.effect-journal.v1 NUL canonical({schema_version="acf.continuation.effect-journal-projection.v1",journal_revision,entries}))；entries 按 effect_id Unicode scalar 排序且 effect_id 唯一，每项精确为 effect_id/effect_contract_digest/status/external_identity/responsibility/local_writer_live/terminality；必须覆盖完整 durable journal，最多 256 项 |
 | effect_snapshot_digest | effect-snapshot 中除 snapshot_digest、sampled_at 外全部字段 |
 | cleanup_intent_digest | 下述 Closure 精确 fields/domain/excluded；package seed 与 cleanup record 使用同一扁平投影，不包含 record schema_version 或 terminal receipt |
 | migration staged_control_digest / staged_receipt_digest / final receipt_digest | 下述 Migration digest projections 的精确 fields/domain；禁止把 staged receipt 当 final receipt |
@@ -237,7 +239,7 @@ staged_control_digest 绑定版本、protocol、migration/task identity、preser
 15. transaction guard 只能使用 common.guard_state；terminal receipt durable 后 own guard 可以短暂保留用于同 operation 的 intent/clear recovery，但 guard 本身永不写 committed/aborted，最终必须 absent。commit_started 一旦由 false 变 true，任何后续 guard revision 不得回 false。
 16. resolution targets 必须与 original targets 按 logical_target 一一对应且无重复；mode 决定允许的 disposition。JSON Schema 的 uniqueItems 不足以证明 logical_target 唯一，必须运行 cross-record validator。
 17. cleanup top-level completed/warning 只有在 index 与 handoff obligation 都已 terminal/not_required 时成立；否则 heavy-blob GC eligibility=false。
-18. Effect Gate 必须同时验证 typed effect-contract 与 effect-snapshot；仅有 digest 不能推导 Effect Gate 通过。
+18. Effect Gate 必须同时验证 typed effect-contract 与 effect-snapshot；仅有 digest 不能推导 Effect Gate 通过。effect-snapshot 必须绑定完整 durable journal 的 journal_revision/journal_digest/entry_count，并证明 covered_effect_ids 精确等于完整 unresolved set。unresolved 定义为 status!=none 且 terminality!=terminal；v1 unresolved_count 只允许 0/1，>1、>256 条、重复 effect_id、journal incomplete/unknown/drift 均 fail closed。
 19. task-level reservation-ledger 是 capacity authority；held_total_bytes 必须等于 ledger 中 held/operation_owned/reclaimable entry 的有效 reservation bytes 合计，所有成功 CAS revision 精确 +1。
 20. finalize_scope_id projection 固定包含 `kind=finalize-handoff`；task/lease/generation 相同但 kind 不同的操作不得共享 scope authority。
 21. `resolution_candidate` 尚未激活 authority；guard 的 active_plan_kind 必须仍是 original 且 resolution_id=null，只有 CAS 到 resolution_prepared 才切换 pointer。
@@ -246,6 +248,8 @@ staged_control_digest 绑定版本、protocol、migration/task identity、preser
 24. candidate marker 只有在 exact guard-publication record 预先 durable 后才存在；marker.guard_publication_digest 永久绑定初始 not_attempted/revision=0 projection digest，而不是后续 mutable publication record 的当前 digest。lookup/recovery 必须重建并验证该初始 projection，同时独立验证当前 publication record 的 state/revision/current digest 单调演进；revision 1/2（含 cancelled fence）不重发 marker、不增加 formal operation count。只有完整 not_attempted/revision=0、all-before、无 guard/receipt 才能证明 guard 从未发布。not_attempted+guard、publish_intent+no guard 只能按 Protocol §3.1/§3.2 恢复；published+no guard、record 遗失/损坏/异身份或 target drift 均须 needs_review，不得从 absence 推断。publish_intent/1 + exact initial live guard + clean/pending=null 是 §3.1 分支3的合法前缀，仅补 publication CAS published/2；现有 schema/projection 足以表达，无新增 record/字段。lookup/guard 不变、owner 失效与 response-loss/cancellation 分流及 fresh 正常 authority 均由该分支冻结，schema-valid 不代表满足其同锁跨 record proof。
 25. owner abort、abandon-before-guard 与 restore_original_before resolution abort 使用互不替代的 proof/domain outcome；ordinary abort 只能是 prepared/original 且 commit_started=false，resolution restore-abort 保留 resolution/authority identity。receipt 后必须先 durable 写明 cleanup/index/handoff 的 not_required 或精确责任终态；若 reservation 存在，exact operation_owned reservation 与 clean ledger entry 的 identity/revision/digest 必须匹配且完整费用仍计入 held_total_bytes，这一对记录即 future-GC responsibility，可允许 clear exact own guard，不要求先 reclaim/release，也不得减计费用。实际 reclaim/release 仍要求 own guard absent、retention 与 §8.1 其余 GC prerequisites；不得触碰 successor 或 revoke 原 owner-context。
 26. `continuation init --force` 是 legacy mutation entrypoint。v2-aware gate 必须在 shared task-state lock 下检查完整 protocol namespace，并先于 mkdir/write/replace/unlink；v2 authority、活动事务、活动 lease、未解决 external effect、不完整 lookup、未知/损坏状态均零 namespace 写拒绝。v2-unaware binary 若不可隔离，禁止 M2 activation。
+27. v2 handoff 的 effective checkpoint status 必须最终解析为 running/waiting_external/reconciling。ready/blocked_human/paused/done 不属于 finalize-handoff status domain：显式值在 wire/durable schema 拒绝；status=null 若继承到这些值则 blocking preflight_rejected，formal operation=0、business write=0。
+28. original handoff final mapping 固定：running -> state.status=running + fresh unresolved_count=0 + last_run/receipt released_to_running_handoff + wrapper normal_handoff/exit0；waiting_external -> exact final state.status=waiting_external + sole unresolved contract 显式允许 waiting_external + last_run/receipt released_to_reconciling + wrapper reconcile/exit4/review；reconciling -> exact final state.status=reconciling + final Effect Gate 对 reconciling 重验 + last_run/receipt released_to_reconciling + wrapper reconcile/exit4/review。terminal receipt、historical_result、last_run outcome 必须一致，Effect Gate 后不得隐式改 status。
 
 ## Field Classification
 

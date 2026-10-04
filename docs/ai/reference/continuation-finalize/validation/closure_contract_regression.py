@@ -292,7 +292,7 @@ class ClosureRegression(unittest.TestCase):
         self.assertEqual(checkpoint["required"], checkpoint_fields)
         self.assertEqual(payload["properties"]["checkpoint"], {"$ref": "checkpoint-payload.schema.json"})
         self.assertEqual(checkpoint["properties"]["status"]["anyOf"][0]["enum"],
-                         ["ready", "running", "waiting_external", "reconciling", "blocked_human", "paused", "done"])
+                         ["running", "waiting_external", "reconciling"])
         self.assertEqual(checkpoint["properties"]["status"]["anyOf"][1], {"type": "null"})
         self.assertEqual(checkpoint["properties"]["stage"]["anyOf"][1], {"type": "null"})
         self.assertTrue(checkpoint["properties"]["completed"]["$ref"].endswith("#/$defs/text_list"))

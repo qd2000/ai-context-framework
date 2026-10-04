@@ -1,5 +1,14 @@
 # WS027 公共合同有界回归
 
+最新 whole-Gate P1 follow-up 新增完整 effect-journal coverage 与 original handoff final-state/public-outcome 映射 oracle：
+
+```powershell
+uv run python docs/ai/reference/continuation-finalize/validation/effect_handoff_contract_regression.py
+$LASTEXITCODE
+```
+
+该 focused regression 固定 omitted prepared effect、mixed unresolved contracts、journal revision/semantic drift、257 entries、duplicate effect ID，以及 running/waiting_external/reconciling 的 exact final-state→last_run/receipt/wrapper mapping。它只证明 Gate B0 冻结合同，不证明 Phase B/C runtime durability。
+
 当前 Authority Plan follow-up 的起始 HEAD 为 `4328d53043d0a48480225a1c90375ebd77ce924d`。Authority Plan §5 的 scope/operation IDs 现在逐项引用 ADR-0008 与 Schema Catalog 的 domain-separated canonical typed JSON projections；§15 明确 v1 在 candidate marker、guard-publication record 或 transaction guard 发布前拒绝任何 submodule/gitlink，未来支持须版本化。`authority_plan_regression.py` 固定两项断言并从指定 Git object 读取 baseline：
 
 ```powershell

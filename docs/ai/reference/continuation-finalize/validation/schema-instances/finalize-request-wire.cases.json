@@ -14,7 +14,7 @@
         "expected_generation": 7,
         "expected_head": "1111111111111111111111111111111111111111",
         "checkpoint": {
-          "status": "ready",
+          "status": "running",
           "stage": "contract-review",
           "next_action": "Resolve the two cited review items.",
           "completed": ["Gate B0 contract reviewed."],
@@ -68,7 +68,7 @@
         "expected_head": "1111111111111111111111111111111111111111",
         "checkpoint": {
           "schema_version": "acf.continuation.checkpoint-payload.v1",
-          "status": "ready",
+          "status": "running",
           "stage": "contract-review",
           "next_action": "Resume review.",
           "completed": [],

@@ -180,6 +180,12 @@ Gate 只评估 proposed_state：
 
 Effect Gate 的输入必须是可验证的 effect-contract.schema.json + effect-snapshot.schema.json。snapshot.effect_contract_digest 必须指向本次验证的 contract；contract.allowed_proposed_states 是唯一可授权 waiting_external/reconciling 的集合。external identity、responsibility、local_writer_live、terminality 任一 unknown 或与 contract 要求不符即 blocked_by_effect/needs_review，禁止仅凭一个 opaque digest 判定 Gate 通过。
 
+v1 的 effect-snapshot 是“完整 journal 覆盖证明 + 至多一个 unresolved effect 的摘要”，不是从 journal 任取一条 observation。producer 必须在同一个 fresh observation boundary 读取完整 durable effect journal，并按 effect_id 的 Unicode scalar 顺序构造 canonical projection；每个 entry 精确包含 effect_id、effect_contract_digest、status、external_identity、responsibility、local_writer_live、terminality。effect_journal_digest = SHA-256("acf.finalize.effect-journal.v1" || NUL || canonical({"schema_version":"acf.continuation.effect-journal-projection.v1","journal_revision":R,"entries":[...]}))。effect_id 必须唯一；journal 不可完整读取、revision 不确定、条目超过 256 或 projection 中任一字段未知/损坏时固定 blocked_by_effect，不能截断、抽样或把 unknown 当 absent。
+
+unresolved 的唯一判定为 status != none && terminality != terminal；unknown terminality 因此仍属于 unresolved。effect_journal_entry_count 必须等于完整 projection entries 数，unresolved_effect_count 必须等于完整 projection 中 unresolved entry 数，covered_effect_ids 必须逐项、按同一顺序等于完整 unresolved effect_id 集合。v1 明确只支持 unresolved_effect_count=0 或 1；大于 1 即 blocked_by_effect，即使多个 contract 分别允许相同 proposed state 也不得合并授权。count=0 时 snapshot 的 effect_id/contract/external identity 为 null、status/responsibility/terminality 为 none；count=1 时其摘要字段必须逐字段等于唯一 unresolved entry，并验证该 entry 的 exact effect contract。这样在 journal A 中加入 prepared effect B、改变任一 contract/identity/responsibility/terminality 或发生 journal revision drift 都必须改变覆盖证明或使 Gate 拒绝，不能保持旧 snapshot 合法。
+
+Effect Gate 在任何 candidate/package publication 前执行一次，并在所有 original/resolution canonical after-image 已确定、terminal publication 前对实际最终 proposed_state.status 和 fresh 完整 journal 再执行一次。第二次 observation 必须重新计算 journal revision/digest/count/unresolved set；与用于 plan 的 snapshot 不一致时不得沿用旧 Gate 结论，进入 blocked_by_effect/needs_review。不得先对 waiting_external 通过 Gate 后再静默把最终 state 改成 reconciling，反之亦然。
+
 released_to_reconciling 是 committed domain outcome，但 wrapper MUST NOT 将其当作 normal handoff；下一 wake 必须进入 WIP/reconcile responsibility。
 
 ## 6. Request / Operation / Lookup
@@ -193,6 +199,18 @@ normalize 成功后原子持久 caller-request envelope，其 schema_version 固
 该 locator 使用 create-if-absent + reopen/hash 验证：不存在时只允许写入本次完整 envelope 并 reopen 验证；已存在时先重算已有 payload/request_digest/scope/operation identity。existing 与 incoming 的 task_instance_id/client_request_id/request_digest/canonical bytes/finalize_scope_id/operation_id 全部相同才是同一 logical attempt 的 resume/replay；任一 digest/canonical payload 不同固定 `idempotency_conflict`，零新 formal operation、零 business write。尤其 lease_id 或 generation 改变会改变 request_digest，即使新的 operation_id exact path 不存在，也必须先在 task-instance-wide request locator 命中旧 binding 并 conflict。existing record 无法完整读取、canonical bytes/digest 不自洽、locator identity 不匹配或 create/reopen 结果不确定时 fail closed 为 request_invalid/operation_lookup_incomplete，不得把 unknown 当 absent。caller-request envelope 在 task_instance 仍可能接受任何 finalize 时禁止 GC/删除；`caller_request_retention_seconds` 是 task_instance 永久 non-runnable/archived 后的**最小**保留时间，不是活动期 binding 的最大寿命。正式 operation 是否存在仍只由 candidate marker 证明；“request 已绑定但 candidate 尚未发布”的 crash prefix 仅允许同 digest/same scope 恢复同一 deterministic operation，不得生成第二 operation。
 
 v2 此合同仅 mode=handoff。normalized payload 必须内嵌 checkpoint-payload.schema.json 的完整 typed checkpoint：status、stage、next_action、completed、constraints、supersede_constraints、evidence_refs、open_questions、resolve_open_questions、plan_refs、verification 全字段参加同一个 request_digest。status/stage/next_action 的 null 表示保留 current state；所有列表字段必须显式提供，空列表表示本次无追加/退休。列表是有序、去重、有界的追加/精确退休输入；retire constraint/open question 必须在本 checkpoint 的 evidence_refs 中提供证据，否则拒绝。caller 在同一 handoff 中将该输入确定性应用到内存 proposed_state，先精确验证 retirement，再执行 Effect Gate、write-set 与 plan 推导；不得调用独立旧 checkpoint，也不得先持久化 checkpoint。payload 缺字段、额外字段、重复列表项、未知 status、秘密内容或错误 retirement 均 request_invalid/preflight_rejected、formal operation=0、canonical write=0。旧 CLI checkpoint 保持旧语义，不由 v2 重解释。
+
+v2 handoff 的非 null checkpoint.status 只接受 running | waiting_external | reconciling；wire 与 durable checkpoint schema 对 ready/blocked_human/paused/done 直接拒绝。status=null 先从 current state 解析 effective checkpoint status；若解析结果不在这三个值中，blocking preflight 返回 preflight_rejected，formal operation=0、canonical business write=0。effective status 一旦进入 original plan 就是最终 task state status，不允许在 Effect Gate 后被 wrapper、plan builder 或 terminal publication 隐式重写。
+
+original handoff 的最终映射唯一如下：
+
+| effective checkpoint / final state.status | final Effect Gate | last_run / terminal receipt domain_outcome | public wrapper |
+|---|---|---|---|
+| running | fresh unresolved_effect_count 必须为 0 | released_to_running_handoff | exit=0，routing=normal_handoff，review_required=false |
+| waiting_external | fresh unresolved_effect_count 必须为 1，且 sole contract 显式允许 waiting_external | released_to_reconciling | exit=4，routing=reconcile，review_required=true |
+| reconciling | unresolved=0 可通过；unresolved=1 时 sole contract 必须显式允许 reconciling | released_to_reconciling | exit=4，routing=reconcile，review_required=true |
+
+三种 committed handoff 都要求 final canonical after-images 与该 exact state 一致、lease.json absent，并让 last_run.json 记录同一 task_instance/lease/generation 与上表 domain_outcome。released_to_reconciling 是“本次业务 handoff 已提交但仍有 WIP/reconcile responsibility”的 terminal domain，不声称 final state 必然名为 reconciling；waiting_external 因此允许保留其精确 final status，但 wrapper 仍不得报告 normal success。terminal receipt、operation-result.historical_result 与 last_run outcome 必须三方一致。final Effect Gate 必须针对上表 exact final state 重跑；若第二次 Gate 不通过，不得发布 committed receipt。
 
 finalize_scope_id 与 operation_id 严格沿用 Catalog typed canonical projections/golden vectors，不字符串拼接。scope projection 精确包含 task_instance_id/lease_id/generation 与固定 `kind=finalize-handoff`；operation_id 独立包含 client_request_id，不含该 kind。预计算 operation_id/locator 不证明已发布 formal operation。Formal operation 仅在 blocking gates 全通过且完整 candidate marker durable 后存在。direct lookup 使用 deterministic exact path，不依赖 index；合法 immutable receipt 的历史业务结果可读，不授予当前写权限。
 

@@ -2238,6 +2238,10 @@ Finalize prepared 后禁止调用带自动before rollback语义的Phase A execut
 proposed_state
 ```
 
+Gate 的 fresh effect evidence 必须绑定完整 durable effect journal，而不是只观察某一条 external effect。v1 读取同一 observation boundary 下的完整 journal，effect_id 唯一、按 Unicode scalar 排序，最多 256 项；对每项 normalize effect_id/effect_contract_digest/status/external_identity/responsibility/local_writer_live/terminality，并以 domain `acf.finalize.effect-journal.v1` 对 {schema_version="acf.continuation.effect-journal-projection.v1", journal_revision, entries} 计算 canonical digest。journal 不完整、revision/digest 漂移、重复 ID、条目超界都 fail closed。
+
+unresolved 定义为 status!=none 且 terminality!=terminal。effect snapshot 必须同时报告完整 journal revision/digest/entry_count、unresolved_count、covered_effect_ids；covered_effect_ids 必须精确等于完整 unresolved set。v1 明确只支持 unresolved_count=0 或 1；>1 即 blocked_by_effect，不允许把多 effect 合并成一条摘要。加入第二个 prepared effect、mixed contracts 或任何 journal drift 都必须改变覆盖证明或直接拒绝。
+
 允许：
 
 - 无unresolved effect；
@@ -2256,6 +2260,18 @@ proposed_state
 - proposed_state与effect disposition冲突。
 
 Effect blocked发生于preflight，不创建formal operation。
+
+Effect Gate 还必须在 final canonical after-images 全部确定后、terminal receipt 发布前针对实际最终 proposed_state.status 重新执行；第二次 observation 必须重算完整 journal proof。不得对 waiting_external 通过 Gate 后再静默改成 reconciling，或反向改写。
+
+v2 handoff 的 effective checkpoint status 只允许 running / waiting_external / reconciling。显式 ready/blocked_human/paused/done 在 wire/durable schema 拒绝；status=null 若从 current state 继承出这些值，则 blocking preflight_rejected，formal operation=0、business write=0。
+
+original handoff 的唯一 committed 映射：
+
+- running：final state.status=running；fresh unresolved_count=0；last_run 与 terminal receipt domain_outcome=released_to_running_handoff；wrapper exit=0、normal_handoff、review_required=false。
+- waiting_external：final state.status=waiting_external；fresh unresolved_count=1 且 sole effect contract 显式允许 waiting_external；last_run 与 terminal receipt domain_outcome=released_to_reconciling；wrapper exit=4、reconcile、review_required=true。
+- reconciling：final state.status=reconciling；unresolved=0 可通过，unresolved=1 时 sole contract 必须允许 reconciling；last_run 与 terminal receipt domain_outcome=released_to_reconciling；wrapper exit=4、reconcile、review_required=true。
+
+last_run、terminal receipt 与 operation-result historical_result 必须报告一致 domain outcome。released_to_reconciling 表示已提交 handoff 仍保留 reconcile/WIP responsibility，不要求 final status 字面必须为 reconciling，因此 waiting_external 可以保持其 exact final state，但绝不能进入 normal_handoff。
 
 ---
 
@@ -2325,7 +2341,7 @@ acf continuation finalize-handoff
 | 34 | terminal历史增长 | 常规mutation不全扫历史，p95满足Gate |
 | 35 | resolution package正式激活前强杀 | original plan仍active；不执行resolution |
 | 36 | resolution激活后每个补救target写入后强杀 | 重启后继续resolution，不回原plan，不误判自身写入 |
-| 37 | waiting_external遇workspace drift再resolution | 对resolution proposed state重验effect；不绕过Gate |
+| 37 | waiting_external/reconciling final handoff 遇workspace或effect journal drift再resolution | 对 exact final proposed state 重验完整 journal coverage；加入 omitted prepared B、mixed unresolved contracts 或 revision/digest drift 必须阻断；waiting_external 保持 exact final state 但 receipt/wrapper 走 released_to_reconciling/reconcile，不绕过Gate |
 | 38 | resolution receipt | 同时解释original request、effective plan和domain_outcome |
 | 39 | original write-set存在resolution未列target | `resolution_plan_incomplete`，不得激活 |
 | 40 | migration每个持久化步骤后强杀 | 复用同一task_instance；半迁移不返回already_enabled |

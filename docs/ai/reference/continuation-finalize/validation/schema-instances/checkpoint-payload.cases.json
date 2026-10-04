@@ -44,7 +44,7 @@
       "rationale": "checkpoint 列表必须有序且无重复项。",
       "instance": {
         "schema_version": "acf.continuation.checkpoint-payload.v1",
-        "status": "ready",
+        "status": "running",
         "stage": "contract-review",
         "next_action": "Resolve the two cited review items.",
         "completed": [
