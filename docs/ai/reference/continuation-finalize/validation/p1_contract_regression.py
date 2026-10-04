@@ -412,7 +412,10 @@ class P1Regression(unittest.TestCase):
         self.assertIn('Phase B', matrix)
         self.assertIn('a7604058250b1d6537f688f48ade2f15c1aca96c', matrix)
         self.assertIn('06f44ac36702b508c46551d527285d292f2845db', matrix)
-        self.assertIn('e8d42080a047f9b3c0767340ec3990d86fb36ac0', matrix)
+        self.assertIn('012317ef36dd2d0eb0f7b088ea9b323cb46dcf01', matrix)
+        for clause in ('task-state lock', 'force 重建销毁', '持续持锁',
+                       'mkdir=write=replace=unlink=0', '`--force` 不得绕过', '禁止 activation'):
+            self.assertIn(clause, matrix)
 
     def test_task_instance_request_id_binding_across_scopes(self):
         protocol = c.read(c.BASE+'Protocol_State_Machine.md')

@@ -34,8 +34,12 @@
           "anyOf": [
             {"enum": ["standard", "long-running", "custom", "legacy"]},
             {"type": "null"},
-            {"type": "string", "pattern": "^\\s*$"},
-            {"type": "string", "pattern": "^\\s*(standard|long-running|custom|legacy)\\s*$"}
+            {"const": false},
+            {"type": "integer", "const": 0},
+            {"type": "array", "maxItems": 0},
+            {"type": "object", "maxProperties": 0},
+            {"type": "string", "pattern": "^[\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"},
+            {"type": "string", "pattern": "^[\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*(standard|long-running|custom|legacy)[\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"}
           ]
         },
         "interval_minutes": {"type": "integer", "minimum": 1},

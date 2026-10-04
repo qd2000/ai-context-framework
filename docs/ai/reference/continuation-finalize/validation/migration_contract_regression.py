@@ -246,16 +246,13 @@ def effective_config(source, descriptor=None):
     result.setdefault("work_selection_mode", "mission_wide")
     result.setdefault("heartbeat_interval_minutes", min(10, max(1, source["renew_interval_minutes"] // 2)))
     result.setdefault("stale_after_minutes", source["renew_interval_minutes"])
-    profile = source.get("timing_profile")
-    if isinstance(profile, str):
-        profile = profile.strip()
-    if profile is None or profile == "":
+    profile = str(source.get("timing_profile") or "").strip()
+    if profile == "":
         timing = {field: result[field] for field in ("interval_minutes", "lease_ttl_minutes", "renew_interval_minutes",
                                                      "heartbeat_interval_minutes", "stale_after_minutes")}
         profiles = descriptor["default_rules"]["timing_profile_if_absent_null_or_blank"]
         profile = next((name for name in ("standard", "long-running") if timing == profiles[name]), profiles["fallback"])
     else:
-        assert isinstance(profile, str)
         assert profile in descriptor["default_rules"]["timing_profile_nonblank"]["accepted"]
     result["timing_profile"] = profile
     assert set(result) == set(CONFIG_FIELDS)
@@ -719,8 +716,11 @@ class MigrationContractRegression(unittest.TestCase):
         for optional in ("generation", "work_selection_mode", "heartbeat_interval_minutes", "stale_after_minutes", "timing_profile"):
             self.assertNotIn(optional, source_control["required"])
         self.assertIn({"enum": ["standard", "long-running", "custom", "legacy"]}, source_control["properties"]["timing_profile"]["anyOf"])
-        self.assertIn({"type": "string", "pattern": r"^\s*(standard|long-running|custom|legacy)\s*$"},
-                      source_control["properties"]["timing_profile"]["anyOf"])
+        timing_any_of = source_control["properties"]["timing_profile"]["anyOf"]
+        self.assertIn({"const": False}, timing_any_of)
+        self.assertIn({"type": "integer", "const": 0}, timing_any_of)
+        self.assertTrue(any(item.get("type") == "string" and "\\u001c" in item.get("pattern", "")
+                            for item in timing_any_of))
         target_config = schema("migration-config-v2")
         target_spec = SPECS["target_config_digest"]
         self.assertEqual(set(target_spec["fields"] + target_spec["target_excluded"]), set(target_config["properties"]))
@@ -1025,7 +1025,22 @@ class MigrationContractRegression(unittest.TestCase):
         unknown_case = fixture_cases["invalid-padded-unknown-timing-profile"]
         self.assertTrue(recognized_case["expected_valid"])
         self.assertFalse(unknown_case["expected_valid"])
-        self.assertEqual(recognized_case["instance"]["source_control"]["timing_profile"], "  custom  ")
+        self.assertEqual(recognized_case["instance"]["source_control"]["timing_profile"], "\x1cstandard\x1c")
+        self.assertTrue(fixture_cases["valid-loader-false-timing-profile"]["expected_valid"])
+        self.assertIs(fixture_cases["valid-loader-false-timing-profile"]["instance"]["source_control"]["timing_profile"], False)
+        falsey_fixture_profiles = {
+            "valid-loader-false-timing-profile": False,
+            "valid-loader-zero-timing-profile": 0,
+            "valid-loader-empty-array-timing-profile": [],
+            "valid-loader-empty-object-timing-profile": {},
+        }
+        for case_name, raw_profile in falsey_fixture_profiles.items():
+            with self.subTest(schema_fixture=case_name):
+                fixture_case = fixture_cases[case_name]
+                self.assertTrue(fixture_case["expected_valid"])
+                fixture_source = fixture_case["instance"]["source_control"]
+                self.assertEqual(fixture_source["timing_profile"], raw_profile)
+                self.assertEqual(effective_config(fixture_source)["timing_profile"], "legacy")
         self.assertEqual(unknown_case["instance"]["source_control"]["timing_profile"], "  unsupported  ")
 
         source = sample_source()
@@ -1043,6 +1058,24 @@ class MigrationContractRegression(unittest.TestCase):
         self.assertEqual(unknown_snapshot["source_control"]["timing_profile"], "  unsupported  ")
         with self.assertRaises(AssertionError):
             make_config(unknown_snapshot)
+
+        python_ws_source = sample_source()
+        python_ws_source["timing_profile"] = "\x1cstandard\x1c"
+        python_ws_snapshot = make_snapshot(
+            python_ws_source, migration_id="mig-python-ws", task_instance_id="task-python-ws"
+        )
+        self.assertEqual(python_ws_snapshot["source_control"]["timing_profile"], "\x1cstandard\x1c")
+        self.assertEqual(make_config(python_ws_snapshot)["timing_profile"], "standard")
+
+        for falsey_profile in (False, 0, [], {}):
+            with self.subTest(falsey_profile=falsey_profile):
+                falsey_source = sample_source()
+                falsey_source["timing_profile"] = falsey_profile
+                falsey_snapshot = make_snapshot(
+                    falsey_source, migration_id="mig-falsey", task_instance_id="task-falsey"
+                )
+                self.assertEqual(falsey_snapshot["source_control"]["timing_profile"], falsey_profile)
+                self.assertEqual(make_config(falsey_snapshot)["timing_profile"], "legacy")
 
     def test_controlled_baseline_mutations_expose_old_prefix_and_replay_gaps(self):
         text = protocol()

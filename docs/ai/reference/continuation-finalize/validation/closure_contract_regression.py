@@ -615,6 +615,7 @@ class ClosureRegression(unittest.TestCase):
 
     def test_15_legacy_init_force_fenced_before_namespace_mutation(self):
         protocol_text = read(BASE + "Protocol_State_Machine.md")
+        legacy_matrix = read(BASE + "Legacy_Writer_Matrix.md")
         matrix_row = next(line for line in protocol_text.splitlines()
                           if line.startswith("| `init` /") and "continuation init --force" in line)
         for required in ("task-state lock", "未持锁前不得 mkdir", "incomplete lookup", "unknown/corrupt artifact",
@@ -623,6 +624,14 @@ class ClosureRegression(unittest.TestCase):
         self.assertIn("旧 `init --force` binary", protocol_text)
         self.assertIn("若不能在 activation barrier 前证明从该 task store 隔离，则 activation 必须失败", protocol_text)
         self.assertIn("continuation init --force", read("docs/ai/decisions/ADR-0008.md", True))
+        candidate_row = next(line for line in legacy_matrix.splitlines() if line.startswith("| ws027-contract-candidate |"))
+        self.assertIn("012317ef36dd2d0eb0f7b088ea9b323cb46dcf01", candidate_row)
+        force_row = next(line for line in legacy_matrix.splitlines()
+                         if line.startswith("| continuation init --force") and "init/create/reset" in line)
+        for required in ("task-state lock", "force 重建销毁", "持续持锁", "guard-publication", "reservation",
+                         "mkdir=write=replace=unlink=0", "active transaction/lease", "unresolved effect",
+                         "incomplete lookup", "unknown/corrupt artifact", "`--force` 不得绕过", "禁止 activation"):
+            self.assertIn(required, force_row)
         allowed = dict(control_version="v1", lookup_complete=True, artifacts_known=True,
                        active_transaction=False, lock_acquired=True)
         self.assertEqual(legacy_init_force_decision(**allowed), "legacy_reset_allowed")
