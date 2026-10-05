@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -64,10 +65,35 @@ def _validate_operation_id(value: Any, core) -> str:
     if not _OPERATION_ID_RE.fullmatch(operation_id):
         raise core.ContinuationError(
             "operation_id contains unsupported path or identity characters",
-            code="operation_id_invalid",
+            code="input_invalid",
             exit_code=2,
         )
     return operation_id
+
+
+@contextmanager
+def _initial_guard_recovery_state_lock(core, lock_path: Path) -> Iterator[None]:
+    """Acquire the Protocol v2 lock while preserving v2 public error codes."""
+
+    lock_context = core._state_lock(
+        lock_path,
+        timeout_seconds=INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS,
+    )
+    try:
+        lock_context.__enter__()
+    except core.ContinuationBusy as exc:
+        raise core.ContinuationError(
+            str(exc),
+            code="state_busy",
+            exit_code=3,
+        ) from exc
+    try:
+        yield
+    except BaseException:
+        if not lock_context.__exit__(*sys.exc_info()):
+            raise
+    else:
+        lock_context.__exit__(None, None, None)
 
 
 @contextmanager
@@ -88,15 +114,15 @@ def locked_initial_guard_recovery_context(
     canonical_operation_id = _validate_operation_id(operation_id, core)
     paths = core._paths(root, task_id)
     runtime_root = Path(paths["directory"])
-    operation_root = runtime_root / "transactions" / canonical_operation_id
     package_locator = "package.json"
     candidate_marker_locator = f"candidates/{canonical_operation_id}.json"
 
-    with core._state_lock(
-        paths["lock"],
-        timeout_seconds=INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS,
-    ):
+    with _initial_guard_recovery_state_lock(core, paths["lock"]):
         try:
+            operation_root = continuation_transaction._resolve_runtime_locator(
+                runtime_root,
+                f"transactions/{canonical_operation_id}",
+            )
             snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
                 runtime_root,
                 operation_root,
@@ -107,7 +133,7 @@ def locked_initial_guard_recovery_context(
             if snapshot.package["operation_id"] != canonical_operation_id:
                 raise core.ContinuationError(
                     "operation_id does not match the durable transaction package",
-                    code="operation_identity_conflict",
+                    code="identity_conflict",
                     exit_code=2,
                 )
             decision = continuation_transaction.classify_initial_guard_recovery_prefix(
@@ -124,6 +150,12 @@ def locked_initial_guard_recovery_context(
             plan = continuation_recovery.build_initial_guard_recovery_plan(decision)
         except core.ContinuationError:
             raise
+        except continuation_transaction.ContinuationRequestInvalid as exc:
+            raise core.ContinuationError(
+                str(exc),
+                code="request_invalid",
+                exit_code=2,
+            ) from exc
         except (
             continuation_transaction.ContinuationCasConflict,
             continuation_transaction.ContinuationCanonicalJsonError,

@@ -502,7 +502,11 @@ def _state_lock(lock_path: Path, *, timeout_seconds: float = 10.0) -> Iterator[N
     except FileNotFoundError as exc:
         raise ContinuationError("continuation state lock is missing", code="control_missing") from exc
     with stream:
+        attempted = False
         while True:
+            if attempted and timeout_seconds > 0 and time.monotonic() >= deadline:
+                raise ContinuationBusy("continuation state transition is already in progress")
+            attempted = True
             try:
                 stream.seek(0)
                 if msvcrt is not None:
@@ -511,11 +515,18 @@ def _state_lock(lock_path: Path, *, timeout_seconds: float = 10.0) -> Iterator[N
                     fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 else:  # pragma: no cover - unsupported platform.
                     raise ContinuationError("OS file locking is unavailable", code="lock_unavailable")
+                if timeout_seconds > 0 and time.monotonic() >= deadline:
+                    if msvcrt is not None:
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                    elif fcntl is not None:  # pragma: no cover - POSIX fallback.
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                    raise ContinuationBusy("continuation state transition is already in progress")
                 break
             except OSError as exc:
-                if time.monotonic() >= deadline:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
                     raise ContinuationBusy("continuation state transition is already in progress") from exc
-                time.sleep(0.05)
+                time.sleep(min(0.05, remaining))
         try:
             yield
         finally:

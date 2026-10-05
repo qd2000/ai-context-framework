@@ -2767,6 +2767,7 @@ class ContinuationExecutionTests(unittest.TestCase):
         runtime_root = self.root / ".acf-runtime" / "task-a"
         lock_path = runtime_root / "state.lock"
         operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
         prefix = continuation_transaction.InitialGuardRecoveryPrefixDecision(
             "branch1_needs_fresh_gates",
             "test",
@@ -2783,11 +2784,30 @@ class ContinuationExecutionTests(unittest.TestCase):
             receipt_observation="verified_absent",
         )
         lock_calls: list[tuple[Path, float]] = []
+        lock_held = False
 
         @contextmanager
         def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            nonlocal lock_held
             lock_calls.append((path, timeout_seconds))
-            yield
+            lock_held = True
+            try:
+                yield
+            finally:
+                lock_held = False
+
+        def fake_read_snapshot(*args, **kwargs):
+            self.assertTrue(lock_held)
+            return snapshot
+
+        def fake_classify_prefix(*args, **kwargs):
+            self.assertTrue(lock_held)
+            return prefix
+
+        def fake_build_plan(decision):
+            self.assertTrue(lock_held)
+            self.assertIs(prefix, decision)
+            return SimpleNamespace(action="persist_initial_guard_pending")
 
         with (
             patch.object(
@@ -2798,25 +2818,33 @@ class ContinuationExecutionTests(unittest.TestCase):
             patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
             patch.object(
                 continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=operation_root,
+            ) as resolve_operation_root,
+            patch.object(
+                continuation_transaction,
                 "read_initial_guard_recovery_snapshot",
-                return_value=snapshot,
+                side_effect=fake_read_snapshot,
             ) as read_snapshot,
             patch.object(
                 continuation_transaction,
                 "classify_initial_guard_recovery_prefix",
-                return_value=prefix,
+                side_effect=fake_classify_prefix,
             ) as classify_prefix,
+            patch.object(
+                continuation_recovery,
+                "build_initial_guard_recovery_plan",
+                side_effect=fake_build_plan,
+            ),
         ):
             with continuation_recovery_commands.locked_initial_guard_recovery_context(
                 self.root,
                 "task-a",
                 operation_id,
             ) as context:
+                self.assertTrue(lock_held)
                 self.assertEqual(runtime_root, context.runtime_root)
-                self.assertEqual(
-                    runtime_root / "transactions" / operation_id,
-                    context.operation_root,
-                )
+                self.assertEqual(operation_root, context.operation_root)
                 self.assertEqual("package.json", context.package_locator)
                 self.assertEqual(
                     f"candidates/{operation_id}.json",
@@ -2824,14 +2852,19 @@ class ContinuationExecutionTests(unittest.TestCase):
                 )
                 self.assertEqual("branch1_needs_fresh_gates", context.decision.kind)
                 self.assertEqual("persist_initial_guard_pending", context.plan.action)
+        self.assertFalse(lock_held)
 
         self.assertEqual(
             [(lock_path, continuation_recovery_commands.INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS)],
             lock_calls,
         )
+        resolve_operation_root.assert_called_once_with(
+            runtime_root,
+            f"transactions/{operation_id}",
+        )
         read_snapshot.assert_called_once_with(
             runtime_root,
-            runtime_root / "transactions" / operation_id,
+            operation_root,
             package_locator="package.json",
             candidate_marker_locator=f"candidates/{operation_id}.json",
             live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
@@ -2858,6 +2891,11 @@ class ContinuationExecutionTests(unittest.TestCase):
             patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
             patch.object(
                 continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=runtime_root / "transactions" / "operation-abc123",
+            ),
+            patch.object(
+                continuation_transaction,
                 "read_initial_guard_recovery_snapshot",
                 return_value=snapshot,
             ),
@@ -2869,7 +2907,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                 "operation-abc123",
             ):
                 self.fail("operation identity mismatch must fail before yielding")
-        self.assertEqual("operation_identity_conflict", mismatch.exception.code)
+        self.assertEqual("identity_conflict", mismatch.exception.code)
         self.assertEqual(2, mismatch.exception.exit_code)
 
         with self.assertRaises(continuation.ContinuationError) as unsafe_operation_id:
@@ -2879,7 +2917,143 @@ class ContinuationExecutionTests(unittest.TestCase):
                 "../escape",
             ):
                 self.fail("unsafe operation id must never acquire the state lock")
-        self.assertEqual("operation_id_invalid", unsafe_operation_id.exception.code)
+        self.assertEqual("input_invalid", unsafe_operation_id.exception.code)
+        self.assertEqual(2, unsafe_operation_id.exception.exit_code)
+
+    def test_protocol_v2_locked_initial_guard_recovery_context_maps_known_path_and_busy_failures(self) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        lock_path = runtime_root / "state.lock"
+        lock_released = False
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            nonlocal lock_released
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            try:
+                yield
+            finally:
+                lock_released = True
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                side_effect=continuation_transaction.ContinuationRequestInvalid("redirected path"),
+            ),
+            self.assertRaises(continuation.ContinuationError) as redirected,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                "operation-abc123",
+            ):
+                self.fail("known path failure must fail before yielding")
+        self.assertTrue(lock_released)
+        self.assertEqual("request_invalid", redirected.exception.code)
+        self.assertEqual(2, redirected.exception.exit_code)
+
+        @contextmanager
+        def busy_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            raise continuation.ContinuationBusy("busy")
+            yield  # pragma: no cover
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=busy_state_lock),
+            self.assertRaises(continuation.ContinuationError) as busy,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                "operation-abc123",
+            ):
+                self.fail("busy lock must fail before yielding")
+        self.assertEqual("state_busy", busy.exception.code)
+        self.assertEqual(3, busy.exception.exit_code)
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction semantics")
+    def test_protocol_v2_locked_initial_guard_recovery_context_rejects_redirected_transactions_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as runtime_directory, tempfile.TemporaryDirectory() as outside:
+            runtime_root = Path(runtime_directory)
+            transactions_dir = runtime_root / "transactions"
+            outside_dir = Path(outside)
+            completed = subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(transactions_dir), str(outside_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if completed.returncode != 0:
+                self.skipTest(
+                    f"junction creation unavailable: {completed.stderr or completed.stdout}"
+                )
+
+            @contextmanager
+            def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+                self.assertEqual(runtime_root / "state.lock", path)
+                self.assertEqual(5.0, timeout_seconds)
+                yield
+
+            try:
+                with (
+                    patch.object(
+                        continuation,
+                        "_paths",
+                        return_value={"directory": runtime_root, "lock": runtime_root / "state.lock"},
+                    ),
+                    patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+                    patch.object(
+                        continuation_transaction,
+                        "read_initial_guard_recovery_snapshot",
+                    ) as read_snapshot,
+                    self.assertRaises(continuation.ContinuationError) as redirected,
+                ):
+                    with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                        self.root,
+                        "task-a",
+                        "operation-abc123",
+                    ):
+                        self.fail("redirected transactions parent must never yield")
+                self.assertEqual("request_invalid", redirected.exception.code)
+                self.assertEqual(2, redirected.exception.exit_code)
+                read_snapshot.assert_not_called()
+            finally:
+                if transactions_dir.exists():
+                    transactions_dir.rmdir()
+
+    def test_state_lock_does_not_acquire_after_monotonic_deadline(self) -> None:
+        lock_path = self.root / "state.lock"
+        lock_path.write_bytes(b"0")
+        locking_calls: list[int] = []
+
+        def fake_locking(_fileno: int, mode: int, _count: int) -> None:
+            locking_calls.append(mode)
+            if len(locking_calls) == 1:
+                raise OSError("busy before deadline")
+
+        fake_msvcrt = SimpleNamespace(LK_NBLCK=1, LK_UNLCK=2, locking=fake_locking)
+        with (
+            patch.object(continuation, "msvcrt", fake_msvcrt),
+            patch.object(continuation, "fcntl", None),
+            patch.object(continuation.time, "monotonic", side_effect=[0.0, 0.01, 5.01]),
+            patch.object(continuation.time, "sleep") as sleep,
+            self.assertRaises(continuation.ContinuationBusy),
+        ):
+            with continuation._state_lock(lock_path, timeout_seconds=5.0):
+                self.fail("lock acquired after the monotonic deadline")
+        self.assertEqual([fake_msvcrt.LK_NBLCK], locking_calls)
+        sleep.assert_called_once_with(0.05)
 
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()
