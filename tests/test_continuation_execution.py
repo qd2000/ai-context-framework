@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import acf
-from ai_context_framework import continuation_execution, continuation_transaction
+from ai_context_framework import continuation_execution, continuation_recovery, continuation_transaction
 from ai_context_framework.commands import continuation
 from ai_context_framework.commands import continuation_execution as continuation_execution_commands
 from ai_context_framework.commands import continuation_workspace as continuation_workspace_commands
@@ -2473,6 +2473,113 @@ class ContinuationExecutionTests(unittest.TestCase):
                     package_locator="package.json",
                     candidate_marker_locator=candidate_locator,
                 )
+
+    def test_protocol_v2_initial_guard_recovery_plan_preserves_branch_proof_boundaries(self) -> None:
+        cases = {
+            "branch1_needs_fresh_gates": (
+                "persist_initial_guard_pending",
+                (
+                    "same_task_state_lock",
+                    "fresh_snapshot",
+                    "receipt_absence",
+                    "owner_capability_credential_lease_generation",
+                    "workspace_head_effect",
+                    "classification_storage_legacy",
+                    "six_targets_all_before",
+                    "concurrent_writer_excluded",
+                ),
+                "lookup_guard_create_pending",
+                True,
+                False,
+                None,
+            ),
+            "branch2_resume_pending": (
+                "resume_initial_guard_lookup_publication",
+                (
+                    "same_task_state_lock",
+                    "fresh_snapshot",
+                    "receipt_absence",
+                    "exact_guard_create_pending",
+                    "six_targets_all_before",
+                ),
+                "exact_pending_live_guard_and_lookup_clean",
+                True,
+                False,
+                None,
+            ),
+            "branch3_complete_metadata": (
+                "complete_initial_guard_publication",
+                (
+                    "same_task_state_lock",
+                    "fresh_snapshot",
+                    "receipt_absence",
+                    "exact_initial_live_guard",
+                    "clean_lookup_authority",
+                    "six_targets_all_before",
+                    "workspace_head_effect",
+                    "current_owner_capability_credential_status",
+                    "concurrent_writer_excluded",
+                ),
+                "guard_publication_metadata",
+                True,
+                False,
+                None,
+            ),
+            "published_replay": (
+                "replay_published_initial_guard",
+                (
+                    "same_task_state_lock",
+                    "fresh_snapshot",
+                    "published_lineage",
+                    "fresh_workspace_effect_observation",
+                ),
+                None,
+                False,
+                False,
+                None,
+            ),
+            "needs_review": ("review", ("fresh_snapshot",), None, False, True, None),
+            "delegate_direct_lookup": (
+                "delegate_direct_lookup",
+                ("fresh_direct_lookup",),
+                None,
+                False,
+                False,
+                "direct_lookup",
+            ),
+            "delegate_cancellation_lane": (
+                "delegate_cancellation_lane",
+                ("same_task_state_lock", "fresh_snapshot", "external_cancellation_authority"),
+                None,
+                False,
+                True,
+                "initial_guard_cancellation",
+            ),
+            "outside_initial_recovery_lane": ("not_applicable", (), None, False, False, None),
+        }
+        for kind, expected in cases.items():
+            with self.subTest(kind=kind):
+                plan = continuation_recovery.build_initial_guard_recovery_plan(
+                    continuation_transaction.InitialGuardRecoveryPrefixDecision(kind, "test")
+                )
+                self.assertEqual(kind, plan.prefix_kind)
+                self.assertEqual(expected[0], plan.action)
+                self.assertEqual(expected[1], plan.required_proofs)
+                self.assertEqual(expected[2], plan.allowed_write)
+                self.assertEqual(expected[3], plan.reclassify_after_write)
+                self.assertEqual(expected[4], plan.review_required)
+                self.assertEqual(expected[5], plan.delegate)
+
+        with self.assertRaises(continuation_recovery.ContinuationRecoveryError) as invalid_context:
+            continuation_recovery.build_initial_guard_recovery_plan(object())  # type: ignore[arg-type]
+        self.assertEqual("transaction_corrupt", invalid_context.exception.code)
+
+        with self.assertRaises(continuation_recovery.ContinuationRecoveryError) as unsupported_context:
+            continuation_recovery.build_initial_guard_recovery_plan(
+                continuation_transaction.InitialGuardRecoveryPrefixDecision("future_prefix", "test")
+            )
+        self.assertEqual("transaction_corrupt", unsupported_context.exception.code)
+        self.assertIn("unsupported", str(unsupported_context.exception))
 
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
-from ai_context_framework import continuation_rounds
+from ai_context_framework import continuation_rounds, continuation_transaction
 
 
 RECONCILE_SCHEMA = "acf.continuation.reconcile.v1"
@@ -18,6 +19,155 @@ class ContinuationRecoveryError(ValueError):
     def __init__(self, message: str, *, code: str = "reconcile_invalid") -> None:
         super().__init__(message)
         self.code = code
+
+
+@dataclass(frozen=True)
+class InitialGuardRecoveryPlan:
+    """Pure orchestration requirements for one Protocol §3.1 prefix.
+
+    This object is deliberately not an authorization token.  It records which
+    fresh proofs the command-layer orchestrator must obtain, which single
+    bounded mutation (if any) may follow those proofs, and whether the durable
+    prefix must be reopened/reclassified afterwards.  Passing this plan alone
+    never grants write authority.
+    """
+
+    prefix_kind: str
+    action: str
+    required_proofs: tuple[str, ...]
+    allowed_write: str | None
+    reclassify_after_write: bool
+    review_required: bool
+    delegate: str | None = None
+
+
+_INITIAL_GUARD_RECOVERY_PLANS: dict[str, InitialGuardRecoveryPlan] = {
+    "branch1_needs_fresh_gates": InitialGuardRecoveryPlan(
+        prefix_kind="branch1_needs_fresh_gates",
+        action="persist_initial_guard_pending",
+        required_proofs=(
+            "same_task_state_lock",
+            "fresh_snapshot",
+            "receipt_absence",
+            "owner_capability_credential_lease_generation",
+            "workspace_head_effect",
+            "classification_storage_legacy",
+            "six_targets_all_before",
+            "concurrent_writer_excluded",
+        ),
+        allowed_write="lookup_guard_create_pending",
+        reclassify_after_write=True,
+        review_required=False,
+    ),
+    "branch2_resume_pending": InitialGuardRecoveryPlan(
+        prefix_kind="branch2_resume_pending",
+        action="resume_initial_guard_lookup_publication",
+        required_proofs=(
+            "same_task_state_lock",
+            "fresh_snapshot",
+            "receipt_absence",
+            "exact_guard_create_pending",
+            "six_targets_all_before",
+        ),
+        allowed_write="exact_pending_live_guard_and_lookup_clean",
+        reclassify_after_write=True,
+        review_required=False,
+    ),
+    "branch3_complete_metadata": InitialGuardRecoveryPlan(
+        prefix_kind="branch3_complete_metadata",
+        action="complete_initial_guard_publication",
+        required_proofs=(
+            "same_task_state_lock",
+            "fresh_snapshot",
+            "receipt_absence",
+            "exact_initial_live_guard",
+            "clean_lookup_authority",
+            "six_targets_all_before",
+            "workspace_head_effect",
+            "current_owner_capability_credential_status",
+            "concurrent_writer_excluded",
+        ),
+        allowed_write="guard_publication_metadata",
+        reclassify_after_write=True,
+        review_required=False,
+    ),
+    "published_replay": InitialGuardRecoveryPlan(
+        prefix_kind="published_replay",
+        action="replay_published_initial_guard",
+        required_proofs=(
+            "same_task_state_lock",
+            "fresh_snapshot",
+            "published_lineage",
+            "fresh_workspace_effect_observation",
+        ),
+        allowed_write=None,
+        reclassify_after_write=False,
+        review_required=False,
+    ),
+    "needs_review": InitialGuardRecoveryPlan(
+        prefix_kind="needs_review",
+        action="review",
+        required_proofs=("fresh_snapshot",),
+        allowed_write=None,
+        reclassify_after_write=False,
+        review_required=True,
+    ),
+    "delegate_direct_lookup": InitialGuardRecoveryPlan(
+        prefix_kind="delegate_direct_lookup",
+        action="delegate_direct_lookup",
+        required_proofs=("fresh_direct_lookup",),
+        allowed_write=None,
+        reclassify_after_write=False,
+        review_required=False,
+        delegate="direct_lookup",
+    ),
+    "delegate_cancellation_lane": InitialGuardRecoveryPlan(
+        prefix_kind="delegate_cancellation_lane",
+        action="delegate_cancellation_lane",
+        required_proofs=(
+            "same_task_state_lock",
+            "fresh_snapshot",
+            "external_cancellation_authority",
+        ),
+        allowed_write=None,
+        reclassify_after_write=False,
+        review_required=True,
+        delegate="initial_guard_cancellation",
+    ),
+    "outside_initial_recovery_lane": InitialGuardRecoveryPlan(
+        prefix_kind="outside_initial_recovery_lane",
+        action="not_applicable",
+        required_proofs=(),
+        allowed_write=None,
+        reclassify_after_write=False,
+        review_required=False,
+    ),
+}
+
+
+def build_initial_guard_recovery_plan(
+    decision: continuation_transaction.InitialGuardRecoveryPrefixDecision,
+) -> InitialGuardRecoveryPlan:
+    """Translate a validated durable prefix into bounded proof requirements.
+
+    The classifier remains the source of truth for durable-prefix identity.
+    This helper only maps that identity onto the frozen Protocol §3.1
+    orchestration contract; it performs no I/O and cannot turn a review or
+    delegated prefix into a write-capable branch.
+    """
+
+    if not isinstance(decision, continuation_transaction.InitialGuardRecoveryPrefixDecision):
+        raise ContinuationRecoveryError(
+            "initial guard recovery decision is invalid",
+            code="transaction_corrupt",
+        )
+    plan = _INITIAL_GUARD_RECOVERY_PLANS.get(decision.kind)
+    if plan is None:
+        raise ContinuationRecoveryError(
+            f"initial guard recovery prefix is unsupported: {decision.kind}",
+            code="transaction_corrupt",
+        )
+    return plan
 
 
 def json_digest(payload: Mapping[str, Any]) -> str:
@@ -523,8 +673,10 @@ def validate_reconcile_receipt(payload: Mapping[str, Any]) -> dict[str, Any]:
 __all__ = [
     "RECONCILE_SCHEMA",
     "RECOVERY_SCHEMA",
+    "InitialGuardRecoveryPlan",
     "coordination_recovery_digest",
     "ContinuationRecoveryError",
+    "build_initial_guard_recovery_plan",
     "build_observation",
     "build_effect_reconciliation",
     "apply_effect_reconciliations",
