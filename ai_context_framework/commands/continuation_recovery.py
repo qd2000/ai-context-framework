@@ -10,14 +10,23 @@ from __future__ import annotations
 import argparse
 import re
 import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
-from ai_context_framework import continuation_coordination, continuation_recovery, continuation_rounds
+from ai_context_framework import (
+    continuation_coordination,
+    continuation_recovery,
+    continuation_rounds,
+    continuation_transaction,
+)
 from ai_context_framework.commands import continuation_coordination as coordination_commands
 
 
 _FULL_GIT_OBJECT_ID_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
+_OPERATION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
+INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS = 5.0
 
 
 def _continuation():
@@ -26,6 +35,117 @@ def _continuation():
     from ai_context_framework.commands import continuation
 
     return continuation
+
+
+@dataclass(frozen=True)
+class InitialGuardRecoveryLockedContext:
+    """Fresh Protocol §3.1 prefix held under the canonical task state lock.
+
+    The object is intentionally valid only while the surrounding context
+    manager is active.  It binds the caller-supplied operation id to the
+    canonical task runtime layout and gives later branch-specific proof
+    collectors one place to continue without releasing/reacquiring the lock.
+    It grants no write authority by itself.
+    """
+
+    root: Path
+    runtime_root: Path
+    operation_root: Path
+    operation_id: str
+    package_locator: str
+    candidate_marker_locator: str
+    snapshot: continuation_transaction.InitialGuardRecoverySnapshot
+    decision: continuation_transaction.InitialGuardRecoveryPrefixDecision
+    plan: continuation_recovery.InitialGuardRecoveryPlan
+
+
+def _validate_operation_id(value: Any, core) -> str:
+    operation_id = core._validate_public_input_text(value, field="operation_id")
+    if not _OPERATION_ID_RE.fullmatch(operation_id):
+        raise core.ContinuationError(
+            "operation_id contains unsupported path or identity characters",
+            code="operation_id_invalid",
+            exit_code=2,
+        )
+    return operation_id
+
+
+@contextmanager
+def locked_initial_guard_recovery_context(
+    root: Path,
+    task_id: str | None,
+    operation_id: str,
+) -> Iterator[InitialGuardRecoveryLockedContext]:
+    """Open and classify one initial-guard recovery prefix under one 5s lock.
+
+    This is the command-layer foundation for ``continuation operation
+    recover``.  It does not perform branch mutations yet; later orchestration
+    must continue inside this same context so branch1/2/3 writes and mandatory
+    reopen/reclassification never cross a task-lock release boundary.
+    """
+
+    core = _continuation()
+    canonical_operation_id = _validate_operation_id(operation_id, core)
+    paths = core._paths(root, task_id)
+    runtime_root = Path(paths["directory"])
+    operation_root = runtime_root / "transactions" / canonical_operation_id
+    package_locator = "package.json"
+    candidate_marker_locator = f"candidates/{canonical_operation_id}.json"
+
+    with core._state_lock(
+        paths["lock"],
+        timeout_seconds=INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS,
+    ):
+        try:
+            snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
+                runtime_root,
+                operation_root,
+                package_locator=package_locator,
+                candidate_marker_locator=candidate_marker_locator,
+                live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            )
+            if snapshot.package["operation_id"] != canonical_operation_id:
+                raise core.ContinuationError(
+                    "operation_id does not match the durable transaction package",
+                    code="operation_identity_conflict",
+                    exit_code=2,
+                )
+            decision = continuation_transaction.classify_initial_guard_recovery_prefix(
+                snapshot.package,
+                snapshot.marker,
+                snapshot.publication,
+                snapshot.proposal,
+                snapshot.authority,
+                live_guard_locator=snapshot.live_guard_locator,
+                live_guard_observation=snapshot.live_guard_observation,
+                live_guard=snapshot.live_guard,
+                receipt_observation=snapshot.receipt_observation,
+            )
+            plan = continuation_recovery.build_initial_guard_recovery_plan(decision)
+        except core.ContinuationError:
+            raise
+        except (
+            continuation_transaction.ContinuationCasConflict,
+            continuation_transaction.ContinuationCanonicalJsonError,
+            continuation_recovery.ContinuationRecoveryError,
+        ) as exc:
+            raise core.ContinuationError(
+                str(exc),
+                code="transaction_corrupt",
+                exit_code=5,
+            ) from exc
+
+        yield InitialGuardRecoveryLockedContext(
+            root=Path(root),
+            runtime_root=runtime_root,
+            operation_root=operation_root,
+            operation_id=canonical_operation_id,
+            package_locator=package_locator,
+            candidate_marker_locator=candidate_marker_locator,
+            snapshot=snapshot,
+            decision=decision,
+            plan=plan,
+        )
 
 
 def reconcile_observation(
@@ -469,7 +589,10 @@ def register_recovery_parsers(subparsers, add_json_argument) -> None:
 
 
 __all__ = [
+    "INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS",
+    "InitialGuardRecoveryLockedContext",
     "continuation_reconcile_command",
+    "locked_initial_guard_recovery_context",
     "reconcile_observation",
     "register_recovery_parsers",
 ]

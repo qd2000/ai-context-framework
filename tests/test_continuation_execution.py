@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +21,7 @@ import acf
 from ai_context_framework import continuation_execution, continuation_recovery, continuation_transaction
 from ai_context_framework.commands import continuation
 from ai_context_framework.commands import continuation_execution as continuation_execution_commands
+from ai_context_framework.commands import continuation_recovery as continuation_recovery_commands
 from ai_context_framework.commands import continuation_workspace as continuation_workspace_commands
 from tests.windows_teardown import cleanup_temporary_directory, terminate_and_wait
 
@@ -2761,6 +2762,124 @@ class ContinuationExecutionTests(unittest.TestCase):
                 observation_status="clean",
             )
         self.assertEqual("transaction_corrupt", skipped_reopen.exception.code)
+
+    def test_protocol_v2_locked_initial_guard_recovery_context_binds_canonical_paths_and_five_second_lock(self) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        lock_path = runtime_root / "state.lock"
+        operation_id = "operation-abc123"
+        prefix = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch1_needs_fresh_gates",
+            "test",
+        )
+        snapshot = SimpleNamespace(
+            package={"operation_id": operation_id},
+            marker={"marker": True},
+            publication={"publication": True},
+            proposal={"proposal": True},
+            authority={"authority": True},
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_absent",
+            live_guard=None,
+            receipt_observation="verified_absent",
+        )
+        lock_calls: list[tuple[Path, float]] = []
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            lock_calls.append((path, timeout_seconds))
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                return_value=snapshot,
+            ) as read_snapshot,
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                return_value=prefix,
+            ) as classify_prefix,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as context:
+                self.assertEqual(runtime_root, context.runtime_root)
+                self.assertEqual(
+                    runtime_root / "transactions" / operation_id,
+                    context.operation_root,
+                )
+                self.assertEqual("package.json", context.package_locator)
+                self.assertEqual(
+                    f"candidates/{operation_id}.json",
+                    context.candidate_marker_locator,
+                )
+                self.assertEqual("branch1_needs_fresh_gates", context.decision.kind)
+                self.assertEqual("persist_initial_guard_pending", context.plan.action)
+
+        self.assertEqual(
+            [(lock_path, continuation_recovery_commands.INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS)],
+            lock_calls,
+        )
+        read_snapshot.assert_called_once_with(
+            runtime_root,
+            runtime_root / "transactions" / operation_id,
+            package_locator="package.json",
+            candidate_marker_locator=f"candidates/{operation_id}.json",
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+        )
+        classify_prefix.assert_called_once()
+
+    def test_protocol_v2_locked_initial_guard_recovery_context_fails_closed_on_operation_identity_mismatch(self) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        lock_path = runtime_root / "state.lock"
+        snapshot = SimpleNamespace(package={"operation_id": "different-operation"})
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                return_value=snapshot,
+            ),
+            self.assertRaises(continuation.ContinuationError) as mismatch,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                "operation-abc123",
+            ):
+                self.fail("operation identity mismatch must fail before yielding")
+        self.assertEqual("operation_identity_conflict", mismatch.exception.code)
+        self.assertEqual(2, mismatch.exception.exit_code)
+
+        with self.assertRaises(continuation.ContinuationError) as unsafe_operation_id:
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                "../escape",
+            ):
+                self.fail("unsafe operation id must never acquire the state lock")
+        self.assertEqual("operation_id_invalid", unsafe_operation_id.exception.code)
 
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()
