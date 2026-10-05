@@ -2361,6 +2361,119 @@ class ContinuationExecutionTests(unittest.TestCase):
         )
         self.assertEqual(before, after)
 
+    def test_protocol_v2_initial_guard_snapshot_reader_reopens_durable_lineage_and_preserves_unknown(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-05T15:20:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-05T15:20:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-05T15:20:03+09:00",
+        )
+        proposal = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-05T15:20:04+09:00",
+        )
+        authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-05T15:20:05+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            candidate_locator = f"candidates/{package['operation_id']}.json"
+            continuation_transaction.publish_immutable_bytes(
+                operation_root / "package.json",
+                continuation_transaction.canonical_json_bytes(package),
+            )
+            continuation_transaction.publish_immutable_bytes(
+                runtime_root / candidate_locator,
+                continuation_transaction.canonical_json_bytes(marker),
+            )
+            continuation_transaction.initialize_guard_publication_record(
+                operation_root,
+                initial_publication,
+            )
+            continuation_transaction.persist_guard_publication_cas(
+                operation_root,
+                initial_publication,
+                intent,
+            )
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                proposal,
+            )
+            continuation_transaction.initialize_lookup_authority_record(
+                runtime_root,
+                authority,
+            )
+
+            snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
+                runtime_root,
+                operation_root,
+                package_locator="package.json",
+                candidate_marker_locator=candidate_locator,
+            )
+            self.assertEqual(package, snapshot.package)
+            self.assertEqual(marker, snapshot.marker)
+            self.assertEqual(intent, snapshot.publication)
+            self.assertEqual(proposal, snapshot.proposal)
+            self.assertEqual(authority, snapshot.authority)
+            self.assertEqual(
+                continuation_transaction.guard_history_locator(proposal),
+                snapshot.proposal_locator,
+            )
+            self.assertEqual("verified_absent", snapshot.live_guard_observation)
+            self.assertIsNone(snapshot.live_guard)
+            self.assertEqual("verified_absent", snapshot.receipt_observation)
+            self.assertEqual(
+                f"receipts/{package['operation_id']}.json",
+                snapshot.terminal_receipt_locator,
+            )
+
+            (runtime_root / continuation_transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(b"{}")
+            snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
+                runtime_root,
+                operation_root,
+                package_locator="package.json",
+                candidate_marker_locator=candidate_locator,
+            )
+            self.assertEqual("unknown", snapshot.live_guard_observation)
+            self.assertIsNone(snapshot.live_guard)
+
+            receipt_path = runtime_root / snapshot.terminal_receipt_locator
+            receipt_path.parent.mkdir(parents=True, exist_ok=True)
+            receipt_path.write_bytes(b"present-but-not-read-by-this-slice")
+            snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
+                runtime_root,
+                operation_root,
+                package_locator="package.json",
+                candidate_marker_locator=candidate_locator,
+            )
+            self.assertEqual("present", snapshot.receipt_observation)
+
+            (operation_root / "guard-publication.json").write_bytes(b"{}")
+            with self.assertRaises(
+                continuation_transaction.ContinuationCanonicalJsonError,
+            ):
+                continuation_transaction.read_initial_guard_recovery_snapshot(
+                    runtime_root,
+                    operation_root,
+                    package_locator="package.json",
+                    candidate_marker_locator=candidate_locator,
+                )
+
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(

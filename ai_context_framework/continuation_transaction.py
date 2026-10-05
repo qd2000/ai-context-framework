@@ -90,6 +90,30 @@ class InitialGuardRecoveryPrefixDecision:
     reason: str
 
 
+@dataclass(frozen=True)
+class InitialGuardRecoverySnapshot:
+    """Fresh durable inputs for Protocol §3.1 prefix classification.
+
+    Required lineage artifacts are reopened from disk and validated before the
+    snapshot is returned.  Optional live guard / terminal receipt observations
+    preserve the distinction between verified absence and an unreadable or
+    otherwise unknown state so recovery cannot turn I/O ambiguity into
+    permission to write.
+    """
+
+    package: dict[str, Any]
+    marker: dict[str, Any]
+    publication: dict[str, Any]
+    proposal: dict[str, Any]
+    authority: dict[str, Any]
+    proposal_locator: str
+    live_guard_locator: str
+    live_guard_observation: str
+    live_guard: dict[str, Any] | None
+    terminal_receipt_locator: str
+    receipt_observation: str
+
+
 CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION = "acf.continuation.caller-request-envelope.v1"
 CALLER_REQUEST_ENVELOPE_FIELDS = (
     "schema_version",
@@ -1917,13 +1941,8 @@ def _require_exact_artifact_bytes(path: Path, expected: bytes) -> None:
         raise ContinuationCasConflict(path)
 
 
-def _read_canonical_record(path: Path) -> tuple[dict[str, Any], bytes]:
-    """Read one mutable Protocol v2 record without accepting non-canonical JSON."""
-
-    try:
-        content = path.read_bytes()
-    except OSError as exc:
-        raise ContinuationCasConflict(path) from exc
+def _decode_canonical_record(path: Path, content: bytes) -> tuple[dict[str, Any], bytes]:
+    """Decode exact canonical JSON bytes already read from one protocol path."""
 
     def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         record: dict[str, Any] = {}
@@ -1949,6 +1968,133 @@ def _read_canonical_record(path: Path) -> tuple[dict[str, Any], bytes]:
     except ContinuationCanonicalJsonError as exc:
         raise ContinuationCasConflict(path) from exc
     return candidate, content
+
+
+def _read_canonical_record(path: Path) -> tuple[dict[str, Any], bytes]:
+    """Read one mutable Protocol v2 record without accepting non-canonical JSON."""
+
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise ContinuationCasConflict(path) from exc
+    return _decode_canonical_record(path, content)
+
+
+def _observe_optional_canonical_record(
+    path: Path,
+    validator: Any,
+) -> tuple[str, dict[str, Any] | None]:
+    """Observe one optional record without collapsing unknown into absence."""
+
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        return "verified_absent", None
+    except OSError:
+        return "unknown", None
+    try:
+        record, _ = _decode_canonical_record(path, content)
+        validated = validator(record)
+    except (ContinuationCasConflict, ContinuationCanonicalJsonError):
+        return "unknown", None
+    return "present", validated
+
+
+def read_initial_guard_recovery_snapshot(
+    runtime_root: Path,
+    operation_root: Path,
+    *,
+    package_locator: str,
+    candidate_marker_locator: str,
+    live_guard_locator: str = TRANSACTION_GUARD_LOCATOR,
+) -> InitialGuardRecoverySnapshot:
+    """Reopen the durable Protocol §3.1 classification inputs from disk.
+
+    ``package_locator`` is relative to ``operation_root``.  The candidate marker
+    locator is relative to ``runtime_root`` so callers can keep the namespace
+    layout outside the operation directory.  The stable terminal receipt
+    locator is derived from the validated operation id.
+
+    Package, marker, publication, proposal and lookup-authority are mandatory:
+    missing, malformed or cross-bound records fail closed.  The live guard and
+    terminal receipt are observations because verified absence is a legitimate
+    recovery prefix while unreadable/corrupt state must remain ``unknown``.
+    """
+
+    runtime_root = Path(runtime_root)
+    operation_root = Path(operation_root)
+    live_guard_locator = _require_transaction_guard_locator(live_guard_locator)
+
+    package_path = _resolve_runtime_locator(operation_root, package_locator)
+    package_record, _ = _read_canonical_record(package_path)
+    package = validate_transaction_package(package_record)
+
+    marker_path = _resolve_runtime_locator(runtime_root, candidate_marker_locator)
+    marker_record, _ = _read_canonical_record(marker_path)
+    marker = validate_candidate_marker(marker_record)
+
+    publication_path = _resolve_runtime_locator(
+        operation_root,
+        package["guard_publication_locator"],
+    )
+    publication_record, _ = _read_canonical_record(publication_path)
+    publication = validate_candidate_publication_lineage(
+        package,
+        marker,
+        publication_record,
+    )
+
+    proposal_seed = build_initial_transaction_guard(
+        package,
+        updated_at=package["published_at"],
+    )
+    proposal_locator = guard_history_locator(proposal_seed)
+    proposal_path = _resolve_runtime_locator(operation_root, proposal_locator)
+    proposal_record, _ = _read_canonical_record(proposal_path)
+    proposal = _validate_initial_guard_package_binding(package, proposal_record)
+    if proposal["guard_digest"] != proposal_seed["guard_digest"]:
+        raise ContinuationCanonicalJsonError(
+            "initial guard proposal digest does not match deterministic package binding"
+        )
+
+    lookup_path = _resolve_runtime_locator(runtime_root, "lookup-authority.json")
+    authority_record, _ = _read_canonical_record(lookup_path)
+    authority = validate_lookup_authority(authority_record)
+    if authority["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority task_instance_id does not match transaction package"
+        )
+
+    live_path = _resolve_runtime_locator(runtime_root, live_guard_locator)
+    live_guard_observation, live_guard = _observe_optional_canonical_record(
+        live_path,
+        validate_transaction_guard,
+    )
+
+    terminal_receipt_locator = f"receipts/{package['operation_id']}.json"
+    receipt_path = _resolve_runtime_locator(runtime_root, terminal_receipt_locator)
+    try:
+        receipt_path.read_bytes()
+    except FileNotFoundError:
+        receipt_observation = "verified_absent"
+    except OSError:
+        receipt_observation = "unknown"
+    else:
+        receipt_observation = "present"
+
+    return InitialGuardRecoverySnapshot(
+        package=package,
+        marker=marker,
+        publication=publication,
+        proposal=proposal,
+        authority=authority,
+        proposal_locator=proposal_locator,
+        live_guard_locator=live_guard_locator,
+        live_guard_observation=live_guard_observation,
+        live_guard=live_guard,
+        terminal_receipt_locator=terminal_receipt_locator,
+        receipt_observation=receipt_observation,
+    )
 
 
 def _verify_initial_guard_publication_snapshot(
@@ -2818,6 +2964,7 @@ __all__ = [
     "FINALIZE_REQUEST_DOMAIN",
     "FINALIZE_SCOPE_DOMAIN",
     "FileSnapshot",
+    "InitialGuardRecoverySnapshot",
     "InitialGuardRecoveryPrefixDecision",
     "GUARD_PUBLICATION_DIGEST_FIELDS",
     "GUARD_PUBLICATION_DOMAIN",
@@ -2870,6 +3017,7 @@ __all__ = [
     "operation_id",
     "publish_immutable_bytes",
     "publish_transaction_guard_proposal",
+    "read_initial_guard_recovery_snapshot",
     "request_payload_digest",
     "resume_initial_guard_lookup_publication",
     "restore_paths",
