@@ -2192,6 +2192,175 @@ class ContinuationExecutionTests(unittest.TestCase):
                     live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
                 )
 
+    def test_protocol_v2_initial_guard_prefix_classifier_is_pure_and_fail_closed(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-05T09:51:01+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-05T09:51:02+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-05T09:51:03+09:00",
+        )
+        proposal = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-05T09:51:04+09:00",
+        )
+        clean = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at="2026-10-05T09:51:05+09:00",
+        )
+        pending = continuation_transaction.build_initial_guard_lookup_pending(
+            clean,
+            package,
+            marker,
+            intent,
+            proposal,
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            updated_at="2026-10-05T09:51:06+09:00",
+        )
+        published = continuation_transaction.advance_guard_publication_to_published(
+            intent,
+            published_guard_digest=proposal["guard_digest"],
+            updated_at="2026-10-05T09:51:07+09:00",
+        )
+        cancelled = {**intent, "state": "cancelled"}
+        successor = {
+            **proposal,
+            "guard_revision": 2,
+            "state": "committing",
+            "commit_started": True,
+            "commit_started_at": "2026-10-05T09:51:08+09:00",
+            "previous_guard_digest": proposal["guard_digest"],
+            "updated_at": "2026-10-05T09:51:09+09:00",
+        }
+        successor["guard_digest"] = continuation_transaction.transaction_guard_digest(successor)
+        continuation_transaction.validate_transaction_guard(successor)
+
+        cases = (
+            (initial_publication, clean, "verified_absent", None, "verified_absent", "outside_initial_recovery_lane"),
+            (initial_publication, clean, "present", proposal, "verified_absent", "needs_review"),
+            (initial_publication, clean, "present", successor, "verified_absent", "needs_review"),
+            (intent, clean, "verified_absent", None, "verified_absent", "branch1_needs_fresh_gates"),
+            (intent, pending, "verified_absent", None, "verified_absent", "branch2_resume_pending"),
+            (intent, pending, "present", proposal, "verified_absent", "branch2_resume_pending"),
+            (intent, clean, "present", proposal, "verified_absent", "branch3_complete_metadata"),
+            (published, clean, "present", proposal, "verified_absent", "published_replay"),
+            (published, clean, "present", successor, "verified_absent", "delegate_direct_lookup"),
+            (intent, clean, "unknown", None, "verified_absent", "needs_review"),
+            (intent, clean, "verified_absent", None, "unknown", "needs_review"),
+            (intent, clean, "verified_absent", None, "present", "delegate_direct_lookup"),
+            (cancelled, clean, "verified_absent", None, "verified_absent", "delegate_cancellation_lane"),
+            (cancelled, clean, "verified_absent", None, "unknown", "needs_review"),
+            (cancelled, clean, "verified_absent", None, "present", "delegate_direct_lookup"),
+        )
+        before = tuple(
+            continuation_transaction.canonical_json_bytes(record)
+            for record in (
+                package,
+                marker,
+                initial_publication,
+                intent,
+                proposal,
+                clean,
+                pending,
+                published,
+                cancelled,
+                successor,
+            )
+        )
+        for publication, authority, guard_observation, live_guard, receipt_observation, expected in cases:
+            with self.subTest(expected=expected):
+                decision = continuation_transaction.classify_initial_guard_recovery_prefix(
+                    package,
+                    marker,
+                    publication,
+                    proposal,
+                    authority,
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                    live_guard_observation=guard_observation,
+                    live_guard=live_guard,
+                    receipt_observation=receipt_observation,
+                )
+                self.assertEqual(expected, decision.kind)
+
+        third_pending = {
+            **pending,
+            "pending": {**pending["pending"], "new_record_digest": "f" * 64},
+        }
+        third_pending["record_digest"] = continuation_transaction.lookup_authority_record_digest(
+            third_pending
+        )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "does not match the initial guard proposal",
+        ):
+            continuation_transaction.classify_initial_guard_recovery_prefix(
+                package,
+                marker,
+                intent,
+                proposal,
+                third_pending,
+                live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                live_guard_observation="verified_absent",
+                live_guard=None,
+                receipt_observation="verified_absent",
+            )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "guard publication must be an object",
+        ):
+            continuation_transaction.classify_initial_guard_recovery_prefix(
+                package,
+                marker,
+                "cancelled",  # type: ignore[arg-type]
+                proposal,
+                clean,
+                live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                live_guard_observation="verified_absent",
+                live_guard=None,
+                receipt_observation="verified_absent",
+            )
+        with self.assertRaisesRegex(
+            continuation_transaction.ContinuationCanonicalJsonError,
+            "transaction guard locator",
+        ):
+            continuation_transaction.classify_initial_guard_recovery_prefix(
+                package,
+                marker,
+                intent,
+                proposal,
+                clean,
+                live_guard_locator="transactions/other/guard.json",
+                live_guard_observation="verified_absent",
+                live_guard=None,
+                receipt_observation="verified_absent",
+            )
+        after = tuple(
+            continuation_transaction.canonical_json_bytes(record)
+            for record in (
+                package,
+                marker,
+                initial_publication,
+                intent,
+                proposal,
+                clean,
+                pending,
+                published,
+                cancelled,
+                successor,
+            )
+        )
+        self.assertEqual(before, after)
+
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(

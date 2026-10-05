@@ -78,6 +78,18 @@ class FileSnapshot:
     content: bytes | None
 
 
+@dataclass(frozen=True)
+class InitialGuardRecoveryPrefixDecision:
+    """Pure classification of one already-durable initial-guard prefix.
+
+    A decision never grants write authority.  The state-lock orchestrator must
+    obtain the branch-specific fresh proofs before invoking any mutating helper.
+    """
+
+    kind: str
+    reason: str
+
+
 CALLER_REQUEST_ENVELOPE_SCHEMA_VERSION = "acf.continuation.caller-request-envelope.v1"
 CALLER_REQUEST_ENVELOPE_FIELDS = (
     "schema_version",
@@ -1528,6 +1540,157 @@ def _validate_existing_initial_guard_pending(
     return authority
 
 
+def classify_initial_guard_recovery_prefix(
+    package: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    publication: Mapping[str, Any],
+    proposal: Mapping[str, Any],
+    authority: Mapping[str, Any],
+    *,
+    live_guard_locator: str,
+    live_guard_observation: str,
+    live_guard: Mapping[str, Any] | None,
+    receipt_observation: str,
+) -> InitialGuardRecoveryPrefixDecision:
+    """Classify Protocol §3.1 durable state without performing I/O or writes.
+
+    ``verified_absent`` is intentionally distinct from ``unknown`` so callers
+    cannot turn a read failure into absence.  The classifier validates the
+    normal, non-cancelled publication lineage and exact initial proposal/live
+    guard/pending bindings, but it does not prove owner, workspace, Effect,
+    all-before, receipt contents, or concurrent-writer conditions.
+    """
+
+    live_guard_locator = _require_transaction_guard_locator(live_guard_locator)
+    observations = {"present", "verified_absent", "unknown"}
+    if live_guard_observation not in observations:
+        raise ContinuationCanonicalJsonError("live guard observation is invalid")
+    if receipt_observation not in observations:
+        raise ContinuationCanonicalJsonError("terminal receipt observation is invalid")
+    if live_guard_observation == "present" and live_guard is None:
+        raise ContinuationCanonicalJsonError("present live guard observation requires a record")
+    if live_guard_observation != "present" and live_guard is not None:
+        raise ContinuationCanonicalJsonError("non-present live guard observation cannot carry a record")
+
+    package = validate_transaction_package(package)
+    marker = validate_candidate_marker(marker)
+    if not isinstance(publication, Mapping):
+        raise ContinuationCanonicalJsonError("guard publication must be an object")
+
+    if receipt_observation == "present":
+        return InitialGuardRecoveryPrefixDecision(
+            "delegate_direct_lookup",
+            "terminal receipt exists; initial publication recovery must not continue",
+        )
+    if receipt_observation == "unknown":
+        return InitialGuardRecoveryPrefixDecision(
+            "needs_review",
+            "terminal receipt absence is not proven",
+        )
+    if live_guard_observation == "unknown":
+        return InitialGuardRecoveryPrefixDecision(
+            "needs_review",
+            "live guard presence is not proven",
+        )
+
+    if publication.get("state") == "cancelled":
+        return InitialGuardRecoveryPrefixDecision(
+            "delegate_cancellation_lane",
+            "cancelled state requires Protocol §3.2 typed cancellation validation",
+        )
+
+    publication = validate_candidate_publication_lineage(package, marker, publication)
+    proposal = _validate_initial_guard_package_binding(package, proposal)
+    authority = validate_lookup_authority(authority)
+    if authority["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority task_instance_id does not match transaction package"
+        )
+
+    exact_live_guard: dict[str, Any] | None = None
+    current_live_guard: dict[str, Any] | None = None
+    if live_guard_observation == "present":
+        assert live_guard is not None
+        current_live_guard = validate_transaction_guard(live_guard)
+        if canonical_json_bytes(current_live_guard) == canonical_json_bytes(proposal):
+            exact_live_guard = _validate_initial_guard_package_binding(package, current_live_guard)
+
+    if publication["state"] == "not_attempted":
+        if current_live_guard is not None:
+            return InitialGuardRecoveryPrefixDecision(
+                "needs_review",
+                "live guard exists before durable publish_intent",
+            )
+        if authority["state"] != "clean" or authority["pending"] is not None:
+            return InitialGuardRecoveryPrefixDecision(
+                "needs_review",
+                "lookup authority is not clean before durable publish_intent",
+            )
+        return InitialGuardRecoveryPrefixDecision(
+            "outside_initial_recovery_lane",
+            "initial guard publication has not reached publish_intent",
+        )
+
+    if publication["state"] == "publish_intent":
+        if current_live_guard is not None and exact_live_guard is None:
+            return InitialGuardRecoveryPrefixDecision(
+                "needs_review",
+                "non-initial live guard exists while publication remains publish_intent",
+            )
+        if authority["state"] == "publishing":
+            _validate_existing_initial_guard_pending(
+                authority,
+                package,
+                proposal,
+                live_guard_locator=live_guard_locator,
+            )
+            return InitialGuardRecoveryPrefixDecision(
+                "branch2_resume_pending",
+                "exact guard/create pending is durable",
+            )
+        if authority["state"] != "clean" or authority["pending"] is not None:
+            return InitialGuardRecoveryPrefixDecision(
+                "needs_review",
+                "lookup authority is neither exact initial pending nor clean",
+            )
+        if live_guard_observation == "verified_absent":
+            return InitialGuardRecoveryPrefixDecision(
+                "branch1_needs_fresh_gates",
+                "publish_intent is durable while live guard is absent and lookup is clean",
+            )
+        return InitialGuardRecoveryPrefixDecision(
+            "branch3_complete_metadata",
+            "exact initial live guard is durable while publication remains publish_intent",
+        )
+
+    if publication["state"] == "published":
+        if publication["published_guard_digest"] != proposal["guard_digest"]:
+            raise ContinuationCanonicalJsonError(
+                "published guard digest does not match immutable initial proposal"
+            )
+        if current_live_guard is not None and exact_live_guard is None:
+            return InitialGuardRecoveryPrefixDecision(
+                "delegate_direct_lookup",
+                "live guard has advanced beyond the immutable initial proposal",
+            )
+        if authority["state"] != "clean" or authority["pending"] is not None:
+            return InitialGuardRecoveryPrefixDecision(
+                "needs_review",
+                "published initial guard requires clean lookup authority",
+            )
+        if exact_live_guard is None:
+            return InitialGuardRecoveryPrefixDecision(
+                "needs_review",
+                "published initial guard is missing from the live namespace",
+            )
+        return InitialGuardRecoveryPrefixDecision(
+            "published_replay",
+            "published/2 and exact initial live guard are already durable",
+        )
+
+    raise ContinuationCanonicalJsonError("guard publication state is outside normal recovery progression")
+
+
 def initialize_guard_publication_record(
     operation_root: Path,
     record: Mapping[str, Any],
@@ -2655,6 +2818,7 @@ __all__ = [
     "FINALIZE_REQUEST_DOMAIN",
     "FINALIZE_SCOPE_DOMAIN",
     "FileSnapshot",
+    "InitialGuardRecoveryPrefixDecision",
     "GUARD_PUBLICATION_DIGEST_FIELDS",
     "GUARD_PUBLICATION_DOMAIN",
     "GUARD_PUBLICATION_RECORD_FIELDS",
@@ -2689,6 +2853,7 @@ __all__ = [
     "canonical_json_bytes",
     "canonical_projection",
     "canonical_projection_digest",
+    "classify_initial_guard_recovery_prefix",
     "complete_initial_guard_publication_after_fresh_proof",
     "config_v2_record_digest",
     "control_v2_record_digest",
