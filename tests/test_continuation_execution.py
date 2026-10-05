@@ -2581,6 +2581,187 @@ class ContinuationExecutionTests(unittest.TestCase):
         self.assertEqual("transaction_corrupt", unsupported_context.exception.code)
         self.assertIn("unsupported", str(unsupported_context.exception))
 
+    def test_protocol_v2_initial_guard_recovery_result_decision_preserves_routing_boundaries(self) -> None:
+        def result(
+            kind: str,
+            *,
+            publication_effect: str = "none",
+            owner: str = "valid",
+            observation: str = "clean",
+        ):
+            plan = continuation_recovery.build_initial_guard_recovery_plan(
+                continuation_transaction.InitialGuardRecoveryPrefixDecision(kind, "test")
+            )
+            return continuation_recovery.build_initial_guard_recovery_result_decision(
+                plan,
+                publication_effect=publication_effect,
+                owner_status=owner,
+                observation_status=observation,
+            )
+
+        branch1 = result("branch1_needs_fresh_gates")
+        self.assertEqual("continue", branch1.outcome)
+        self.assertEqual("recover", branch1.routing)
+        self.assertTrue(branch1.requires_recovery)
+        self.assertTrue(branch1.reclassify_required)
+        self.assertFalse(branch1.review_required)
+        self.assertFalse(branch1.write_authority_granted)
+        self.assertFalse(branch1.formal_operation_created)
+
+        branch1_invalid = result("branch1_needs_fresh_gates", owner="invalid")
+        self.assertEqual(("review", "review", True), (
+            branch1_invalid.outcome,
+            branch1_invalid.routing,
+            branch1_invalid.review_required,
+        ))
+        branch1_unknown = result("branch1_needs_fresh_gates", owner="unknown")
+        self.assertEqual(("fail_closed", "review"), (branch1_unknown.outcome, branch1_unknown.routing))
+
+        branch2_invalid_owner = result("branch2_resume_pending", owner="invalid", observation="review")
+        self.assertEqual("continue", branch2_invalid_owner.outcome)
+        self.assertEqual("recover", branch2_invalid_owner.routing)
+        self.assertTrue(branch2_invalid_owner.reclassify_required)
+        self.assertTrue(branch2_invalid_owner.review_required)
+        self.assertFalse(branch2_invalid_owner.write_authority_granted)
+
+        branch3 = result("branch3_complete_metadata")
+        self.assertEqual(("continue", "recover", False, True), (
+            branch3.outcome,
+            branch3.routing,
+            branch3.review_required,
+            branch3.requires_recovery,
+        ))
+        self.assertTrue(branch3.reclassify_required)
+        self.assertFalse(branch3.write_authority_granted)
+        self.assertFalse(branch3.formal_operation_created)
+
+        branch3_review = result("branch3_complete_metadata", observation="review")
+        self.assertEqual(("continue", "recover", True), (
+            branch3_review.outcome,
+            branch3_review.routing,
+            branch3_review.review_required,
+        ))
+
+        resumed = result("published_replay", publication_effect="completed")
+        self.assertEqual(("resumed", "no_action"), (resumed.outcome, resumed.routing))
+        self.assertFalse(resumed.reclassify_required)
+        resumed_invalid_owner = result("published_replay", publication_effect="completed", owner="invalid")
+        self.assertEqual(("resumed", "recover"), (resumed_invalid_owner.outcome, resumed_invalid_owner.routing))
+        resumed_review = result("published_replay", publication_effect="completed", observation="review")
+        self.assertEqual(("resumed", "review", True), (
+            resumed_review.outcome,
+            resumed_review.routing,
+            resumed_review.review_required,
+        ))
+
+        replay = result("published_replay", publication_effect="replayed")
+        self.assertEqual(("replayed", "no_action"), (replay.outcome, replay.routing))
+        self.assertFalse(replay.reclassify_required)
+        replay_invalid_owner = result("published_replay", publication_effect="replayed", owner="invalid")
+        self.assertEqual(("replayed", "recover"), (replay_invalid_owner.outcome, replay_invalid_owner.routing))
+        replay_review = result("published_replay", publication_effect="replayed", observation="review")
+        self.assertEqual(("replayed", "review", True), (
+            replay_review.outcome,
+            replay_review.routing,
+            replay_review.review_required,
+        ))
+
+        needs_review = result("needs_review", owner="unknown", observation="unknown")
+        self.assertEqual(("review", "review", True), (
+            needs_review.outcome,
+            needs_review.routing,
+            needs_review.review_required,
+        ))
+        direct_lookup = result("delegate_direct_lookup", owner="unknown", observation="unknown")
+        self.assertEqual(("delegated", None, "direct_lookup"), (
+            direct_lookup.outcome,
+            direct_lookup.routing,
+            direct_lookup.delegate,
+        ))
+        cancellation = result("delegate_cancellation_lane", owner="invalid", observation="review")
+        self.assertEqual(("delegated", None, "initial_guard_cancellation", True), (
+            cancellation.outcome,
+            cancellation.routing,
+            cancellation.delegate,
+            cancellation.review_required,
+        ))
+        outside = result("outside_initial_recovery_lane", owner="unknown", observation="unknown")
+        self.assertEqual(("not_applicable", None), (outside.outcome, outside.routing))
+
+    def test_protocol_v2_initial_guard_recovery_result_decision_never_downgrades_unknown_to_no_action(self) -> None:
+        for kind in (
+            "branch1_needs_fresh_gates",
+            "branch2_resume_pending",
+            "branch3_complete_metadata",
+            "published_replay",
+        ):
+            with self.subTest(kind=kind):
+                plan = continuation_recovery.build_initial_guard_recovery_plan(
+                    continuation_transaction.InitialGuardRecoveryPrefixDecision(kind, "test")
+                )
+                decision = continuation_recovery.build_initial_guard_recovery_result_decision(
+                    plan,
+                    publication_effect="replayed" if kind == "published_replay" else "none",
+                    owner_status="valid",
+                    observation_status="unknown",
+                )
+                self.assertEqual("fail_closed", decision.outcome)
+                self.assertEqual("review", decision.routing)
+                self.assertTrue(decision.review_required)
+                self.assertTrue(decision.requires_recovery)
+                self.assertFalse(decision.write_authority_granted)
+                self.assertFalse(decision.formal_operation_created)
+
+        replay_plan = continuation_recovery.build_initial_guard_recovery_plan(
+            continuation_transaction.InitialGuardRecoveryPrefixDecision("published_replay", "test")
+        )
+        owner_unknown = continuation_recovery.build_initial_guard_recovery_result_decision(
+            replay_plan,
+            publication_effect="replayed",
+            owner_status="unknown",
+            observation_status="clean",
+        )
+        self.assertEqual(("fail_closed", "review"), (owner_unknown.outcome, owner_unknown.routing))
+
+        with self.assertRaises(continuation_recovery.ContinuationRecoveryError) as bad_owner:
+            continuation_recovery.build_initial_guard_recovery_result_decision(
+                replay_plan,
+                publication_effect="replayed",
+                owner_status="stale",
+                observation_status="clean",
+            )
+        self.assertEqual("transaction_corrupt", bad_owner.exception.code)
+
+        with self.assertRaises(continuation_recovery.ContinuationRecoveryError) as bad_observation:
+            continuation_recovery.build_initial_guard_recovery_result_decision(
+                replay_plan,
+                publication_effect="replayed",
+                owner_status="valid",
+                observation_status="partial",
+            )
+        self.assertEqual("transaction_corrupt", bad_observation.exception.code)
+
+        with self.assertRaises(continuation_recovery.ContinuationRecoveryError) as missing_effect:
+            continuation_recovery.build_initial_guard_recovery_result_decision(
+                replay_plan,
+                publication_effect="none",
+                owner_status="valid",
+                observation_status="clean",
+            )
+        self.assertEqual("transaction_corrupt", missing_effect.exception.code)
+
+        branch3_plan = continuation_recovery.build_initial_guard_recovery_plan(
+            continuation_transaction.InitialGuardRecoveryPrefixDecision("branch3_complete_metadata", "test")
+        )
+        with self.assertRaises(continuation_recovery.ContinuationRecoveryError) as skipped_reopen:
+            continuation_recovery.build_initial_guard_recovery_result_decision(
+                branch3_plan,
+                publication_effect="completed",
+                owner_status="valid",
+                observation_status="clean",
+            )
+        self.assertEqual("transaction_corrupt", skipped_reopen.exception.code)
+
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(

@@ -41,6 +41,38 @@ class InitialGuardRecoveryPlan:
     delegate: str | None = None
 
 
+@dataclass(frozen=True)
+class InitialGuardRecoveryResultDecision:
+    """Pure Protocol §3.1 result/routing decision for one recovered prefix.
+
+    This is intentionally smaller than the public operation-result schema.  It
+    carries only the facts that the command adapter needs in order to choose a
+    safe next step after fresh proof collection.  It is not an authorization
+    token and can never grant ordinary write authority or create a new formal
+    operation.
+    """
+
+    prefix_kind: str
+    outcome: str
+    routing: str | None
+    publication_effect: str
+    owner_status: str
+    observation_status: str
+    review_required: bool
+    requires_recovery: bool
+    reclassify_required: bool
+    delegate: str | None
+    reason: str
+
+    @property
+    def write_authority_granted(self) -> bool:
+        return False
+
+    @property
+    def formal_operation_created(self) -> bool:
+        return False
+
+
 _INITIAL_GUARD_RECOVERY_PLANS: dict[str, InitialGuardRecoveryPlan] = {
     "branch1_needs_fresh_gates": InitialGuardRecoveryPlan(
         prefix_kind="branch1_needs_fresh_gates",
@@ -168,6 +200,222 @@ def build_initial_guard_recovery_plan(
             code="transaction_corrupt",
         )
     return plan
+
+
+def build_initial_guard_recovery_result_decision(
+    plan: InitialGuardRecoveryPlan,
+    *,
+    publication_effect: str,
+    owner_status: str,
+    observation_status: str,
+) -> InitialGuardRecoveryResultDecision:
+    """Map fresh §3.1 observations onto a bounded internal result decision.
+
+    ``publication_effect`` records whether this invocation has not yet
+    completed the publication CAS (``none``), completed it and then reopened
+    the durable prefix (``completed``), or found the exact publication already
+    complete and is therefore performing a read-only replay (``replayed``).
+    A successful completion/replay result is emitted only from the reopened
+    ``published_replay`` prefix, which prevents a pre-CAS branch3 observation
+    from being misreported as ``resumed``.
+
+    ``owner_status`` preserves the current verified owner/capability/credential
+    fact as ``valid``, ``invalid`` or ``unknown``.  ``observation_status`` is
+    the aggregate status of the fresh invocation evidence relevant to the
+    current prefix: ``clean`` means complete/stable with no review-only drift,
+    ``review`` means complete/stable but carrying known review-only drift, and
+    ``unknown`` means required evidence is incomplete, unstable or otherwise
+    not independently verified.
+
+    The helper deliberately does not emit a public error/exit tuple.  The
+    command adapter must retain the concrete proof failure and map it through
+    Protocol §12.  In particular, unknown evidence can only produce a
+    fail-closed decision and can never degrade to ``no_action``.
+    """
+
+    if not isinstance(plan, InitialGuardRecoveryPlan):
+        raise ContinuationRecoveryError(
+            "initial guard recovery plan is invalid",
+            code="transaction_corrupt",
+        )
+    if publication_effect not in {"none", "completed", "replayed"}:
+        raise ContinuationRecoveryError(
+            "initial guard recovery publication effect is invalid",
+            code="transaction_corrupt",
+        )
+    if owner_status not in {"valid", "invalid", "unknown"}:
+        raise ContinuationRecoveryError(
+            "initial guard recovery owner status is invalid",
+            code="transaction_corrupt",
+        )
+    if observation_status not in {"clean", "review", "unknown"}:
+        raise ContinuationRecoveryError(
+            "initial guard recovery observation status is invalid",
+            code="transaction_corrupt",
+        )
+
+    def decision(
+        outcome: str,
+        routing: str | None,
+        *,
+        review_required: bool,
+        requires_recovery: bool,
+        reclassify_required: bool = False,
+        reason: str,
+    ) -> InitialGuardRecoveryResultDecision:
+        return InitialGuardRecoveryResultDecision(
+            prefix_kind=plan.prefix_kind,
+            outcome=outcome,
+            routing=routing,
+            publication_effect=publication_effect,
+            owner_status=owner_status,
+            observation_status=observation_status,
+            review_required=review_required,
+            requires_recovery=requires_recovery,
+            reclassify_required=reclassify_required,
+            delegate=plan.delegate,
+            reason=reason,
+        )
+
+    if plan.prefix_kind != "published_replay" and publication_effect != "none":
+        raise ContinuationRecoveryError(
+            "initial guard publication completion must be reopened and reclassified before result construction",
+            code="transaction_corrupt",
+        )
+    if plan.prefix_kind == "published_replay" and publication_effect == "none":
+        raise ContinuationRecoveryError(
+            "published initial guard result requires an explicit completion or replay effect",
+            code="transaction_corrupt",
+        )
+
+    if plan.prefix_kind == "needs_review":
+        return decision(
+            "review",
+            "review",
+            review_required=True,
+            requires_recovery=True,
+            reason="durable prefix requires review before any recovery write",
+        )
+
+    if plan.delegate is not None:
+        return decision(
+            "delegated",
+            None,
+            review_required=plan.review_required,
+            requires_recovery=plan.review_required,
+            reason=f"initial recovery delegates to {plan.delegate}",
+        )
+
+    if plan.prefix_kind == "outside_initial_recovery_lane":
+        return decision(
+            "not_applicable",
+            None,
+            review_required=False,
+            requires_recovery=False,
+            reason="durable prefix is outside Protocol 3.1 initial guard recovery",
+        )
+
+    if observation_status == "unknown":
+        return decision(
+            "fail_closed",
+            "review",
+            review_required=True,
+            requires_recovery=True,
+            reason="required fresh recovery evidence is unknown or unstable",
+        )
+
+    if plan.prefix_kind == "branch1_needs_fresh_gates":
+        if owner_status == "unknown":
+            return decision(
+                "fail_closed",
+                "review",
+                review_required=True,
+                requires_recovery=True,
+                reason="branch1 owner/capability/credential authority is unknown",
+            )
+        if owner_status == "invalid" or observation_status == "review":
+            return decision(
+                "review",
+                "review",
+                review_required=True,
+                requires_recovery=True,
+                reason="branch1 fresh authority or pre-freeze gates do not permit publication",
+            )
+        return decision(
+            "continue",
+            "recover",
+            review_required=False,
+            requires_recovery=True,
+            reclassify_required=True,
+            reason="branch1 may persist only the exact initial guard/create pending",
+        )
+
+    if plan.prefix_kind == "branch2_resume_pending":
+        return decision(
+            "continue",
+            "recover",
+            review_required=observation_status == "review",
+            requires_recovery=True,
+            reclassify_required=True,
+            reason="branch2 may finish only the already durable exact pending publication",
+        )
+
+    if plan.prefix_kind == "branch3_complete_metadata":
+        if owner_status == "unknown":
+            return decision(
+                "fail_closed",
+                "review",
+                review_required=True,
+                requires_recovery=True,
+                reason="current owner/capability/credential status is unknown",
+            )
+        return decision(
+            "continue",
+            "recover",
+            review_required=observation_status == "review",
+            requires_recovery=True,
+            reclassify_required=True,
+            reason="branch3 may complete only the exact publication metadata before reopening the durable prefix",
+        )
+
+    if plan.prefix_kind == "published_replay":
+        if owner_status == "unknown":
+            return decision(
+                "fail_closed",
+                "review",
+                review_required=True,
+                requires_recovery=True,
+                reason="current owner/capability/credential status is unknown",
+            )
+        outcome = "resumed" if publication_effect == "completed" else "replayed"
+        if observation_status == "review":
+            return decision(
+                outcome,
+                "review",
+                review_required=True,
+                requires_recovery=owner_status == "invalid",
+                reason="metadata recovery completed with known review-only observation drift",
+            )
+        if owner_status == "invalid":
+            return decision(
+                outcome,
+                "recover",
+                review_required=False,
+                requires_recovery=True,
+                reason="metadata recovery preserves invalid current owner status and transaction freeze",
+            )
+        return decision(
+            outcome,
+            "no_action",
+            review_required=False,
+            requires_recovery=False,
+            reason="metadata recovery has complete stable observations and no remaining restricted responsibility",
+        )
+
+    raise ContinuationRecoveryError(
+        f"initial guard recovery plan is unsupported for result routing: {plan.prefix_kind}",
+        code="transaction_corrupt",
+    )
 
 
 def json_digest(payload: Mapping[str, Any]) -> str:
@@ -674,9 +922,11 @@ __all__ = [
     "RECONCILE_SCHEMA",
     "RECOVERY_SCHEMA",
     "InitialGuardRecoveryPlan",
+    "InitialGuardRecoveryResultDecision",
     "coordination_recovery_digest",
     "ContinuationRecoveryError",
     "build_initial_guard_recovery_plan",
+    "build_initial_guard_recovery_result_decision",
     "build_observation",
     "build_effect_reconciliation",
     "apply_effect_reconciliations",
