@@ -1473,6 +1473,28 @@ class ContinuationExecutionTests(unittest.TestCase):
             self.assertEqual(locator, replay_locator)
             self.assertEqual(guard, replay_guard)
 
+            later_retry = {
+                **guard,
+                "updated_at": "2026-10-04T15:01:30+09:00",
+            }
+            later_retry["guard_digest"] = (
+                continuation_transaction.transaction_guard_digest(later_retry)
+            )
+            self.assertEqual(guard["guard_digest"], later_retry["guard_digest"])
+            replayed, replay_locator, durable_guard = (
+                continuation_transaction.publish_transaction_guard_proposal(
+                    runtime_root,
+                    later_retry,
+                )
+            )
+            self.assertEqual("replayed", replayed)
+            self.assertEqual(locator, replay_locator)
+            self.assertEqual(guard, durable_guard)
+            self.assertEqual(
+                continuation_transaction.canonical_json_bytes(guard),
+                path.read_bytes(),
+            )
+
     def test_protocol_v2_initial_guard_rejects_invalid_revision_predecessor_and_commit_state(self) -> None:
         package = self._protocol_v2_transaction_package()
         guard = continuation_transaction.build_initial_transaction_guard(
@@ -2209,6 +2231,29 @@ class ContinuationExecutionTests(unittest.TestCase):
             self.assertEqual(("replayed", "replayed"), (replay_live, replay_lookup))
             self.assertEqual(clean_authority, replay_clean)
             self.assertEqual("2026-10-04T15:13:07+09:00", replay_clean["updated_at"])
+
+            proposal_path = (
+                operation_root / continuation_transaction.guard_history_locator(guard)
+            )
+            proposal_bytes = proposal_path.read_bytes()
+            proposal_path.write_bytes(b"corrupt-initial-guard-proposal")
+            try:
+                with self.assertRaises(
+                    continuation_transaction.ContinuationCasConflict
+                ):
+                    continuation_transaction.resume_initial_guard_lookup_publication(
+                        runtime_root,
+                        operation_root,
+                        package,
+                        marker,
+                        intent,
+                        guard,
+                        publishing_authority,
+                        live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                        completed_at="2026-10-04T15:13:09+09:00",
+                    )
+            finally:
+                proposal_path.write_bytes(proposal_bytes)
 
             publication_result, published = (
                 continuation_transaction.complete_initial_guard_publication_after_fresh_proof(

@@ -1188,13 +1188,49 @@ def publish_transaction_guard_proposal(
     runtime_root: Path,
     record: Mapping[str, Any],
 ) -> tuple[str, str, dict[str, Any]]:
-    """Create-or-replay an immutable content-addressed guard-history proposal."""
+    """Create-or-replay an immutable content-addressed guard-history proposal.
+
+    guard_digest deliberately excludes updated_at. Therefore a retry may
+    reconstruct the same proposal projection with a later timestamp while
+    still addressing the same immutable locator. In that case the first
+    durable proposal wins: reopen and validate it, preserve its exact bytes and
+    timestamp, and report a replay rather than treating the timestamp-only
+    difference as an immutable conflict.
+    """
 
     guard = validate_transaction_guard(record)
     locator = guard_history_locator(guard)
     path = _resolve_runtime_locator(Path(runtime_root), locator)
-    publication = publish_immutable_bytes(path, canonical_json_bytes(guard))
-    return publication, locator, guard
+    guard_bytes = canonical_json_bytes(guard)
+
+    def replay_existing() -> dict[str, Any]:
+        try:
+            existing_record, existing_bytes = _read_canonical_record(path)
+            existing = validate_transaction_guard(existing_record)
+        except (ContinuationCasConflict, ContinuationCanonicalJsonError) as exc:
+            raise ContinuationImmutableConflict(path) from exc
+        if guard_history_locator(existing) != locator:
+            raise ContinuationImmutableConflict(path)
+        expected_existing = dict(guard)
+        expected_existing["updated_at"] = existing["updated_at"]
+        expected_existing["guard_digest"] = transaction_guard_digest(expected_existing)
+        if canonical_json_bytes(expected_existing) != existing_bytes:
+            raise ContinuationImmutableConflict(path)
+        return existing
+
+    try:
+        path.read_bytes()
+    except FileNotFoundError:
+        try:
+            publication = publish_immutable_bytes(path, guard_bytes)
+        except ContinuationImmutableConflict:
+            return "replayed", locator, replay_existing()
+        if publication == "created":
+            return "created", locator, guard
+        return "replayed", locator, replay_existing()
+    except OSError as exc:
+        raise ContinuationImmutableConflict(path) from exc
+    return "replayed", locator, replay_existing()
 
 
 def lookup_authority_record_digest(record: Mapping[str, Any]) -> str:
@@ -1962,6 +1998,11 @@ def resume_initial_guard_lookup_publication(
         publication_path,
         canonical_json_bytes(publication),
     )
+    proposal_path = _resolve_runtime_locator(
+        Path(operation_root),
+        guard_history_locator(guard),
+    )
+    _require_exact_artifact_bytes(proposal_path, canonical_json_bytes(guard))
     verify_transaction_targets_all_before(runtime_root, operation_root, package)
 
     lookup_path = _resolve_runtime_locator(Path(runtime_root), "lookup-authority.json")
