@@ -1495,6 +1495,60 @@ class ContinuationExecutionTests(unittest.TestCase):
                 path.read_bytes(),
             )
 
+            for field, malformed in (("state", []), ("active_plan_kind", {})):
+                corrupt = {**guard, field: malformed}
+                corrupt["guard_digest"] = continuation_transaction.transaction_guard_digest(
+                    corrupt
+                )
+                corrupt_bytes = continuation_transaction.canonical_json_bytes(corrupt)
+                path.write_bytes(corrupt_bytes)
+                try:
+                    with self.assertRaises(
+                        continuation_transaction.ContinuationImmutableConflict
+                    ):
+                        continuation_transaction.publish_transaction_guard_proposal(
+                            runtime_root,
+                            later_retry,
+                        )
+                    self.assertEqual(corrupt_bytes, path.read_bytes())
+                finally:
+                    path.write_bytes(
+                        continuation_transaction.canonical_json_bytes(guard)
+                    )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            race_path = runtime_root / locator
+
+            def publish_winner_then_conflict(path: Path, content: bytes) -> str:
+                self.assertEqual(race_path, path)
+                self.assertEqual(
+                    continuation_transaction.canonical_json_bytes(later_retry),
+                    content,
+                )
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(continuation_transaction.canonical_json_bytes(guard))
+                raise continuation_transaction.ContinuationImmutableConflict(path)
+
+            with patch.object(
+                continuation_transaction,
+                "publish_immutable_bytes",
+                side_effect=publish_winner_then_conflict,
+            ):
+                replayed, replay_locator, durable_guard = (
+                    continuation_transaction.publish_transaction_guard_proposal(
+                        runtime_root,
+                        later_retry,
+                    )
+                )
+            self.assertEqual("replayed", replayed)
+            self.assertEqual(locator, replay_locator)
+            self.assertEqual(guard, durable_guard)
+            self.assertEqual(
+                continuation_transaction.canonical_json_bytes(guard),
+                race_path.read_bytes(),
+            )
+
     def test_protocol_v2_initial_guard_rejects_invalid_revision_predecessor_and_commit_state(self) -> None:
         package = self._protocol_v2_transaction_package()
         guard = continuation_transaction.build_initial_transaction_guard(

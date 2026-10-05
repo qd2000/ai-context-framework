@@ -1076,10 +1076,10 @@ def validate_transaction_guard(record: Mapping[str, Any]) -> dict[str, Any]:
         raise ContinuationCanonicalJsonError("guard_revision must be at least 1")
     _require_digest(record["guard_digest"], label="guard_digest")
     state = record["state"]
-    if state not in TRANSACTION_GUARD_STATES:
+    if not isinstance(state, str) or state not in TRANSACTION_GUARD_STATES:
         raise ContinuationCanonicalJsonError("transaction guard state is invalid")
     active_plan_kind = record["active_plan_kind"]
-    if active_plan_kind not in {"original", "resolution"}:
+    if not isinstance(active_plan_kind, str) or active_plan_kind not in {"original", "resolution"}:
         raise ContinuationCanonicalJsonError("transaction guard active_plan_kind is invalid")
     _require_digest(record["active_plan_digest"], label="active_plan_digest")
     _require_digest(record["active_package_digest"], label="active_package_digest")
