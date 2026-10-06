@@ -20,6 +20,41 @@
 
 `continuation prompt --json`、`list`、`doctor` 和 execution policy 必须暴露一致的 mode；prompt 同时返回 `authority_cursor`。locked policy 应明确 `next_action_is_scope_cursor=true`、`next_action_is_work_quota=false`、`safe_useful_scope=current_cursor_and_direct_dependencies` 和 `cross_cursor_switch_requires_authority_refresh=true`，但不削弱 owner、lease、workspace、effect、fencing、checkpoint 或 handoff 语义。
 
+### Scheduled Writer Supervisor 的快速恢复与验收复用
+
+长期 Scheduled Writer 采用“一个权威 Supervisor + generated runtime protocol”的两层合同。scheduler wrapper 只保留固定项目入口、访问工具、生命周期边界、项目特有安全约束和最终回执格式；owner、generation、stage、next_action、directive、workspace manifest、effect、checkpoint 与 recovery 分支必须在每次 wake 从 `acf continuation prompt --json` 和 `execution_policy` fresh 恢复，不在 wrapper、聊天摘要或 Task Plan 中复制第二套状态机。
+
+同一个 registered checkout 只能有一个权威 Supervisor 和一个 Writer。read-only Reviewer 可以在 source manifest 固定且平台允许时并行；额外 Writer 只能运行在 authority 批准、write scope 和共享资源均不重叠的独立 worktree 中，最终回到一个 integration owner。另一个 Scheduled Task、日报或清理任务不得同时成为该 checkout 的产品 Writer。
+
+正常 wake 优先使用快速恢复路径，只读取足以证明连续性的最小状态：
+
+1. verified worktree path、branch、HEAD 与 Git common-dir；
+2. continuation generation、directive revision、stage 与唯一 next_action；
+3. 当前 Agent、claim、managed execution 与 physical execution liveness；
+4. staged、unstaged、untracked 的 source manifest digest；
+5. 上一验收证据绑定的 source manifest digest；
+6. 当前 checkpoint / handoff 是否 terminal 且可继续。
+
+上述身份和 digest 与上一正式 handoff 一致时，直接继续 authority cursor。不得默认扫描全部历史 work runs、完整 archive、所有旧 receipts、完整计划正文或无关 Workstream；不得重复分析已完成提交，也不得仅为“确认一下”重跑相同 source manifest 的完整门禁。
+
+只有出现以下真实漂移时才进入异常恢复路径：HEAD 或 branch 不符、manifest digest 变化且来源不明、active owner/claim 与物理执行矛盾、directive revision 未消费、checkpoint/handoff 不完整、unknown external effect、workspace ownership 冲突或 staged/unstaged 来源无法闭合。异常恢复只调查造成漂移的具体 identity；恢复完成后立即回到产品 next_action，不扩展为全历史审计。
+
+验证证据必须绑定 source manifest，而不是仅绑定自然语言任务名。source manifest 至少包含 HEAD、staged tree、unstaged/untracked content hashes 以及会影响测试结果的相关配置/fixture 哈希。对完全相同的 source manifest：
+
+- focused tests 可按局部实现需要运行；
+- full continuation suite 原则上只运行一次；
+- fresh independent review 原则上只运行一次；
+- strict check、exact-file guard 与 diff check 在 checkpoint 前运行；
+- 已有有效 terminal evidence 时直接复用，不把相同门禁机械重跑当作进展。
+
+源码、相关测试、fixture、schema 或运行合同发生变化时，旧证据只对旧 manifest 有效；必须按变化范围重新运行对应门禁。测试数量、`PASS` 文本或旧 Reviewer 自述不能脱离 source manifest 单独证明当前代码通过。
+
+当一个切片已经通过 full suite、exact-file guard 与独立审查并进入 staged 状态，该 staged checkpoint 立即冻结。commit 或正式 handoff 前，不得继续修改同一批文件形成第三层 WIP；如果 commit 被明确安全或权限边界拒绝，保留精确 staged manifest 和拒绝证据，停止该提交动作，只推进不修改冻结文件的独立安全工作。不得通过换命令、换入口、改措辞、脚本包装或扩大权限绕过拒绝。
+
+每个 wake 结束前必须分别闭合 ACF 与 DevSpace 两套记账：更新 ACF checkpoint，执行 graceful handoff/release，保存 source manifest 与适用验证证据，并将当前 DevSpace work run 置为 terminal。DevSpace receipt completed 不自动等于 ACF checkpoint 已更新；历史 work run 显示 running 也不能在没有 claim/execution/process/effect 的情况下冒充活跃工作。
+
+Task Plan 和高层 Context 只保存阶段、Gate、输出物与引用，不固定 HEAD、owner、generation、lease、WIP 哈希或单轮测试数。Workstream detail 保存当前 mission、范围、当前切片和证据入口；逐轮错误、拒绝、测试计数和恢复过程进入 worklog、Git history 或运行 receipt。
+
 ### Continuation dogfood 反馈闭环
 
 并行 Scheduled Task / 外部 agent 使用 `acf continuation` 时，命令级成功/失败自动进入用户级 usage log；遇到具体、可复用、证据支持的 ACF / continuation / 调度工作流缺口时，agent 通过 `acf continuation issue` 写结构化 issue。`acf log issues --all-projects --json` 按稳定 fingerprint 聚合不同 worktree 的重复 occurrence，供后续产品改进直接复用。正常 active-lease no-op、等待外部任务和业务算法失败不得记录为产品 issue。

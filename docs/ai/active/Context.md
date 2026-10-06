@@ -8,14 +8,14 @@
 
 ## 审阅标记
 
-- Last reviewed: 2026-09-25
-- Review scope: 文件级；WS023「Continuation work-selection modes 与内部 dogfood」完成最终验收后的当前事实。实现、真实 Scheduled Task dogfood、恢复链和完整门禁已闭合，裁决为 `release_ready_for_user_decision`；尚未执行版本、tag、PyPI 或全局安装动作。
+- Last reviewed: 2026-10-06
+- Review scope: 当前大任务「Scheduled Writer 控制面可靠性增强」的高层事实。Phase A 与 Gate B0 已闭合，当前唯一活动开发线为 T003 / WS028 Phase B；易变的 HEAD、owner、generation、WIP 哈希与 next_action 由 ACF continuation 和 WS028 context packet 维护，不在本文件复制。
 
 ---
 
 ## 当前阶段
 
-WS023「Continuation work-selection modes 与内部 dogfood」已完成实现、内部真实 dogfood 与最终独立验收。默认 `mission_wide` 保持兼容；可选 `authority_cursor_locked` 已通过正式 configure 在 WS023 自身激活并完成多轮真实 Scheduled Task 使用，覆盖 cursor 内推进、直接依赖修复、authority refresh、no-action handoff、duplicate wake/live owner 让行与 challenge/reconcile/recover。最终 T006 门禁（strict、template、minimal smoke、upgrade matrix、双模式/CLI 对照、full unittest、package build、文档一致性）均通过，未发现开放 P0/P1；当前裁决为 `release_ready_for_user_decision`。实验始终限制在 WS023 worktree 与隔离 ACF_HOME，尚未修改版本号、创建/推送 release tag、发布 PyPI、运行全局更新或把实验版本用于其他项目。
+当前处于 T003 / WS028「Phase B Durable Finalize Infrastructure」。Phase A release exception-atomic hardening 与 Gate B0 合同冻结均已完成并进入主线；WS028 继续实现 Protocol v2、resumable migration、transaction package/guard/terminal receipt、lookup/recovery/resolution 与 storage/legacy/durability 验证。当前自动化采用一个权威 Supervisor、一个 checkout 最多一个 Writer、按 source manifest 复用验收证据，并优先使用快速恢复路径；尚未进入 Phase C，也未获得 PyPI、tag、全局安装或正式发布授权。
 
 ---
 
@@ -71,16 +71,12 @@ WS023「Continuation work-selection modes 与内部 dogfood」已完成实现、
 
 ### 当前进展与未完成项
 
-1. WS014「Post-v0.0.3.92 Stabilization and Product Health」已完成实现、验收与归档（[archive/workstreams/WS014.md](../archive/workstreams/WS014.md)）。
-2. WS015「发布链收口与 worktree 退役窄路径」已完成并归档（[archive/workstreams/WS015.md](../archive/workstreams/WS015.md)）：交付 `acf worktree retire` 窄路径与 `v0.0.3.95` 发布闭合，全局安装经 `scripts/update_acf.ps1` 更新并验证 `acf v0.0.3.95`。
-3. 发布链失败的根因（WS014 引入的 `release.yml` verify 门禁在 Windows runner 上暴露的 3 处既有测试夹具缺陷：8.3 短路径别名让 overlap 竞态注入静默失效、install 脚本裸路径字符串比对、tearDown 临时目录被刚终止进程瞬时占用）已修复并随 `v0.0.3.95` 发布；`v0.0.3.93` 与 `v0.0.3.94` 保留为历史失败 tag，按不可变约定不改写。
-4. 跨项目 issue：open 3 条——owner-context 真实链路复测、child effect 委派设计、历史 state-loss 事故复现确认；worktree curated handoff 退休已由 `v0.0.3.95` 收口为 resolved。
-5. WS016「Runtime 全局注入解耦」已完成实现、验收与归档（[archive/workstreams/WS016.md](../archive/workstreams/WS016.md)）：导出 allowlist fail-closed、显式 RuntimeContext、parser composition、`acf.py` 收敛与 ADR-0007 全部落地，全套门禁 704 项全绿，版本收敛 `v0.0.3.96`。
-6. owner-context 的 ACF 侧隔离验证已通过（`scripts/continuation_owner_fixture.py`）；真实网页工具链复测仍是待执行验收项，协议见 [reference/Continuation_Owner_Context_Verification.md](../reference/Continuation_Owner_Context_Verification.md)。
-7. [active/Feedback_Inbox.md](Feedback_Inbox.md)：F015/F017 已转为 rules 条目并 Done，F019 已转为 Planned 并指向 ADR-0006 与后续 UX 计划。
-8. WS017「Runtime 缺陷与欠账修复」已完成实现与门禁：运行态隔离修复与无污染回归、`acf clock now`、六域矩阵校准；`v0.0.3.97` 的 publish 作业曾因 GitHub 账户计费问题未启动，处置后 Re-run 成功（release workflow #39，attempt 2 / success），tag 未被移动，PyPI `0.0.3.97` 与全局安装均已验证。`.97` 的 wheel/sdist 不含 LICENSE、METADATA 无 License 字段（tag 早于 LICENSE 落地），因此不是许可完整版本。
-9. WS018「公开仓库与 MIT 许可发布闭合」已完成：仓库 public、rulesets 与 `pypi` environment 就位；新增 PEP 639 `license = "MIT"` 与 `license-files = ["LICENSE"]`、setuptools 下限 `>=77.0.3`、`MANIFEST.in` 显式收录 LICENSE、`tests/test_release_license_metadata.py` 四项确定性回归；版本收敛 `v0.0.3.98` 并完成 tag / PyPI / 全局安装三项验证。
-10. 后续独立候选：System Manual 共享区块同步机制、owner-context 真实网页链路复测、child effect 委派设计、历史 state-loss 事故复现确认、ADR-0006 的 ACF Core / Operations 分层落地。
+1. T001 / Phase A 已完成：release exception-atomic hardening 已合入主线，相关 Workstream 已完成治理收口。
+2. T002 / Gate B0 已完成：ADR-0008、Schema Catalog、Protocol State Machine、Test Contract 与 Legacy Writer Matrix 已冻结并通过独立整体验收。
+3. T003 / WS028 为当前唯一活动开发线；其固定 worktree、当前 branch/HEAD、owner/generation、staged/unstaged manifest 与 next_action 以 ACF continuation 和 `active/workstreams/WS028.md` 为准。
+4. 当前 Phase B 已完成多轮 package/guard/publication 与 runtime Git workspace observation 基础实现和回归；下一条产品线聚焦 exact-byte content witnesses 与 immutable prepared workspace evidence，随后继续正式 operation/lookup/recovery 能力。
+5. 当前工作树存在已归属 WS028 的分层 WIP；自动化必须保留 staged/unstaged 边界，不能把相同文件继续叠加为无界 WIP，也不能用历史测试结果冒充新 source manifest 的验收。
+6. Phase C、正式发布、PyPI、tag、push 与全局 ACF 更新仍在当前授权范围之外。
 
 ### 默认索引
 
@@ -102,6 +98,10 @@ WS023「Continuation work-selection modes 与内部 dogfood」已完成实现、
 6. 维护 `docs/ai/` 内已有 section 或 table 时优先使用 `acf edit` 的结构化写入；不为 dogfooding 临时放宽 `acf edit` 的 context-root 限制。
 7. usage event log 是用户级运行态观测数据，不是权威上下文；日志写入失败不应影响原命令退出码。
 8. Task_Plan 只保存当前大任务拆分、子任务状态、证据和下一步；详细过程进入 worklog，失效计划进入 archive；Knowledge 只能通过草案流程沉淀可迁移判断。
+9. Scheduled Writer 正常 wake 使用快速恢复路径；只有 HEAD、manifest、owner/lease、directive revision 或 checkpoint 发生真实不一致时才进入完整恢复。
+10. 同一 source manifest 的 full suite 与 fresh independent review 应复用既有有效证据；源码或相关测试输入变化后才重新运行对应门禁。
+11. 已通过 full suite、exact guard 与独立审查并进入 staged 的 checkpoint 立即冻结；提交或正式 handoff 前不得继续修改同一批文件。
+12. 一个 checkout 同时最多一个 Writer；额外 Writer 只能在权威批准、写集不重叠的独立 worktree 中运行。
 
 ---
 
@@ -113,7 +113,7 @@ WS023「Continuation work-selection modes 与内部 dogfood」已完成实现、
 4. 是否需要继续新增 weekly/report 创建命令，或保持 human layer 只通过 `new human-note` 写 Inbox。
 5. 已落地：分钟级时间字段由 `acf clock now` 生成（输出本地 `YYYY-MM-DD HH:MM`，不依赖上下文目录、不写文件），格式规则仍见 [rules/Project_Rules.md](../rules/Project_Rules.md)。
 6. ACF Core 与 Operations 控制面的边界如何在不拆包的前提下落地（ADR-0006 的设计结论）。
-7. 下一阶段优先级：WS018 收口后，在 System Manual 共享区块同步机制、owner-context 真实网页链路复测、child effect 委派设计、历史 state-loss 事故复现确认之间选择（均由 Gap Matrix 记为需独立 Workstream 的候选）。
+7. Phase B 尚需闭合 exact-byte workspace evidence、formal operation package/guard/receipt、direct lookup/index repair、recover/abort/resolve 与 durability/storage/legacy 反例矩阵；完成 Phase B Gate 前不进入 Phase C。
 
 ---
 
