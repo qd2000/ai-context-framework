@@ -58,6 +58,14 @@ class InitialGuardRecoveryLockedContext:
     snapshot: continuation_transaction.InitialGuardRecoverySnapshot
     decision: continuation_transaction.InitialGuardRecoveryPrefixDecision
     plan: continuation_recovery.InitialGuardRecoveryPlan
+    _lock_session: "_InitialGuardRecoveryLockSession"
+
+
+@dataclass
+class _InitialGuardRecoveryLockSession:
+    """Mutable lifetime marker shared by contexts produced under one task lock."""
+
+    active: bool = True
 
 
 def _validate_operation_id(value: Any, core) -> str:
@@ -118,6 +126,7 @@ def locked_initial_guard_recovery_context(
     candidate_marker_locator = f"candidates/{canonical_operation_id}.json"
 
     with _initial_guard_recovery_state_lock(core, paths["lock"]):
+        lock_session = _InitialGuardRecoveryLockSession()
         try:
             operation_root = continuation_transaction._resolve_runtime_locator(
                 runtime_root,
@@ -167,17 +176,121 @@ def locked_initial_guard_recovery_context(
                 exit_code=5,
             ) from exc
 
-        yield InitialGuardRecoveryLockedContext(
-            root=Path(root),
-            runtime_root=runtime_root,
-            operation_root=operation_root,
-            operation_id=canonical_operation_id,
-            package_locator=package_locator,
-            candidate_marker_locator=candidate_marker_locator,
-            snapshot=snapshot,
-            decision=decision,
-            plan=plan,
+        try:
+            yield InitialGuardRecoveryLockedContext(
+                root=Path(root),
+                runtime_root=runtime_root,
+                operation_root=operation_root,
+                operation_id=canonical_operation_id,
+                package_locator=package_locator,
+                candidate_marker_locator=candidate_marker_locator,
+                snapshot=snapshot,
+                decision=decision,
+                plan=plan,
+                _lock_session=lock_session,
+            )
+        finally:
+            lock_session.active = False
+
+
+def refresh_locked_initial_guard_recovery_context(
+    locked: InitialGuardRecoveryLockedContext,
+) -> InitialGuardRecoveryLockedContext:
+    """Reopen and reclassify one §3.1 prefix without reacquiring the task lock.
+
+    Callers may use this only while the surrounding
+    :func:`locked_initial_guard_recovery_context` is still active.  Branch
+    mutations deliberately do not receive a helper that releases/reacquires
+    the task lock: after branch1/2/3 changes, the coordinator must reopen the
+    durable prefix under the same lock and make its next decision from those
+    fresh bytes.
+
+    Runtime-path safety is revalidated on every refresh so a filesystem alias
+    introduced between prefix reads cannot silently redirect the transaction
+    root.  The returned value is a new immutable context; the previous
+    snapshot/decision/plan remains historical evidence only.
+    """
+
+    core = _continuation()
+    if not isinstance(locked, InitialGuardRecoveryLockedContext):
+        raise core.ContinuationError(
+            "initial guard recovery context is invalid",
+            code="input_invalid",
+            exit_code=2,
         )
+    if not locked._lock_session.active:
+        raise core.ContinuationError(
+            "initial guard recovery task lock is no longer active",
+            code="input_invalid",
+            exit_code=2,
+        )
+    try:
+        operation_root = continuation_transaction._resolve_runtime_locator(
+            locked.runtime_root,
+            f"transactions/{locked.operation_id}",
+        )
+        if operation_root != locked.operation_root:
+            raise core.ContinuationError(
+                "operation root changed during initial guard recovery",
+                code="identity_conflict",
+                exit_code=2,
+            )
+        snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
+            locked.runtime_root,
+            operation_root,
+            package_locator=locked.package_locator,
+            candidate_marker_locator=locked.candidate_marker_locator,
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+        )
+        if snapshot.package["operation_id"] != locked.operation_id:
+            raise core.ContinuationError(
+                "operation_id does not match the durable transaction package",
+                code="identity_conflict",
+                exit_code=2,
+            )
+        decision = continuation_transaction.classify_initial_guard_recovery_prefix(
+            snapshot.package,
+            snapshot.marker,
+            snapshot.publication,
+            snapshot.proposal,
+            snapshot.authority,
+            live_guard_locator=snapshot.live_guard_locator,
+            live_guard_observation=snapshot.live_guard_observation,
+            live_guard=snapshot.live_guard,
+            receipt_observation=snapshot.receipt_observation,
+        )
+        plan = continuation_recovery.build_initial_guard_recovery_plan(decision)
+    except core.ContinuationError:
+        raise
+    except continuation_transaction.ContinuationRequestInvalid as exc:
+        raise core.ContinuationError(
+            str(exc),
+            code="request_invalid",
+            exit_code=2,
+        ) from exc
+    except (
+        continuation_transaction.ContinuationCasConflict,
+        continuation_transaction.ContinuationCanonicalJsonError,
+        continuation_recovery.ContinuationRecoveryError,
+    ) as exc:
+        raise core.ContinuationError(
+            str(exc),
+            code="transaction_corrupt",
+            exit_code=5,
+        ) from exc
+
+    return InitialGuardRecoveryLockedContext(
+        root=locked.root,
+        runtime_root=locked.runtime_root,
+        operation_root=operation_root,
+        operation_id=locked.operation_id,
+        package_locator=locked.package_locator,
+        candidate_marker_locator=locked.candidate_marker_locator,
+        snapshot=snapshot,
+        decision=decision,
+        plan=plan,
+        _lock_session=locked._lock_session,
+    )
 
 
 def reconcile_observation(
@@ -625,6 +738,7 @@ __all__ = [
     "InitialGuardRecoveryLockedContext",
     "continuation_reconcile_command",
     "locked_initial_guard_recovery_context",
+    "refresh_locked_initial_guard_recovery_context",
     "reconcile_observation",
     "register_recovery_parsers",
 ]

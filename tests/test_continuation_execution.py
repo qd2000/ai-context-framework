@@ -3055,6 +3055,197 @@ class ContinuationExecutionTests(unittest.TestCase):
         self.assertEqual([fake_msvcrt.LK_NBLCK], locking_calls)
         sleep.assert_called_once_with(0.05)
 
+    def test_protocol_v2_locked_initial_guard_recovery_refresh_stays_under_same_lock(self) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
+        lock_path = runtime_root / "state.lock"
+        branch1 = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch1_needs_fresh_gates",
+            "before branch1 mutation",
+        )
+        branch2 = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch2_resume_pending",
+            "branch1 pending is now durable",
+        )
+        snapshot1 = SimpleNamespace(
+            package={"operation_id": operation_id},
+            marker={"marker": 1},
+            publication={"publication": 1},
+            proposal={"proposal": 1},
+            authority={"authority": 1},
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_absent",
+            live_guard=None,
+            receipt_observation="verified_absent",
+        )
+        snapshot2 = SimpleNamespace(
+            package={"operation_id": operation_id},
+            marker={"marker": 2},
+            publication={"publication": 2},
+            proposal={"proposal": 2},
+            authority={"authority": 2},
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_absent",
+            live_guard=None,
+            receipt_observation="verified_absent",
+        )
+        lock_held = False
+        lock_entries = 0
+        snapshot_reads = 0
+        classifications = 0
+        build_plan = continuation_recovery.build_initial_guard_recovery_plan
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            nonlocal lock_held, lock_entries
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            lock_entries += 1
+            lock_held = True
+            try:
+                yield
+            finally:
+                lock_held = False
+
+        def fake_read_snapshot(*args, **kwargs):
+            nonlocal snapshot_reads
+            self.assertTrue(lock_held)
+            snapshot_reads += 1
+            return snapshot1 if snapshot_reads == 1 else snapshot2
+
+        def fake_classify(*args, **kwargs):
+            nonlocal classifications
+            self.assertTrue(lock_held)
+            classifications += 1
+            return branch1 if classifications == 1 else branch2
+
+        def fake_build_plan(decision):
+            self.assertTrue(lock_held)
+            return build_plan(decision)
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=operation_root,
+            ) as resolve_runtime_locator,
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                side_effect=fake_read_snapshot,
+            ),
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                side_effect=fake_classify,
+            ),
+            patch.object(
+                continuation_recovery,
+                "build_initial_guard_recovery_plan",
+                side_effect=fake_build_plan,
+            ),
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as locked:
+                self.assertEqual("branch1_needs_fresh_gates", locked.decision.kind)
+                refreshed = continuation_recovery_commands.refresh_locked_initial_guard_recovery_context(
+                    locked
+                )
+                self.assertTrue(lock_held)
+                self.assertEqual("branch2_resume_pending", refreshed.decision.kind)
+                self.assertIs(snapshot2, refreshed.snapshot)
+                self.assertEqual(operation_root, refreshed.operation_root)
+
+        self.assertFalse(lock_held)
+        with self.assertRaises(continuation.ContinuationError) as stale_context:
+            continuation_recovery_commands.refresh_locked_initial_guard_recovery_context(
+                locked
+            )
+        self.assertEqual("input_invalid", stale_context.exception.code)
+        self.assertEqual(2, stale_context.exception.exit_code)
+        self.assertEqual(1, lock_entries)
+        self.assertEqual(2, snapshot_reads)
+        self.assertEqual(2, classifications)
+        self.assertEqual(2, resolve_runtime_locator.call_count)
+
+    def test_protocol_v2_locked_initial_guard_recovery_refresh_revalidates_runtime_path(self) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
+        lock_path = runtime_root / "state.lock"
+        prefix = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch1_needs_fresh_gates",
+            "test",
+        )
+        snapshot = SimpleNamespace(
+            package={"operation_id": operation_id},
+            marker={"marker": True},
+            publication={"publication": True},
+            proposal={"proposal": True},
+            authority={"authority": True},
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_absent",
+            live_guard=None,
+            receipt_observation="verified_absent",
+        )
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                side_effect=[
+                    operation_root,
+                    continuation_transaction.ContinuationRequestInvalid(
+                        "transaction path was redirected"
+                    ),
+                ],
+            ),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                return_value=snapshot,
+            ),
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                return_value=prefix,
+            ),
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as locked:
+                with self.assertRaises(continuation.ContinuationError) as redirected:
+                    continuation_recovery_commands.refresh_locked_initial_guard_recovery_context(
+                        locked
+                    )
+
+        self.assertEqual("request_invalid", redirected.exception.code)
+        self.assertEqual(2, redirected.exception.exit_code)
+
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(
