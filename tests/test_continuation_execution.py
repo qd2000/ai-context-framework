@@ -26,6 +26,46 @@ from ai_context_framework.commands import continuation_workspace as continuation
 from tests.windows_teardown import cleanup_temporary_directory, terminate_and_wait
 
 
+class RuntimeGitEnvironmentPreflightTests(unittest.TestCase):
+    def test_runtime_git_capture_environment_override_precedes_job_and_popen(self) -> None:
+        recovery = continuation_recovery_commands
+        root = Path(".")
+
+        for platform in ("nt", "posix"):
+            with self.subTest(platform=platform):
+                with (
+                    patch.object(
+                        recovery,
+                        "os",
+                        SimpleNamespace(name=platform, environ={"GIT_DIR": "forbidden"}),
+                    ),
+                    patch.object(recovery, "time", SimpleNamespace(monotonic=lambda: 100.0)),
+                    patch.object(
+                        recovery,
+                        "_create_runtime_git_windows_job",
+                        side_effect=AssertionError("unexpected Job creation"),
+                    ) as create_job,
+                    patch.object(
+                        recovery.subprocess,
+                        "Popen",
+                        side_effect=AssertionError("unexpected Popen"),
+                    ) as launch,
+                ):
+                    with self.assertRaises(
+                        recovery.RuntimeWorkspaceObservationError
+                    ) as captured:
+                        recovery._run_runtime_git_bytes(
+                            root,
+                            ("status",),
+                            deadline=101.0,
+                        )
+
+                self.assertEqual("git_environment_override", captured.exception.reason)
+                self.assertIn("GIT_DIR", str(captured.exception))
+                create_job.assert_not_called()
+                launch.assert_not_called()
+
+
 class ContinuationExecutionTests(unittest.TestCase):
     def setUp(self) -> None:
         self._home = tempfile.TemporaryDirectory()
@@ -151,6 +191,82 @@ class ContinuationExecutionTests(unittest.TestCase):
         }
         package["package_digest"] = continuation_transaction.transaction_package_digest(package)
         return package
+
+    @staticmethod
+    def _protocol_v2_guard_cancellation(
+        *,
+        operation_id: str,
+        authority_epoch: int,
+        source_authority_revision: int,
+        source_record_revision: int,
+        previous_cancellation: dict[str, str] | None = None,
+    ) -> dict[str, object]:
+        package = ContinuationExecutionTests._protocol_v2_transaction_package(
+            operation_id=operation_id,
+        )
+        expected_guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-05T18:00:00+09:00",
+        )
+        next_guard_digest = f"{source_authority_revision + 17:064x}"[-64:]
+        pending = {
+            "operation_id": operation_id,
+            "namespace": "guard",
+            "action": "update",
+            "record_locator": continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            "expected_record_digest": expected_guard["guard_digest"],
+            "new_record_digest": next_guard_digest,
+            "staged_record_locator": (
+                f"transactions/{operation_id}/guard-history/2/{next_guard_digest}.json"
+            ),
+        }
+        record: dict[str, object] = {
+            "schema_version": continuation_transaction.GUARD_PROPOSAL_CANCELLATION_SCHEMA_VERSION,
+            "task_instance_id": "task-instance-1",
+            "operation_id": operation_id,
+            "authority_epoch": authority_epoch,
+            "source_authority_revision": source_authority_revision,
+            "source_record_revision": source_record_revision,
+            "source_authority_digest": "0" * 64,
+            "pending": pending,
+            "expected_guard": expected_guard,
+            "reason": "authority_expired",
+            "previous_cancellation": previous_cancellation,
+            "published_at": "2026-10-05T18:01:00+09:00",
+            "cancellation_digest": "0" * 64,
+        }
+        record["source_authority_digest"] = (
+            continuation_transaction.guard_proposal_cancellation_source_authority_digest(
+                record
+            )
+        )
+        record["cancellation_digest"] = (
+            continuation_transaction.guard_proposal_cancellation_digest(record)
+        )
+        return continuation_transaction.validate_guard_proposal_cancellation(record)
+
+    @staticmethod
+    def _protocol_v2_clean_lookup_authority(
+        *,
+        cancellation: dict[str, str] | None,
+        authority_epoch: int,
+        authority_revision: int,
+        record_revision: int,
+    ) -> dict[str, object]:
+        record: dict[str, object] = {
+            "schema_version": continuation_transaction.LOOKUP_AUTHORITY_SCHEMA_VERSION,
+            "task_instance_id": "task-instance-1",
+            "authority_epoch": authority_epoch,
+            "authority_revision": authority_revision,
+            "record_revision": record_revision,
+            "state": "clean",
+            "pending": None,
+            "last_guard_cancellation": cancellation,
+            "record_digest": "0" * 64,
+            "updated_at": "2026-10-05T18:02:00+09:00",
+        }
+        record["record_digest"] = continuation_transaction.lookup_authority_record_digest(record)
+        return continuation_transaction.validate_lookup_authority(record)
 
     def run_raw_json(self, args: list[str], *, already_json: bool = False) -> tuple[int, dict[str, object], str]:
         stdout = io.StringIO()
@@ -1988,6 +2104,81 @@ class ContinuationExecutionTests(unittest.TestCase):
                 ),
             )
 
+    def test_protocol_v2_lookup_authority_initialization_rejects_cancellation_history(
+        self,
+    ) -> None:
+        authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id="task-instance-1",
+            updated_at="2026-10-06T09:50:00+09:00",
+        )
+        forged = {
+            **authority,
+            "last_guard_cancellation": {
+                "record_locator": (
+                    "transactions/operation-old/guard-cancellations/"
+                    f"{'a' * 64}.json"
+                ),
+                "record_digest": "b" * 64,
+            },
+        }
+        forged["record_digest"] = continuation_transaction.lookup_authority_record_digest(
+            forged
+        )
+        forged = continuation_transaction.validate_lookup_authority(forged)
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            with self.assertRaisesRegex(
+                continuation_transaction.ContinuationCanonicalJsonError,
+                "initialization requires clean epoch-1 revision-0/record-1",
+            ):
+                continuation_transaction.initialize_lookup_authority_record(
+                    runtime_root,
+                    forged,
+                )
+            self.assertFalse((runtime_root / "lookup-authority.json").exists())
+
+    def test_protocol_v2_normal_publication_requires_complete_cancellation_history(
+        self,
+    ) -> None:
+        missing_pointer = {
+            "record_locator": (
+                "transactions/operation-old/guard-cancellations/"
+                f"{'a' * 64}.json"
+            ),
+            "record_digest": "b" * 64,
+        }
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation=missing_pointer,
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=9,
+        )
+        publishing = continuation_transaction.advance_lookup_authority_to_publishing_create(
+            authority,
+            operation_id="operation-new",
+            namespace="candidate",
+            record_locator="candidates/operation-new.json",
+            new_record_digest="c" * 64,
+            staged_record_locator="transactions/operation-new/candidate.json",
+            updated_at="2026-10-06T09:51:00+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            lookup_path = runtime_root / "lookup-authority.json"
+            before_bytes = continuation_transaction.canonical_json_bytes(authority)
+            lookup_path.write_bytes(before_bytes)
+
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.persist_lookup_authority_cas(
+                    runtime_root,
+                    authority,
+                    publishing,
+                )
+
+            self.assertEqual(before_bytes, lookup_path.read_bytes())
+
     def test_protocol_v2_live_guard_publish_requires_exact_staged_proposal_and_cas_predecessor(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(
@@ -2483,6 +2674,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     "same_task_state_lock",
                     "fresh_snapshot",
                     "receipt_absence",
+                    "clean_lookup_authority",
                     "owner_capability_credential_lease_generation",
                     "workspace_head_effect",
                     "classification_storage_legacy",
@@ -2532,6 +2724,7 @@ class ContinuationExecutionTests(unittest.TestCase):
                     "same_task_state_lock",
                     "fresh_snapshot",
                     "published_lineage",
+                    "clean_lookup_authority",
                     "fresh_workspace_effect_observation",
                 ),
                 None,
@@ -3246,6 +3439,968 @@ class ContinuationExecutionTests(unittest.TestCase):
         self.assertEqual("request_invalid", redirected.exception.code)
         self.assertEqual(2, redirected.exception.exit_code)
 
+    def test_protocol_v2_locked_initial_guard_durable_proofs_are_bounded_and_fresh(self) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
+        lock_path = runtime_root / "state.lock"
+        decision = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch1_needs_fresh_gates",
+            "fresh branch1 prefix",
+        )
+        package = {
+            "operation_id": operation_id,
+            "targets": [{"logical_target": "state.json"}, {"logical_target": "plan.json"}],
+        }
+        snapshot = SimpleNamespace(
+            package=package,
+            marker={"marker": True},
+            publication={"publication": True},
+            proposal={"proposal": True},
+            authority={"state": "clean", "pending": None},
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_absent",
+            live_guard=None,
+            receipt_observation="verified_absent",
+        )
+        lock_held = False
+        snapshot_reads = 0
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            nonlocal lock_held
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            lock_held = True
+            try:
+                yield
+            finally:
+                lock_held = False
+
+        def fake_read_snapshot(*args, **kwargs):
+            nonlocal snapshot_reads
+            self.assertTrue(lock_held)
+            snapshot_reads += 1
+            return snapshot
+
+        def fake_verify_targets(actual_runtime_root, actual_operation_root, actual_package):
+            self.assertTrue(lock_held)
+            self.assertEqual(runtime_root, actual_runtime_root)
+            self.assertEqual(operation_root, actual_operation_root)
+            self.assertIs(package, actual_package)
+            return ("state.json", "plan.json")
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=operation_root,
+            ),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                side_effect=fake_read_snapshot,
+            ),
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                return_value=decision,
+            ),
+            patch.object(
+                continuation_transaction,
+                "verify_lookup_guard_cancellation_chain",
+                return_value=(),
+            ) as verify_cancellations,
+            patch.object(
+                continuation_transaction,
+                "verify_transaction_targets_all_before",
+                side_effect=fake_verify_targets,
+            ) as verify_targets,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as locked:
+                fresh, proofs = (
+                    continuation_recovery_commands.collect_locked_initial_guard_durable_proofs(
+                        locked
+                    )
+                )
+                self.assertTrue(lock_held)
+                self.assertEqual("branch1_needs_fresh_gates", fresh.decision.kind)
+
+        self.assertEqual(2, snapshot_reads)
+        verify_cancellations.assert_called_once_with(runtime_root, snapshot.authority)
+        verify_targets.assert_called_once()
+        self.assertEqual(
+            (
+                "same_task_state_lock",
+                "fresh_snapshot",
+                "receipt_absence",
+                "clean_lookup_authority",
+                "six_targets_all_before",
+            ),
+            proofs.verified_proofs,
+        )
+        self.assertEqual(
+            (
+                "owner_capability_credential_lease_generation",
+                "workspace_head_effect",
+                "classification_storage_legacy",
+                "concurrent_writer_excluded",
+            ),
+            proofs.remaining_proofs,
+        )
+        self.assertEqual(("state.json", "plan.json"), proofs.verified_targets)
+        self.assertFalse(proofs.write_authority_granted)
+        self.assertFalse(proofs.formal_operation_created)
+
+    def test_protocol_v2_locked_initial_guard_durable_proofs_route_target_drift_to_review(self) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
+        lock_path = runtime_root / "state.lock"
+        decision = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch1_needs_fresh_gates",
+            "fresh branch1 prefix",
+        )
+        snapshot = SimpleNamespace(
+            package={"operation_id": operation_id, "targets": [{"logical_target": "state.json"}]},
+            marker={"marker": True},
+            publication={"publication": True},
+            proposal={"proposal": True},
+            authority={"state": "clean", "pending": None},
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_absent",
+            live_guard=None,
+            receipt_observation="verified_absent",
+        )
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=operation_root,
+            ),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                return_value=snapshot,
+            ),
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                return_value=decision,
+            ),
+            patch.object(
+                continuation_transaction,
+                "verify_lookup_guard_cancellation_chain",
+                return_value=(),
+            ),
+            patch.object(
+                continuation_transaction,
+                "verify_transaction_targets_all_before",
+                side_effect=continuation_transaction.ContinuationTargetBeforeImageDrift(
+                    runtime_root / "state.json"
+                ),
+            ) as verify_targets,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as locked:
+                fresh, proofs = (
+                    continuation_recovery_commands.collect_locked_initial_guard_durable_proofs(
+                        locked
+                    )
+                )
+                self.assertEqual("needs_review", fresh.decision.kind)
+                self.assertEqual("review", fresh.plan.action)
+                self.assertIsNone(fresh.plan.allowed_write)
+                self.assertTrue(fresh.plan.review_required)
+                self.assertEqual("needs_review", proofs.prefix_kind)
+                self.assertEqual(("fresh_snapshot",), proofs.verified_proofs)
+                self.assertEqual((), proofs.remaining_proofs)
+                self.assertEqual((), proofs.verified_targets)
+                self.assertFalse(proofs.write_authority_granted)
+                self.assertFalse(proofs.formal_operation_created)
+
+                verify_targets.side_effect = continuation_transaction.ContinuationCasConflict(
+                    operation_root / "blobs" / "before-state.json"
+                )
+                with self.assertRaises(continuation.ContinuationError) as corruption:
+                    continuation_recovery_commands.collect_locked_initial_guard_durable_proofs(
+                        locked
+                    )
+
+        self.assertEqual("transaction_corrupt", corruption.exception.code)
+        self.assertEqual(5, corruption.exception.exit_code)
+
+    def test_protocol_v2_guard_cancellation_chain_accepts_historical_two_node_lineage(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        older = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=1,
+            source_authority_revision=2,
+            source_record_revision=4,
+        )
+        older_locator = continuation_transaction.guard_proposal_cancellation_locator(older)
+        older_pointer = {
+            "record_locator": older_locator,
+            "record_digest": older["cancellation_digest"],
+        }
+        head = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=11,
+            previous_cancellation=older_pointer,
+        )
+        head_locator = continuation_transaction.guard_proposal_cancellation_locator(head)
+        head_pointer = {
+            "record_locator": head_locator,
+            "record_digest": head["cancellation_digest"],
+        }
+        for locator, record in ((older_locator, older), (head_locator, head)):
+            path = runtime_root.joinpath(*locator.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation=head_pointer,
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=12,
+        )
+
+        verified = continuation_transaction.verify_lookup_guard_cancellation_chain(
+            runtime_root,
+            authority,
+        )
+
+        self.assertEqual(
+            ("operation-new", "operation-old"),
+            tuple(record["operation_id"] for record in verified),
+        )
+        self.assertEqual((2, 1), tuple(record["authority_epoch"] for record in verified))
+
+    def test_protocol_v2_guard_cancellation_chain_missing_middle_is_lookup_incomplete(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        missing_pointer = {
+            "record_locator": (
+                f"transactions/operation-old/guard-cancellations/{'a' * 64}.json"
+            ),
+            "record_digest": "b" * 64,
+        }
+        head = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+            previous_cancellation=missing_pointer,
+        )
+        head_locator = continuation_transaction.guard_proposal_cancellation_locator(head)
+        head_path = runtime_root.joinpath(*head_locator.split("/"))
+        head_path.parent.mkdir(parents=True, exist_ok=True)
+        head_path.write_bytes(continuation_transaction.canonical_json_bytes(head))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": head_locator,
+                "record_digest": head["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=9,
+        )
+
+        with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_digest_mismatch_is_corruption(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        record = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+        )
+        locator = continuation_transaction.guard_proposal_cancellation_locator(record)
+        path = runtime_root.joinpath(*locator.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={"record_locator": locator, "record_digest": "f" * 64},
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=9,
+        )
+
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_record_budget_is_lookup_incomplete(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        record = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+        )
+        locator = continuation_transaction.guard_proposal_cancellation_locator(record)
+        path = runtime_root.joinpath(*locator.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": locator,
+                "record_digest": record["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=9,
+        )
+
+        with (
+            patch.object(continuation_transaction, "GUARD_CANCELLATION_RECORD_MAX_BYTES", 1),
+            self.assertRaises(continuation_transaction.ContinuationLookupIncomplete),
+        ):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_depth_budget_is_lookup_incomplete(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        older = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=1,
+            source_authority_revision=2,
+            source_record_revision=4,
+        )
+        older_locator = continuation_transaction.guard_proposal_cancellation_locator(older)
+        older_pointer = {
+            "record_locator": older_locator,
+            "record_digest": older["cancellation_digest"],
+        }
+        head = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+            previous_cancellation=older_pointer,
+        )
+        head_locator = continuation_transaction.guard_proposal_cancellation_locator(head)
+        for locator, record in ((older_locator, older), (head_locator, head)):
+            path = runtime_root.joinpath(*locator.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": head_locator,
+                "record_digest": head["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=9,
+        )
+
+        with (
+            patch.object(continuation_transaction, "GUARD_CANCELLATION_CHAIN_MAX_DEPTH", 1),
+            self.assertRaises(continuation_transaction.ContinuationLookupIncomplete),
+        ):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_aggregate_budget_is_lookup_incomplete(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        older = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=1,
+            source_authority_revision=2,
+            source_record_revision=4,
+        )
+        older_locator = continuation_transaction.guard_proposal_cancellation_locator(older)
+        older_pointer = {
+            "record_locator": older_locator,
+            "record_digest": older["cancellation_digest"],
+        }
+        head = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+            previous_cancellation=older_pointer,
+        )
+        head_locator = continuation_transaction.guard_proposal_cancellation_locator(head)
+        older_bytes = continuation_transaction.canonical_json_bytes(older)
+        head_bytes = continuation_transaction.canonical_json_bytes(head)
+        for locator, content in ((older_locator, older_bytes), (head_locator, head_bytes)):
+            path = runtime_root.joinpath(*locator.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": head_locator,
+                "record_digest": head["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=9,
+        )
+
+        with (
+            patch.object(
+                continuation_transaction,
+                "GUARD_CANCELLATION_CHAIN_MAX_BYTES",
+                len(head_bytes) + len(older_bytes) - 1,
+            ),
+            self.assertRaises(continuation_transaction.ContinuationLookupIncomplete),
+        ):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_future_epoch_is_corruption(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        record = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=3,
+            source_authority_revision=5,
+            source_record_revision=8,
+        )
+        locator = continuation_transaction.guard_proposal_cancellation_locator(record)
+        path = runtime_root.joinpath(*locator.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": locator,
+                "record_digest": record["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=7,
+            record_revision=9,
+        )
+
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_non_monotone_history_is_corruption(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        older = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=1,
+            source_authority_revision=6,
+            source_record_revision=4,
+        )
+        older_locator = continuation_transaction.guard_proposal_cancellation_locator(older)
+        head = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+            previous_cancellation={
+                "record_locator": older_locator,
+                "record_digest": older["cancellation_digest"],
+            },
+        )
+        head_locator = continuation_transaction.guard_proposal_cancellation_locator(head)
+        for locator, record in ((older_locator, older), (head_locator, head)):
+            path = runtime_root.joinpath(*locator.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": head_locator,
+                "record_digest": head["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=7,
+            record_revision=9,
+        )
+
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_rejects_unreachable_same_epoch_counters(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        record = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=1,
+            source_authority_revision=2,
+            source_record_revision=4,
+        )
+        locator = continuation_transaction.guard_proposal_cancellation_locator(record)
+        path = runtime_root.joinpath(*locator.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": locator,
+                "record_digest": record["cancellation_digest"],
+            },
+            authority_epoch=1,
+            authority_revision=3,
+            record_revision=5,
+        )
+
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_rejects_missing_cross_epoch_rotation_revision(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        record = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=1,
+            source_authority_revision=2,
+            source_record_revision=4,
+        )
+        locator = continuation_transaction.guard_proposal_cancellation_locator(record)
+        path = runtime_root.joinpath(*locator.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        pointer = {
+            "record_locator": locator,
+            "record_digest": record["cancellation_digest"],
+        }
+
+        unreachable = self._protocol_v2_clean_lookup_authority(
+            cancellation=pointer,
+            authority_epoch=2,
+            authority_revision=2,
+            record_revision=5,
+        )
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                unreachable,
+            )
+
+        reachable = self._protocol_v2_clean_lookup_authority(
+            cancellation=pointer,
+            authority_epoch=2,
+            authority_revision=2,
+            record_revision=6,
+        )
+        verified = continuation_transaction.verify_lookup_guard_cancellation_chain(
+            runtime_root,
+            reachable,
+        )
+        self.assertEqual(("operation-old",), tuple(item["operation_id"] for item in verified))
+
+    def test_protocol_v2_guard_cancellation_chain_rejects_unreachable_cross_epoch_adjacent_source(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        older = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=1,
+            source_authority_revision=2,
+            source_record_revision=4,
+        )
+        older_locator = continuation_transaction.guard_proposal_cancellation_locator(older)
+        older_pointer = {
+            "record_locator": older_locator,
+            "record_digest": older["cancellation_digest"],
+        }
+        head = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=3,
+            source_record_revision=6,
+            previous_cancellation=older_pointer,
+        )
+        head_locator = continuation_transaction.guard_proposal_cancellation_locator(head)
+        for locator, record in ((older_locator, older), (head_locator, head)):
+            path = runtime_root.joinpath(*locator.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": head_locator,
+                "record_digest": head["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=3,
+            record_revision=7,
+        )
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_guard_cancellation_chain_locator_mismatch_is_corruption(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        record = self._protocol_v2_guard_cancellation(
+            operation_id="operation-new",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+        )
+        wrong_locator = (
+            "transactions/operation-other/guard-cancellations/"
+            f"{record['source_authority_digest']}.json"
+        )
+        path = runtime_root.joinpath(*wrong_locator.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+        authority = self._protocol_v2_clean_lookup_authority(
+            cancellation={
+                "record_locator": wrong_locator,
+                "record_digest": record["cancellation_digest"],
+            },
+            authority_epoch=2,
+            authority_revision=5,
+            record_revision=9,
+        )
+
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                runtime_root,
+                authority,
+            )
+
+    def test_protocol_v2_locked_initial_guard_durable_proofs_verify_non_null_cancellation_chain(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
+        lock_path = runtime_root / "state.lock"
+        decision = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch3_complete_metadata",
+            "exact initial live guard with clean lookup authority",
+        )
+        snapshot = SimpleNamespace(
+            package={"operation_id": operation_id, "targets": [{"logical_target": "state.json"}]},
+            marker={"marker": True},
+            publication={"publication": True},
+            proposal={"proposal": True},
+            authority={
+                "state": "clean",
+                "pending": None,
+                "last_guard_cancellation": {
+                    "record_locator": (
+                        f"transactions/{operation_id}/guard-cancellations/"
+                        f"{'a' * 64}.json"
+                    ),
+                    "record_digest": "b" * 64,
+                },
+            },
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_present",
+            live_guard={"guard": True},
+            receipt_observation="verified_absent",
+        )
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=operation_root,
+            ),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                return_value=snapshot,
+            ),
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                return_value=decision,
+            ),
+            patch.object(
+                continuation_transaction,
+                "verify_lookup_guard_cancellation_chain",
+                return_value=({"operation_id": "historical-operation"},),
+            ) as verify_chain,
+            patch.object(
+                continuation_transaction,
+                "verify_transaction_targets_all_before",
+                return_value=("state.json",),
+            ) as verify_targets,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as locked:
+                _, proofs = continuation_recovery_commands.collect_locked_initial_guard_durable_proofs(
+                    locked
+                )
+
+        verify_chain.assert_called_once_with(runtime_root, snapshot.authority)
+        verify_targets.assert_called_once()
+        self.assertIn("clean_lookup_authority", proofs.verified_proofs)
+        self.assertIn("six_targets_all_before", proofs.verified_proofs)
+        self.assertEqual(("state.json",), proofs.verified_targets)
+        self.assertFalse(proofs.write_authority_granted)
+        self.assertFalse(proofs.formal_operation_created)
+
+    def test_protocol_v2_locked_initial_guard_durable_proofs_map_missing_cancellation_chain_to_lookup_incomplete(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
+        lock_path = runtime_root / "state.lock"
+        decision = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "branch3_complete_metadata",
+            "exact initial live guard with clean lookup authority",
+        )
+        snapshot = SimpleNamespace(
+            package={"operation_id": operation_id, "targets": [{"logical_target": "state.json"}]},
+            marker={"marker": True},
+            publication={"publication": True},
+            proposal={"proposal": True},
+            authority={
+                "state": "clean",
+                "pending": None,
+                "last_guard_cancellation": {
+                    "record_locator": (
+                        f"transactions/{operation_id}/guard-cancellations/{'a' * 64}.json"
+                    ),
+                    "record_digest": "b" * 64,
+                },
+            },
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_present",
+            live_guard={"guard": True},
+            receipt_observation="verified_absent",
+        )
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=operation_root,
+            ),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                return_value=snapshot,
+            ),
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                return_value=decision,
+            ),
+            patch.object(
+                continuation_transaction,
+                "verify_lookup_guard_cancellation_chain",
+                side_effect=continuation_transaction.ContinuationLookupIncomplete(
+                    "guard cancellation audit is missing"
+                ),
+            ),
+            patch.object(
+                continuation_transaction,
+                "verify_transaction_targets_all_before",
+            ) as verify_targets,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as locked:
+                with self.assertRaises(continuation.ContinuationError) as incomplete:
+                    continuation_recovery_commands.collect_locked_initial_guard_durable_proofs(
+                        locked
+                    )
+
+        self.assertEqual("operation_lookup_incomplete", incomplete.exception.code)
+        self.assertEqual(4, incomplete.exception.exit_code)
+        verify_targets.assert_not_called()
+
+    def test_protocol_v2_published_replay_does_not_reopen_business_target_before_images(
+        self,
+    ) -> None:
+        runtime_root = self.root / ".acf-runtime" / "task-a"
+        operation_id = "operation-abc123"
+        operation_root = runtime_root / "transactions" / operation_id
+        lock_path = runtime_root / "state.lock"
+        decision = continuation_transaction.InitialGuardRecoveryPrefixDecision(
+            "published_replay",
+            "published initial guard",
+        )
+        publication = {
+            "phase": "published",
+            "publication_revision": 2,
+            "updated_at": "2026-10-05T20:00:00+09:00",
+        }
+        snapshot = SimpleNamespace(
+            package={
+                "operation_id": operation_id,
+                "targets": [{"logical_target": "state.json", "before_state": "absent"}],
+            },
+            marker={"marker": True},
+            publication=publication,
+            proposal={"proposal": True},
+            authority={"state": "clean", "pending": None},
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            live_guard_observation="verified_present",
+            live_guard={"guard": True},
+            receipt_observation="verified_absent",
+        )
+        state_path = runtime_root / "state.json"
+        state_path.parent.mkdir(parents=True)
+        state_path.write_bytes(b"post-publication-state")
+        before_state_bytes = state_path.read_bytes()
+        before_publication = dict(publication)
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_transaction,
+                "_resolve_runtime_locator",
+                return_value=operation_root,
+            ),
+            patch.object(
+                continuation_transaction,
+                "read_initial_guard_recovery_snapshot",
+                return_value=snapshot,
+            ),
+            patch.object(
+                continuation_transaction,
+                "classify_initial_guard_recovery_prefix",
+                return_value=decision,
+            ),
+            patch.object(
+                continuation_transaction,
+                "verify_lookup_guard_cancellation_chain",
+                return_value=(),
+            ) as verify_cancellations,
+            patch.object(
+                continuation_transaction,
+                "verify_transaction_targets_all_before",
+            ) as verify_targets,
+        ):
+            with continuation_recovery_commands.locked_initial_guard_recovery_context(
+                self.root,
+                "task-a",
+                operation_id,
+            ) as locked:
+                fresh, proofs = (
+                    continuation_recovery_commands.collect_locked_initial_guard_durable_proofs(
+                        locked
+                    )
+                )
+
+        verify_targets.assert_not_called()
+        verify_cancellations.assert_called_once_with(runtime_root, snapshot.authority)
+        self.assertEqual("published_replay", fresh.decision.kind)
+        self.assertEqual("published_replay", proofs.prefix_kind)
+        self.assertEqual(
+            (
+                "same_task_state_lock",
+                "fresh_snapshot",
+                "published_lineage",
+                "clean_lookup_authority",
+            ),
+            proofs.verified_proofs,
+        )
+        self.assertEqual(("fresh_workspace_effect_observation",), proofs.remaining_proofs)
+        self.assertEqual((), proofs.verified_targets)
+        self.assertFalse(proofs.write_authority_granted)
+        self.assertFalse(proofs.formal_operation_created)
+        self.assertEqual(before_state_bytes, state_path.read_bytes())
+        self.assertEqual(before_publication, publication)
+
     def test_protocol_v2_initial_guard_branch2_and_branch3_are_response_loss_safe(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(
@@ -3469,6 +4624,111 @@ class ContinuationExecutionTests(unittest.TestCase):
                             updated_at="2026-10-04T15:13:14+09:00",
                         )
 
+    def test_protocol_v2_initial_guard_branch2_fails_closed_when_inherited_cancellation_chain_is_missing(
+        self,
+    ) -> None:
+        package = self._protocol_v2_transaction_package()
+        initial_publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at="2026-10-04T15:13:21+09:00",
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            initial_publication,
+            published_at="2026-10-04T15:13:22+09:00",
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            initial_publication,
+            updated_at="2026-10-04T15:13:23+09:00",
+        )
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-04T15:13:24+09:00",
+        )
+        cancellation = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=1,
+            source_authority_revision=2,
+            source_record_revision=4,
+        )
+        cancellation_locator = continuation_transaction.guard_proposal_cancellation_locator(
+            cancellation
+        )
+        cancellation_pointer = {
+            "record_locator": cancellation_locator,
+            "record_digest": cancellation["cancellation_digest"],
+        }
+        clean_authority = self._protocol_v2_clean_lookup_authority(
+            cancellation=cancellation_pointer,
+            authority_epoch=1,
+            authority_revision=2,
+            record_revision=5,
+        )
+        publishing_authority = continuation_transaction.build_initial_guard_lookup_pending(
+            clean_authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            updated_at="2026-10-04T15:13:25+09:00",
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            continuation_transaction.initialize_guard_publication_record(
+                operation_root,
+                initial_publication,
+            )
+            continuation_transaction.persist_guard_publication_cas(
+                operation_root,
+                initial_publication,
+                intent,
+            )
+            cancellation_path = runtime_root.joinpath(*cancellation_locator.split("/"))
+            cancellation_path.parent.mkdir(parents=True, exist_ok=True)
+            cancellation_path.write_bytes(
+                continuation_transaction.canonical_json_bytes(cancellation)
+            )
+            lookup_path = runtime_root / "lookup-authority.json"
+            lookup_path.write_bytes(
+                continuation_transaction.canonical_json_bytes(clean_authority)
+            )
+            continuation_transaction.publish_transaction_guard_proposal(
+                operation_root,
+                guard,
+            )
+            continuation_transaction.persist_lookup_authority_cas(
+                runtime_root,
+                clean_authority,
+                publishing_authority,
+            )
+            before_lookup = lookup_path.read_bytes()
+            cancellation_path.unlink()
+
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.resume_initial_guard_lookup_publication(
+                    runtime_root,
+                    operation_root,
+                    package,
+                    marker,
+                    intent,
+                    guard,
+                    publishing_authority,
+                    live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                    completed_at="2026-10-04T15:13:26+09:00",
+                )
+
+            self.assertEqual(before_lookup, lookup_path.read_bytes())
+            self.assertFalse(
+                (runtime_root / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+            )
+
     def test_protocol_v2_initial_guard_branch2_rechecks_publication_fence_before_live_write(self) -> None:
         package = self._protocol_v2_transaction_package()
         initial_publication = continuation_transaction.build_initial_guard_publication(
@@ -3666,12 +4926,15 @@ class ContinuationExecutionTests(unittest.TestCase):
             )
 
             (runtime_root / "state.json").write_bytes(b"third-state")
-            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+            with self.assertRaises(
+                continuation_transaction.ContinuationTargetBeforeImageDrift
+            ) as drift:
                 continuation_transaction.verify_transaction_targets_all_before(
                     runtime_root,
                     operation_root,
                     package,
                 )
+            self.assertEqual(runtime_root / "state.json", drift.exception.path)
 
     def test_protocol_v2_all_before_verifier_requires_exact_immutable_before_blob(self) -> None:
         package = self._protocol_v2_transaction_package()
@@ -3723,21 +4986,125 @@ class ContinuationExecutionTests(unittest.TestCase):
                 )
 
             (runtime_root / "state.json").write_bytes(b'{"status":"third"}\n')
-            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+            with self.assertRaises(
+                continuation_transaction.ContinuationTargetBeforeImageDrift
+            ) as changed:
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    package,
+                )
+            self.assertEqual(runtime_root / "state.json", changed.exception.path)
+
+            (runtime_root / "state.json").unlink()
+            with self.assertRaises(
+                continuation_transaction.ContinuationTargetBeforeImageDrift
+            ) as missing:
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    package,
+                )
+            self.assertEqual(runtime_root / "state.json", missing.exception.path)
+
+            (runtime_root / "state.json").write_bytes(before_bytes)
+            blob_path.write_bytes(b"corrupt")
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict) as corrupt:
+                continuation_transaction.verify_transaction_targets_all_before(
+                    runtime_root,
+                    operation_root,
+                    package,
+                )
+            self.assertNotIsInstance(
+                corrupt.exception,
+                continuation_transaction.ContinuationTargetBeforeImageDrift,
+            )
+            self.assertEqual(blob_path, corrupt.exception.path)
+
+    def test_protocol_v2_all_before_verifier_prioritizes_witness_corruption_over_target_drift(
+        self,
+    ) -> None:
+        package = self._protocol_v2_transaction_package()
+        before_state = b'{"status":"running"}\n'
+        before_rounds = b'{"rounds":[]}\n'
+        targets = [dict(item) for item in package["targets"]]
+        targets[0].update(
+            {
+                "before_state": "present",
+                "before_digest": continuation_transaction.workspace_content_digest(before_state),
+                "before_blob_locator": "blobs/before-state.json",
+            }
+        )
+        targets[1].update(
+            {
+                "before_state": "present",
+                "before_digest": continuation_transaction.workspace_content_digest(before_rounds),
+                "before_blob_locator": "blobs/before-rounds.json",
+            }
+        )
+        package["targets"] = targets
+        package["package_digest"] = continuation_transaction.transaction_package_digest(package)
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            first_blob = operation_root / "blobs" / "before-state.json"
+            second_blob = operation_root / "blobs" / "before-rounds.json"
+            first_blob.parent.mkdir(parents=True)
+            first_blob.write_bytes(before_state)
+            second_blob.write_bytes(b"corrupt")
+            (runtime_root / "state.json").write_bytes(b'{"status":"third"}\n')
+
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict) as conflict:
                 continuation_transaction.verify_transaction_targets_all_before(
                     runtime_root,
                     operation_root,
                     package,
                 )
 
-            (runtime_root / "state.json").write_bytes(before_bytes)
-            blob_path.write_bytes(b"corrupt")
-            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+            self.assertNotIsInstance(
+                conflict.exception,
+                continuation_transaction.ContinuationTargetBeforeImageDrift,
+            )
+            self.assertEqual(second_blob, conflict.exception.path)
+
+    def test_protocol_v2_all_before_verifier_fails_closed_on_unknown_absence_io(
+        self,
+    ) -> None:
+        package = self._protocol_v2_transaction_package()
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            operation_root = runtime_root / "transactions" / package["operation_id"]
+            operation_root.mkdir(parents=True)
+            state_path = runtime_root / "state.json"
+            path_type = type(state_path)
+            original_stat = path_type.stat
+
+            def guarded_stat(path: Path, *args, **kwargs):
+                if path == state_path:
+                    raise OSError(9, "bad file descriptor")
+                return original_stat(path, *args, **kwargs)
+
+            with (
+                patch.object(
+                    continuation_transaction,
+                    "_resolve_runtime_locator",
+                    side_effect=lambda root, locator: Path(root) / locator,
+                ),
+                patch.object(path_type, "stat", new=guarded_stat),
+                self.assertRaises(continuation_transaction.ContinuationCasConflict) as conflict,
+            ):
                 continuation_transaction.verify_transaction_targets_all_before(
                     runtime_root,
                     operation_root,
                     package,
                 )
+
+            self.assertNotIsInstance(
+                conflict.exception,
+                continuation_transaction.ContinuationTargetBeforeImageDrift,
+            )
+            self.assertEqual(state_path, conflict.exception.path)
 
     def test_protocol_v2_caller_request_locator_is_task_instance_wide(self) -> None:
         self.assertEqual(
@@ -4103,6 +5470,961 @@ class ContinuationExecutionTests(unittest.TestCase):
                 with self.assertRaises(continuation_transaction.ContinuationImmutableConflict):
                     continuation_transaction.publish_immutable_bytes(conflict_path, first)
             self.assertEqual(b"different", conflict_path.read_bytes())
+
+    def test_protocol_v2_workspace_evidence_primitives_bind_exact_content(self) -> None:
+        content = b"workspace evidence\n"
+        content_digest = continuation_transaction.workspace_content_digest(content)
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": "a" * 40,
+            "index_stage": [
+                {"path": "README.md", "mode": "100644", "oid": "b" * 40, "stage": 0}
+            ],
+            "tracked_dirty": [
+                {
+                    "path": "README.md",
+                    "staged_state": "present",
+                    "staged_digest": content_digest,
+                    "unstaged_state": "absent",
+                    "unstaged_digest": None,
+                }
+            ],
+            "untracked": [],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-06T03:00:00Z",
+        }
+        witnesses = {("tracked_dirty", 0, "staged_digest"): content}
+        before = json.loads(json.dumps(components))
+
+        continuation_transaction.validate_workspace_components(
+            components, content_witnesses=witnesses
+        )
+        digests = continuation_transaction.workspace_component_digests(components)
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        snapshot_digest = continuation_transaction.prepared_workspace_snapshot_digest(components)
+
+        self.assertEqual(before, components)
+        self.assertEqual(
+            {
+                "index_stage_digest",
+                "tracked_dirty_digest",
+                "untracked_digest",
+                "rename_copy_digest",
+                "symlink_digest",
+                "stat_only_digest",
+                "submodule_digest",
+            },
+            set(digests),
+        )
+        self.assertEqual(
+            fingerprint["fingerprint_digest"],
+            continuation_transaction.workspace_fingerprint_digest(fingerprint),
+        )
+        self.assertRegex(snapshot_digest, r"^[0-9a-f]{64}$")
+
+        package = self._protocol_v2_transaction_package()
+        package["expected_head"] = components["head"]
+        package["prepared_workspace_fingerprint"] = fingerprint["fingerprint_digest"]
+        package["prepared_workspace_snapshot_digest"] = snapshot_digest
+        package["package_digest"] = continuation_transaction.transaction_package_digest(package)
+        binding = continuation_transaction.validate_prepared_workspace_binding(
+            package,
+            components,
+            fingerprint,
+            content_witnesses=witnesses,
+        )
+        self.assertEqual(snapshot_digest, binding["snapshot_digest"])
+        self.assertEqual(fingerprint, binding["fingerprint"])
+
+        mismatch_cases = (
+            (
+                "expected_head",
+                "c" * 40,
+                "prepared workspace head does not match package",
+            ),
+            (
+                "prepared_workspace_fingerprint",
+                "c" * 64,
+                "prepared workspace fingerprint digest does not match package",
+            ),
+            (
+                "prepared_workspace_snapshot_digest",
+                "d" * 64,
+                "prepared workspace snapshot digest does not match package",
+            ),
+        )
+        for field, value, message in mismatch_cases:
+            with self.subTest(field=field):
+                mismatched_package = json.loads(json.dumps(package))
+                mismatched_package[field] = value
+                mismatched_package["package_digest"] = (
+                    continuation_transaction.transaction_package_digest(mismatched_package)
+                )
+                with self.assertRaisesRegex(
+                    continuation_transaction.ContinuationCanonicalJsonError,
+                    message,
+                ):
+                    continuation_transaction.validate_prepared_workspace_binding(
+                        mismatched_package,
+                        components,
+                        fingerprint,
+                        content_witnesses=witnesses,
+                    )
+
+        corrupted_witnesses = dict(witnesses)
+        corrupted_witnesses[("tracked_dirty", 0, "staged_digest")] = b"different\n"
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_prepared_workspace_binding(
+                package,
+                components,
+                fingerprint,
+                content_witnesses=corrupted_witnesses,
+            )
+
+        later = json.loads(json.dumps(components))
+        later["sampled_at"] = "2026-10-06T03:00:01Z"
+        later_fingerprint = continuation_transaction.build_workspace_fingerprint(later)
+        self.assertEqual(fingerprint["fingerprint_digest"], later_fingerprint["fingerprint_digest"])
+        self.assertEqual(
+            snapshot_digest,
+            continuation_transaction.prepared_workspace_snapshot_digest(later),
+        )
+
+        raw_sha = hashlib.sha256(content).hexdigest()
+        corrupted = json.loads(json.dumps(components))
+        corrupted["tracked_dirty"][0]["staged_digest"] = raw_sha
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_workspace_components(
+                corrupted, content_witnesses=witnesses
+            )
+
+    def test_runtime_git_index_parser_preserves_binary_framed_unicode_path(self) -> None:
+        raw_path = "目录 space/文件\t行\n😀.txt".encode("utf-8")
+        raw = b"100644 " + (b"b" * 40) + b" 0\t" + raw_path + b"\x00"
+
+        entries = continuation_transaction.parse_runtime_git_index_stage(
+            raw, head="a" * 40
+        )
+
+        self.assertEqual(1, len(entries))
+        self.assertEqual(raw_path, entries[0].raw_path)
+        self.assertEqual(raw_path.decode("utf-8"), entries[0].path)
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.parse_runtime_git_index_stage(raw[:-1], head="a" * 40)
+
+    def test_runtime_git_head_tree_rejects_gitlink(self) -> None:
+        tree = b"160000 commit " + (b"b" * 40) + b"\tnested\x00"
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_runtime_git_head_tree(tree, head="a" * 40)
+
+    def test_stable_git_head_index_sampler_preserves_unicode_and_space_path(self) -> None:
+        relative = "目录 space/文件 😀.txt"
+        path = self.root / "目录 space" / "文件 😀.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"sample\n")
+        self._git("add", "--", relative)
+
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+
+        matches = [entry for entry in observation.index_stage if entry.path == relative]
+        self.assertEqual(1, len(matches))
+        self.assertEqual(relative.encode("utf-8"), matches[0].raw_path)
+        self.assertEqual(self._git("rev-parse", "HEAD").stdout.strip(), observation.head)
+
+    def test_stable_git_head_index_sampler_captures_stable_raw_status_candidates(self) -> None:
+        tracked = self.root / "README.md"
+        tracked.write_bytes(tracked.read_bytes() + b"working-tree-change\n")
+        untracked = self.root / "untracked status.txt"
+        untracked.write_bytes(b"new\n")
+
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+
+        self.assertIn(b"README.md\x00", observation.raw_status)
+        self.assertIn(b"? untracked status.txt\x00", observation.raw_status)
+        candidates = {candidate.path: candidate for candidate in observation.status_candidates}
+        self.assertEqual("tracked", candidates["README.md"].kind)
+        self.assertEqual("untracked", candidates["untracked status.txt"].kind)
+        self.assertIsNone(candidates["untracked status.txt"].xy)
+
+    def test_runtime_git_status_parser_preserves_binary_framed_candidates(self) -> None:
+        head = "a" * 40
+        raw_path = "目录 space/文件\t行\n😀.txt".encode("utf-8")
+        raw = (
+            b"1 MM N... 100644 100644 100644 "
+            + (b"b" * 40)
+            + b" "
+            + (b"c" * 40)
+            + b" "
+            + raw_path
+            + b"\x00"
+            + b"u UU N... 100644 100644 100644 100644 "
+            + (b"d" * 40)
+            + b" "
+            + (b"e" * 40)
+            + b" "
+            + (b"f" * 40)
+            + b" conflict.txt\x00"
+            + b"? untracked file.txt\x00"
+        )
+
+        candidates = continuation_recovery_commands.parse_runtime_git_status_candidates(
+            raw, head=head
+        )
+
+        by_path = {candidate.path: candidate for candidate in candidates}
+        self.assertEqual(raw_path, by_path[raw_path.decode("utf-8")].raw_path)
+        self.assertEqual("tracked", by_path[raw_path.decode("utf-8")].kind)
+        self.assertEqual("MM", by_path[raw_path.decode("utf-8")].xy)
+        self.assertEqual(("100644", "100644", "100644"), by_path[raw_path.decode("utf-8")].modes)
+        self.assertEqual("unmerged", by_path["conflict.txt"].kind)
+        self.assertEqual("UU", by_path["conflict.txt"].xy)
+        self.assertEqual("untracked", by_path["untracked file.txt"].kind)
+
+    def test_runtime_git_status_parser_rejects_unexpected_or_ambiguous_records(self) -> None:
+        head = "a" * 40
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as renamed:
+            continuation_recovery_commands.parse_runtime_git_status_candidates(
+                b"2 R. N... ignored-by-parser\x00", head=head
+            )
+        self.assertEqual("git_output_invalid", renamed.exception.reason)
+
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as submodule:
+            continuation_recovery_commands.parse_runtime_git_status_candidates(
+                b"1 M. S... 160000 160000 160000 "
+                + (b"b" * 40)
+                + b" "
+                + (b"c" * 40)
+                + b" vendor\x00",
+                head=head,
+            )
+        self.assertEqual("git_output_invalid", submodule.exception.reason)
+
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as aliases:
+            continuation_recovery_commands.parse_runtime_git_status_candidates(
+                b"? A.txt\x00? a.TXT\x00", head=head
+            )
+        self.assertEqual("git_output_invalid", aliases.exception.reason)
+
+        zero_oid = b"0" * 40
+        nonzero_oid = b"b" * 40
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as zero_mode_nonzero_oid:
+            continuation_recovery_commands.parse_runtime_git_status_candidates(
+                b"1 M. N... 000000 100644 100644 "
+                + nonzero_oid
+                + b" "
+                + nonzero_oid
+                + b" impossible.txt\x00",
+                head=head,
+            )
+        self.assertEqual("git_output_invalid", zero_mode_nonzero_oid.exception.reason)
+
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as nonzero_mode_zero_oid:
+            continuation_recovery_commands.parse_runtime_git_status_candidates(
+                b"1 M. N... 100644 100644 100644 "
+                + zero_oid
+                + b" "
+                + nonzero_oid
+                + b" impossible.txt\x00",
+                head=head,
+            )
+        self.assertEqual("git_output_invalid", nonzero_mode_zero_oid.exception.reason)
+
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as unmerged_as_tracked:
+            continuation_recovery_commands.parse_runtime_git_status_candidates(
+                b"1 AA N... 100644 100644 100644 "
+                + (b"b" * 40)
+                + b" "
+                + (b"c" * 40)
+                + b" conflict.txt\x00",
+                head=head,
+            )
+        self.assertEqual("git_output_invalid", unmerged_as_tracked.exception.reason)
+
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as truncated:
+            continuation_recovery_commands.parse_runtime_git_status_candidates(
+                b"? truncated.txt", head=head
+            )
+        self.assertEqual("git_output_invalid", truncated.exception.reason)
+
+    @contextmanager
+    def _runtime_git_capture_child(self, code: str):
+        """Use a real binary child, recording every bounded pipe read."""
+        popen = subprocess.Popen
+        run = subprocess.run
+        children = []
+        options = []
+        pipes = []
+        reads = {"stdout": [], "stderr": []}
+
+        def launch(argv, **kwargs):
+            options.append((argv, kwargs))
+            child = popen([sys.executable, "-c", code], **kwargs)
+            children.append(child)
+            for name in reads:
+                stream = getattr(child, name)
+                pipes.append(stream)
+
+                def read(size, *, stream=stream, name=name):
+                    self.assertGreater(size, 0)
+                    self.assertLessEqual(size, 64 * 1024)
+                    data = stream.read(size)
+                    reads[name].append((size, len(data)))
+                    return data
+
+                setattr(child, name, SimpleNamespace(read=read, close=stream.close))
+            return child
+
+        def bounded_run(argv, *args, **kwargs):
+            if (
+                os.name == "nt"
+                and isinstance(argv, (list, tuple))
+                and argv
+                and Path(str(argv[0])).name.lower() == "taskkill.exe"
+            ):
+                with patch.object(subprocess, "Popen", popen):
+                    return run(argv, *args, **kwargs)
+            raise AssertionError("unbounded run capture")
+
+        try:
+            with patch.object(subprocess, "Popen", side_effect=launch), patch.object(
+                subprocess, "run", side_effect=bounded_run
+            ):
+                yield children, options, pipes, reads
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+            for stream in pipes:
+                stream.close()
+
+    def _assert_runtime_git_capture_over_budget(self, name: str) -> None:
+        budget = 2048
+        fd = 1 if name == "stdout" else 2
+        code = f"import os\nwhile True: os.write({fd}, b'x' * 4096)"
+        with self._runtime_git_capture_child(code) as (children, _, pipes, reads), patch.object(
+            continuation_recovery_commands, "RUNTIME_GIT_OBSERVATION_MAX_OUTPUT_BYTES", budget
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands._run_runtime_git_bytes(
+                    self.root, ("status",), deadline=time.monotonic() + 5.0
+                )
+            self.assertEqual("git_output_over_budget", captured.exception.reason)
+            self.assertIn(name, str(captured.exception))
+            # The infinite writer cannot reach EOF. Capture must stop at the
+            # first excess byte, kill/reap the child, and close both pipes.
+            self.assertEqual(budget + 1, sum(count for _, count in reads[name]))
+            self.assertIsNotNone(children[0].returncode)
+            self.assertTrue(all(stream.closed for stream in pipes))
+
+    def test_runtime_git_capture_bounds_stdout_before_buffering(self) -> None:
+        self._assert_runtime_git_capture_over_budget("stdout")
+
+    def test_runtime_git_capture_bounds_stderr_before_buffering(self) -> None:
+        self._assert_runtime_git_capture_over_budget("stderr")
+
+    def test_runtime_git_capture_success_at_both_stream_budgets(self) -> None:
+        budget = 8192
+        code = (
+            "import sys; "
+            "sys.stdout.buffer.write(b'\\x00\\xff' * 4096); sys.stdout.buffer.flush(); "
+            "sys.stderr.buffer.write(b'e' * 8192); sys.stderr.buffer.flush()"
+        )
+        with self._runtime_git_capture_child(code) as (children, options, pipes, reads), patch.object(
+            continuation_recovery_commands, "RUNTIME_GIT_OBSERVATION_MAX_OUTPUT_BYTES", budget
+        ):
+            result = continuation_recovery_commands._run_runtime_git_bytes(
+                self.root, ("status",), deadline=time.monotonic() + 5.0
+            )
+            self.assertEqual(b"\x00\xff" * 4096, result)
+            self.assertEqual(0, children[0].returncode)
+            self.assertTrue(all(stream.closed for stream in pipes))
+            for name in reads:
+                self.assertEqual(budget, sum(count for _, count in reads[name]))
+            argv, kwargs = options[0]
+            self.assertEqual("git.exe" if os.name == "nt" else "git", argv[0])
+            self.assertEqual(
+                ["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(self.root)],
+                argv[1:6],
+            )
+            self.assertFalse(kwargs["shell"])
+            self.assertFalse(kwargs["text"])
+            self.assertEqual(0, kwargs["bufsize"])
+            self.assertEqual(subprocess.DEVNULL, kwargs["stdin"])
+            self.assertEqual(
+                (
+                    subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+                    | continuation_recovery_commands._WINDOWS_CREATE_SUSPENDED
+                    if os.name == "nt"
+                    else 0
+                ),
+                kwargs["creationflags"],
+            )
+            if os.name == "nt":
+                self.assertNotIn("start_new_session", kwargs)
+            else:
+                self.assertTrue(kwargs["start_new_session"])
+            self.assertEqual("0", kwargs["env"]["GIT_OPTIONAL_LOCKS"])
+            self.assertEqual("1", kwargs["env"]["GIT_NO_LAZY_FETCH"])
+            self.assertEqual("1", kwargs["env"]["GIT_NO_REPLACE_OBJECTS"])
+            self.assertFalse(any(key.startswith("GIT_TRACE") for key in kwargs["env"]))
+
+    def test_runtime_git_capture_timeout_reaps_child(self) -> None:
+        for close_pipes in (False, True):
+            with self.subTest(close_pipes=close_pipes):
+                code = "import os, time; "
+                if close_pipes:
+                    code += "os.close(1); os.close(2); "
+                code += "time.sleep(60)"
+                with self._runtime_git_capture_child(code) as (children, _, pipes, _):
+                    start = time.monotonic()
+                    with self.assertRaises(
+                        continuation_recovery_commands.RuntimeWorkspaceObservationError
+                    ) as captured:
+                        continuation_recovery_commands._run_runtime_git_bytes(
+                            self.root, ("status",), deadline=start + 1.0
+                        )
+                    self.assertEqual("git_timeout", captured.exception.reason)
+                    self.assertLess(time.monotonic() - start, 5.0)
+                    self.assertIsNotNone(children[0].returncode)
+                    self.assertTrue(all(stream.closed for stream in pipes))
+
+    def test_runtime_git_capture_timeout_terminates_descendant_pipe_holder(self) -> None:
+        code = (
+            "import subprocess, sys, time; "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+            "time.sleep(60)"
+        )
+        with self._runtime_git_capture_child(code) as (children, _, pipes, _):
+            start = time.monotonic()
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands._run_runtime_git_bytes(
+                    self.root, ("status",), deadline=start + 1.0
+                )
+            self.assertEqual("git_timeout", captured.exception.reason)
+            self.assertLess(time.monotonic() - start, 5.0)
+            self.assertIsNotNone(children[0].returncode)
+            self.assertTrue(all(stream.closed for stream in pipes))
+
+    def test_runtime_git_capture_timeout_kills_descendant_after_root_exits(self) -> None:
+        sentinel = self.root / "runtime-git-descendant-survived.txt"
+        descendant_code = (
+            "import pathlib, time; "
+            f"time.sleep(1.0); pathlib.Path({str(sentinel)!r}).write_text('alive', encoding='utf-8')"
+        )
+        code = (
+            "import subprocess, sys, time; "
+            f"subprocess.Popen([sys.executable, '-c', {descendant_code!r}]); "
+            "time.sleep(0.05)"
+        )
+        with self._runtime_git_capture_child(code) as (children, _, pipes, _):
+            start = time.monotonic()
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands._run_runtime_git_bytes(
+                    self.root, ("status",), deadline=start + 0.3
+                )
+            self.assertEqual("git_timeout", captured.exception.reason)
+            self.assertLess(time.monotonic() - start, 5.0)
+            self.assertIsNotNone(children[0].returncode)
+            self.assertTrue(all(stream.closed for stream in pipes))
+            time.sleep(1.1)
+            self.assertFalse(sentinel.exists())
+
+    def test_runtime_git_capture_expired_deadline_does_not_start_child(self) -> None:
+        with patch.object(subprocess, "Popen") as launch:
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands._run_runtime_git_bytes(
+                    self.root, ("status",), deadline=time.monotonic() - 1.0
+                )
+        self.assertEqual("git_timeout", captured.exception.reason)
+        launch.assert_not_called()
+
+    def test_runtime_git_capture_nonzero_exit_preserves_bounded_diagnostic(self) -> None:
+        code = "import sys; sys.stderr.buffer.write(b'\\xff' + b'e' * 6000); sys.exit(7)"
+        with self._runtime_git_capture_child(code) as (children, _, pipes, _):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands._run_runtime_git_bytes(
+                    self.root, ("status",), deadline=time.monotonic() + 5.0
+                )
+            self.assertEqual("git_failed", captured.exception.reason)
+            self.assertEqual(
+                "runtime Git observation command failed with exit 7: " + "\\xff" + "e" * 4095,
+                str(captured.exception),
+            )
+            self.assertEqual(7, children[0].returncode)
+            self.assertTrue(all(stream.closed for stream in pipes))
+
+    def test_stable_git_head_index_sampler_fails_closed_on_index_drift(self) -> None:
+        head = ("a" * 40).encode("ascii") + b"\n"
+        first_index = b""
+        first_status = b""
+        second_index = b"100644 " + (b"b" * 40) + b" 0\tnew.txt\x00"
+        second_status = b"? new.txt\x00"
+        tree = b"100644 blob " + (b"c" * 40) + b"\tREADME.md\x00"
+        observed = [
+            b"\n",
+            head,
+            first_index,
+            first_status,
+            head,
+            tree,
+            second_index,
+            second_status,
+            head,
+        ]
+        with patch.object(
+            continuation_recovery_commands,
+            "_run_runtime_git_bytes",
+            side_effect=observed,
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        self.assertEqual("changed_during_sample", captured.exception.reason)
+
+    def test_stable_git_head_index_sampler_preserves_cached_delete_plus_untracked_same_path(
+        self,
+    ) -> None:
+        self._git("rm", "--cached", "--", "README.md")
+
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+
+        same_path = [
+            candidate
+            for candidate in observation.status_candidates
+            if candidate.path == "README.md"
+        ]
+        self.assertEqual(2, len(same_path))
+        self.assertEqual({"tracked", "untracked"}, {candidate.kind for candidate in same_path})
+        tracked = next(candidate for candidate in same_path if candidate.kind == "tracked")
+        self.assertEqual("D.", tracked.xy)
+        self.assertIn(b"1 D. N... ", observation.raw_status)
+        self.assertIn(b"? README.md\x00", observation.raw_status)
+
+    def test_stable_git_head_index_sampler_fails_closed_on_status_only_drift(self) -> None:
+        head = ("a" * 40).encode("ascii") + b"\n"
+        stable_index = b""
+        first_status = b""
+        second_status = b"? new.txt\x00"
+        tree = b"100644 blob " + (b"c" * 40) + b"\tREADME.md\x00"
+        observed = [
+            b"\n",
+            head,
+            stable_index,
+            first_status,
+            head,
+            tree,
+            stable_index,
+            second_status,
+            head,
+        ]
+        with patch.object(
+            continuation_recovery_commands,
+            "_run_runtime_git_bytes",
+            side_effect=observed,
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        self.assertEqual("changed_during_sample", captured.exception.reason)
+
+    def test_stable_git_head_index_sampler_rejects_subdirectory_hiding_gitlink(self) -> None:
+        (self.root / "src").mkdir()
+        head = self._git("rev-parse", "HEAD").stdout.strip()
+        self._git(
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            f"160000,{head},vendor",
+        )
+
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as captured:
+            continuation_recovery_commands.sample_stable_git_head_index(self.root / "src")
+        self.assertEqual("repository_not_toplevel", captured.exception.reason)
+
+    def test_protocol_v2_workspace_projection_matches_closure_golden_vectors(self) -> None:
+        record = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": "1" * 40,
+            "index_stage": [
+                {"path": "file.txt", "mode": "100644", "oid": "1" * 40, "stage": 0}
+            ],
+            "tracked_dirty": [
+                {
+                    "path": "file.txt",
+                    "staged_state": "present",
+                    "staged_digest": "a" * 64,
+                    "unstaged_state": "present",
+                    "unstaged_digest": "b" * 64,
+                }
+            ],
+            "untracked": [
+                {
+                    "path": "new.txt",
+                    "kind": "file",
+                    "content_digest": "a" * 64,
+                    "symlink_target": None,
+                }
+            ],
+            "rename_copy": [
+                {"kind": "rename", "source": "old.txt", "destination": "file.txt"}
+            ],
+            "symlink": [{"path": "link", "target": "file.txt"}],
+            "stat_only": [{"path": "stat.txt"}],
+            "submodule": [],
+            "sampled_at": "2026-10-03T09:00:00Z",
+        }
+        digests = continuation_transaction.workspace_component_digests(record)
+        self.assertEqual(
+            "e9bd8d5f8ca73e4b923e9eb95e31afded4ba568d57a3d7f84a34d2520bf8d339",
+            digests["index_stage_digest"],
+        )
+        self.assertEqual(
+            "e0edd343d4a8a22245e76a42fa2a65c9ab68478f458439657ea6526759b316e8",
+            digests["tracked_dirty_digest"],
+        )
+        self.assertEqual(
+            "b86bf5f572a37c9095d4a8780e795c5219443392c98684aeac58fc6b42b2962a",
+            digests["untracked_digest"],
+        )
+        self.assertEqual(
+            "8c1302fe84fd0b31e46fcc250962a9d6e969a80faae3c7790ccb92d8d721a476",
+            digests["rename_copy_digest"],
+        )
+        self.assertEqual(
+            "6adf8fc01b6e856fce858e69709e4c059496afec8278020a9a0392adeb8e4ad9",
+            digests["symlink_digest"],
+        )
+        self.assertEqual(
+            "1f4be8a1336e6c079faec48783e44f9337bc16a43b87a673594ac50e9fc48ffd",
+            digests["stat_only_digest"],
+        )
+        self.assertEqual(
+            "77ec50e6004053747bacf00cc720a191af0cd2cd5f9d55f1370536c2948eecd5",
+            digests["submodule_digest"],
+        )
+        self.assertEqual(
+            "335321c98755f4c16e701902cbb66ed0bc330366c4f391ed026240b5f79a3441",
+            continuation_transaction.prepared_workspace_snapshot_digest(record),
+        )
+
+    def test_protocol_v2_workspace_evidence_rejects_alias_and_submodule(self) -> None:
+        content = b"x"
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": "a" * 40,
+            "index_stage": [
+                {"path": "README.md", "mode": "100644", "oid": "b" * 40, "stage": 0}
+            ],
+            "tracked_dirty": [],
+            "untracked": [
+                {
+                    "path": "readme.MD",
+                    "kind": "file",
+                    "content_digest": continuation_transaction.workspace_content_digest(content),
+                    "symlink_target": None,
+                }
+            ],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-06T03:00:00Z",
+        }
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_workspace_components(
+                components,
+                content_witnesses={("untracked", 0, "content_digest"): content},
+            )
+
+        components["untracked"] = []
+        components["submodule"] = [
+            {"path": "nested", "head": "c" * 40, "index_head": "c" * 40, "dirty": False}
+        ]
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_workspace_components(
+                components, content_witnesses={}
+            )
+
+    def test_protocol_v2_effect_snapshot_binds_complete_journal(self) -> None:
+        contract = {
+            "schema_version": "acf.continuation.effect-contract.v1",
+            "effect_contract_id": "contract-1",
+            "effect_kind": "external-job",
+            "allowed_proposed_states": ["waiting_external", "reconciling"],
+            "requires_external_identity": True,
+            "contract_digest": "0" * 64,
+        }
+        contract["contract_digest"] = continuation_transaction.effect_contract_digest(contract)
+        continuation_transaction.validate_effect_contract(contract)
+
+        terminal = {
+            "effect_id": "effect-a",
+            "effect_contract_digest": contract["contract_digest"],
+            "status": "acknowledged",
+            "external_identity": "external-a",
+            "responsibility": "external_system",
+            "local_writer_live": False,
+            "terminality": "terminal",
+        }
+        unresolved = {
+            "effect_id": "effect-b",
+            "effect_contract_digest": contract["contract_digest"],
+            "status": "submitted",
+            "external_identity": "external-b",
+            "responsibility": "external_system",
+            "local_writer_live": False,
+            "terminality": "nonterminal",
+        }
+        journal = continuation_transaction.build_effect_journal_projection(7, [unresolved, terminal])
+        self.assertEqual(
+            ["effect-a", "effect-b"], [item["effect_id"] for item in journal["entries"]]
+        )
+        snapshot = continuation_transaction.build_effect_snapshot(
+            journal, sampled_at="2026-10-06T03:00:00Z"
+        )
+        validated = continuation_transaction.validate_effect_snapshot(
+            snapshot, journal_projection=journal
+        )
+        self.assertEqual(2, validated["effect_journal_entry_count"])
+        self.assertEqual(1, validated["unresolved_effect_count"])
+        self.assertEqual(["effect-b"], validated["covered_effect_ids"])
+        self.assertEqual("effect-b", validated["effect_id"])
+
+        drifted_terminal = dict(terminal)
+        drifted_terminal["responsibility"] = "reconciler"
+        drifted_journal = continuation_transaction.build_effect_journal_projection(
+            7, [drifted_terminal, unresolved]
+        )
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_effect_snapshot(
+                snapshot, journal_projection=drifted_journal
+            )
+
+    def test_protocol_v2_effect_evidence_rejects_duplicate_overflow_and_two_unresolved(self) -> None:
+        entry = {
+            "effect_id": "effect-a",
+            "effect_contract_digest": "a" * 64,
+            "status": "submitted",
+            "external_identity": "external-a",
+            "responsibility": "external_system",
+            "local_writer_live": False,
+            "terminality": "nonterminal",
+        }
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.build_effect_journal_projection(1, [entry, dict(entry)])
+
+        many = []
+        for index in range(257):
+            item = dict(entry)
+            item["effect_id"] = f"effect-{index:03d}"
+            many.append(item)
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.build_effect_journal_projection(1, many)
+
+        second = dict(entry)
+        second["effect_id"] = "effect-b"
+        journal = continuation_transaction.build_effect_journal_projection(1, [entry, second])
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.build_effect_snapshot(
+                journal, sampled_at="2026-10-06T03:00:00Z"
+            )
+
+    def test_protocol_v2_workspace_evidence_rejects_duplicate_logical_keys(self) -> None:
+        base = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": "a" * 40,
+            "index_stage": [],
+            "tracked_dirty": [],
+            "untracked": [],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-06T03:00:00Z",
+        }
+
+        duplicate_index = json.loads(json.dumps(base))
+        duplicate_index["index_stage"] = [
+            {"path": "same.txt", "mode": "100644", "oid": "b" * 40, "stage": 0},
+            {"path": "same.txt", "mode": "100644", "oid": "c" * 40, "stage": 0},
+        ]
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_workspace_components(
+                duplicate_index, content_witnesses={}
+            )
+
+        legal_multistage = json.loads(json.dumps(base))
+        legal_multistage["index_stage"] = [
+            {"path": "same.txt", "mode": "100644", "oid": "b" * 40, "stage": 1},
+            {"path": "same.txt", "mode": "100644", "oid": "c" * 40, "stage": 2},
+        ]
+        continuation_transaction.validate_workspace_components(
+            legal_multistage, content_witnesses={}
+        )
+
+        for component, entries in (
+            (
+                "tracked_dirty",
+                [
+                    {
+                        "path": "same.txt",
+                        "staged_state": "absent",
+                        "staged_digest": None,
+                        "unstaged_state": "absent",
+                        "unstaged_digest": None,
+                    },
+                    {
+                        "path": "same.txt",
+                        "staged_state": "present",
+                        "staged_digest": "d" * 64,
+                        "unstaged_state": "absent",
+                        "unstaged_digest": None,
+                    },
+                ],
+            ),
+            (
+                "untracked",
+                [
+                    {
+                        "path": "same.txt",
+                        "kind": "symlink",
+                        "content_digest": None,
+                        "symlink_target": "first",
+                    },
+                    {
+                        "path": "same.txt",
+                        "kind": "symlink",
+                        "content_digest": None,
+                        "symlink_target": "second",
+                    },
+                ],
+            ),
+            (
+                "symlink",
+                [
+                    {"path": "same.txt", "target": "first"},
+                    {"path": "same.txt", "target": "second"},
+                ],
+            ),
+        ):
+            record = json.loads(json.dumps(base))
+            record[component] = entries
+            witnesses = (
+                {("tracked_dirty", 1, "staged_digest"): b"not-the-digest"}
+                if component == "tracked_dirty"
+                else {}
+            )
+            with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+                continuation_transaction.validate_workspace_components(
+                    record, content_witnesses=witnesses
+                )
+
+    def test_protocol_v2_evidence_rejects_non_string_enums_canonically(self) -> None:
+        entry = {
+            "effect_id": "effect-a",
+            "effect_contract_digest": "a" * 64,
+            "status": [],
+            "external_identity": None,
+            "responsibility": "external_system",
+            "local_writer_live": False,
+            "terminality": "nonterminal",
+        }
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.build_effect_journal_projection(1, [entry])
+
+        contract = {
+            "schema_version": "acf.continuation.effect-contract.v1",
+            "effect_contract_id": "contract-1",
+            "effect_kind": "external-job",
+            "allowed_proposed_states": [[]],
+            "requires_external_identity": True,
+            "contract_digest": "0" * 64,
+        }
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.effect_contract_digest(contract)
+
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": "a" * 40,
+            "index_stage": [],
+            "tracked_dirty": [
+                {
+                    "path": "same.txt",
+                    "staged_state": [],
+                    "staged_digest": None,
+                    "unstaged_state": "absent",
+                    "unstaged_digest": None,
+                }
+            ],
+            "untracked": [],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-06T03:00:00Z",
+        }
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.validate_workspace_components(
+                components, content_witnesses={}
+            )
+
+    def test_protocol_v2_effect_builder_stops_at_bounded_entry_limit(self) -> None:
+        consumed = 0
+
+        def entries():
+            nonlocal consumed
+            for index in range(300):
+                consumed += 1
+                yield {
+                    "effect_id": f"effect-{index:03d}",
+                    "effect_contract_digest": "a" * 64,
+                    "status": "acknowledged",
+                    "external_identity": None,
+                    "responsibility": "none",
+                    "local_writer_live": False,
+                    "terminality": "terminal",
+                }
+
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.build_effect_journal_projection(1, entries())
+        self.assertEqual(257, consumed)
 
 
 if __name__ == "__main__":

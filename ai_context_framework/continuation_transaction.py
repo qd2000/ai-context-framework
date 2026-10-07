@@ -55,6 +55,18 @@ class ContinuationCasConflict(RuntimeError):
         self.path = path
 
 
+class ContinuationTargetBeforeImageDrift(ContinuationCasConflict):
+    """A live canonical target no longer matches its package before-image."""
+
+
+class ContinuationLookupIncomplete(RuntimeError):
+    """Bounded durable lookup evidence is missing, unreadable, or over budget."""
+
+    def __init__(self, message: str, *, path: Path | None = None) -> None:
+        super().__init__(message)
+        self.path = path
+
+
 class ContinuationRequestInvalid(RuntimeError):
     """A durable caller-request envelope is malformed or self-inconsistent."""
 
@@ -136,6 +148,108 @@ CONTROL_V2_RECORD_DOMAIN = "acf.finalize.control-v2.v1"
 CONFIG_V2_RECORD_DOMAIN = "acf.finalize.config-v2.v1"
 MIGRATION_RECORD_DOMAIN = "acf.finalize.migration.v1"
 WORKSPACE_CONTENT_DOMAIN = "acf.finalize.workspace-content.v1"
+WORKSPACE_COMPONENTS_SCHEMA_VERSION = "acf.continuation.workspace-components.v1"
+WORKSPACE_FINGERPRINT_SCHEMA_VERSION = "acf.continuation.workspace-fingerprint.v1"
+WORKSPACE_FINGERPRINT_DOMAIN = "acf.finalize.workspace-fingerprint.v1"
+PREPARED_WORKSPACE_SNAPSHOT_DOMAIN = "acf.finalize.prepared-workspace-snapshot.v1"
+WORKSPACE_COMPONENT_DOMAINS = {
+    "index_stage": "acf.finalize.workspace.index-stage.v1",
+    "tracked_dirty": "acf.finalize.workspace.tracked-dirty.v1",
+    "untracked": "acf.finalize.workspace.untracked.v1",
+    "rename_copy": "acf.finalize.workspace.rename-copy.v1",
+    "symlink": "acf.finalize.workspace.symlink.v1",
+    "stat_only": "acf.finalize.workspace.stat-only.v1",
+    "submodule": "acf.finalize.workspace.submodule.v1",
+}
+WORKSPACE_COMPONENTS_FIELDS = (
+    "schema_version",
+    "snapshot_version",
+    "head",
+    "index_stage",
+    "tracked_dirty",
+    "untracked",
+    "rename_copy",
+    "symlink",
+    "stat_only",
+    "submodule",
+    "sampled_at",
+)
+WORKSPACE_FINGERPRINT_FIELDS = (
+    "schema_version",
+    "snapshot_version",
+    "head",
+    "index_stage_digest",
+    "tracked_dirty_digest",
+    "untracked_digest",
+    "rename_copy_digest",
+    "symlink_digest",
+    "stat_only_digest",
+    "submodule_digest",
+    "fingerprint_digest",
+    "sampled_at",
+)
+WORKSPACE_FINGERPRINT_DIGEST_FIELDS = WORKSPACE_FINGERPRINT_FIELDS[:-2]
+WORKSPACE_COMPONENT_ENTRY_FIELDS = {
+    "index_stage": ("path", "mode", "oid", "stage"),
+    "tracked_dirty": (
+        "path",
+        "staged_state",
+        "staged_digest",
+        "unstaged_state",
+        "unstaged_digest",
+    ),
+    "untracked": ("path", "kind", "content_digest", "symlink_target"),
+    "rename_copy": ("kind", "source", "destination"),
+    "symlink": ("path", "target"),
+    "stat_only": ("path",),
+    "submodule": ("path", "head", "index_head", "dirty"),
+}
+EFFECT_JOURNAL_SCHEMA_VERSION = "acf.continuation.effect-journal-projection.v1"
+EFFECT_JOURNAL_DOMAIN = "acf.finalize.effect-journal.v1"
+EFFECT_SNAPSHOT_SCHEMA_VERSION = "acf.continuation.effect-snapshot.v1"
+EFFECT_SNAPSHOT_DOMAIN = "acf.finalize.effect-snapshot.v1"
+EFFECT_CONTRACT_SCHEMA_VERSION = "acf.continuation.effect-contract.v1"
+EFFECT_CONTRACT_DOMAIN = "acf.finalize.effect-contract.v1"
+EFFECT_JOURNAL_FIELDS = ("schema_version", "journal_revision", "entries")
+EFFECT_JOURNAL_ENTRY_FIELDS = (
+    "effect_id",
+    "effect_contract_digest",
+    "status",
+    "external_identity",
+    "responsibility",
+    "local_writer_live",
+    "terminality",
+)
+EFFECT_SNAPSHOT_FIELDS = (
+    "schema_version",
+    "effect_journal_revision",
+    "effect_journal_digest",
+    "effect_journal_entry_count",
+    "unresolved_effect_count",
+    "covered_effect_ids",
+    "effect_id",
+    "effect_contract_digest",
+    "status",
+    "external_identity",
+    "responsibility",
+    "local_writer_live",
+    "terminality",
+    "snapshot_digest",
+    "sampled_at",
+)
+EFFECT_CONTRACT_FIELDS = (
+    "schema_version",
+    "effect_contract_id",
+    "effect_kind",
+    "allowed_proposed_states",
+    "requires_external_identity",
+    "contract_digest",
+)
+EFFECT_STATUSES = frozenset({"none", "prepared", "submitted", "acknowledged", "failed", "unknown"})
+EFFECT_RESPONSIBILITIES = frozenset(
+    {"none", "current_owner", "external_system", "reconciler", "unknown"}
+)
+EFFECT_TERMINALITIES = frozenset({"none", "nonterminal", "terminal", "unknown"})
 REQUEST_PAYLOAD_FIELDS = (
     "schema_version",
     "task_instance_id",
@@ -264,6 +378,37 @@ LOOKUP_PENDING_FIELDS = (
     "new_record_digest",
     "staged_record_locator",
 )
+GUARD_PROPOSAL_CANCELLATION_SCHEMA_VERSION = (
+    "acf.continuation.guard-proposal-cancellation.v1"
+)
+GUARD_PROPOSAL_CANCELLATION_DOMAIN = "acf.finalize.guard-proposal-cancellation.v1"
+GUARD_PROPOSAL_CANCELLATION_DIGEST_FIELDS = (
+    "schema_version",
+    "task_instance_id",
+    "operation_id",
+    "authority_epoch",
+    "source_authority_revision",
+    "source_record_revision",
+    "source_authority_digest",
+    "pending",
+    "expected_guard",
+    "reason",
+    "previous_cancellation",
+    "published_at",
+)
+GUARD_PROPOSAL_CANCELLATION_RECORD_FIELDS = (
+    *GUARD_PROPOSAL_CANCELLATION_DIGEST_FIELDS,
+    "cancellation_digest",
+)
+GUARD_PROPOSAL_CANCELLATION_REASONS = frozenset(
+    {"authority_expired", "authority_revoked", "credential_epoch_changed"}
+)
+# Protocol requires a bounded cancellation walk but does not freeze a dedicated
+# chain-count constant.  Keep the production reader deliberately conservative
+# and fixed (not caller-expandable) until that value is separately frozen.
+GUARD_CANCELLATION_CHAIN_MAX_DEPTH = 64
+GUARD_CANCELLATION_RECORD_MAX_BYTES = 1024 * 1024
+GUARD_CANCELLATION_CHAIN_MAX_BYTES = 8 * 1024 * 1024
 TRANSACTION_PACKAGE_SCHEMA_VERSION = "acf.continuation.transaction-package.v1"
 TRANSACTION_PACKAGE_FIELDS = (
     "schema_version",
@@ -585,6 +730,790 @@ def workspace_content_digest(content: bytes) -> str:
     return hashlib.sha256(
         WORKSPACE_CONTENT_DOMAIN.encode("ascii") + b"\x00" + content
     ).hexdigest()
+
+
+@dataclass(frozen=True)
+class RuntimeGitIndexStageEntry:
+    """One byte-faithful Git index entry from a runtime observation.
+
+    This is deliberately not a ``workspace-components.v1`` record.  It is a
+    partial runtime observation that can later feed the complete workspace
+    sampler without accidentally granting recovery authority on its own.
+    """
+
+    path: str
+    raw_path: bytes
+    mode: str
+    oid: str
+    stage: int
+
+
+def _require_workspace_path(value: Any, *, label: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 4096:
+        raise ContinuationCanonicalJsonError(
+            f"{label} must be a non-empty repository-relative path up to 4096 characters"
+        )
+    if value.startswith(("/", "\\")) or "\\" in value or ":" in value or "\x00" in value:
+        raise ContinuationCanonicalJsonError(f"{label} is not a safe repository-relative path")
+    segments = value.split("/")
+    for segment in segments:
+        if not segment or segment in {".", ".."} or segment.endswith((".", " ")):
+            raise ContinuationCanonicalJsonError(f"{label} contains an unsafe path segment")
+        basename = segment.split(".", 1)[0].upper()
+        if basename in _WINDOWS_RESERVED_BASENAMES:
+            raise ContinuationCanonicalJsonError(f"{label} uses a Windows reserved device name")
+    return value
+
+
+def _workspace_path_sort_key(value: str) -> bytes:
+    return value.encode("utf-8")
+
+
+def parse_runtime_git_index_stage(
+    raw: bytes,
+    *,
+    head: str,
+) -> tuple[RuntimeGitIndexStageEntry, ...]:
+    """Parse ``git ls-files --stage -z`` without lossy path decoding.
+
+    The parser accepts only the subset of index modes Protocol v2 can later
+    represent.  Gitlinks and sparse-directory entries fail closed instead of
+    being filtered from the observation.
+    """
+
+    if not isinstance(raw, bytes):
+        raise ContinuationCanonicalJsonError("runtime Git index observation must be bytes")
+    if not isinstance(head, str) or _EXPECTED_HEAD_RE.fullmatch(head) is None:
+        raise ContinuationCanonicalJsonError("runtime Git HEAD must be lowercase 40-64 hex")
+    if raw and not raw.endswith(b"\x00"):
+        raise ContinuationCanonicalJsonError("runtime Git index observation is truncated")
+
+    oid_length = len(head)
+    alias_spellings: dict[str, str] = {}
+    logical_keys: set[tuple[str, int]] = set()
+    parsed: list[RuntimeGitIndexStageEntry] = []
+    records = raw[:-1].split(b"\x00") if raw else []
+    for index, record in enumerate(records):
+        if not record:
+            raise ContinuationCanonicalJsonError("runtime Git index contains an empty record")
+        try:
+            metadata, raw_path = record.split(b"\t", 1)
+        except ValueError as exc:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git index record {index} is missing its path separator"
+            ) from exc
+        if not raw_path:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git index record {index} has an empty path"
+            )
+        try:
+            metadata_text = metadata.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git index record {index} metadata is not ASCII"
+            ) from exc
+        metadata_parts = metadata_text.split(" ")
+        if len(metadata_parts) != 3 or any(not part for part in metadata_parts):
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git index record {index} metadata is malformed"
+            )
+        mode, oid, stage_text = metadata_parts
+        if mode == "160000":
+            raise ContinuationCanonicalJsonError(
+                "Protocol v2 runtime workspace observation rejects Git gitlinks"
+            )
+        if mode not in {"100644", "100755", "120000"}:
+            raise ContinuationCanonicalJsonError("runtime Git index mode is unsupported")
+        if len(oid) != oid_length or _EXPECTED_HEAD_RE.fullmatch(oid) is None:
+            raise ContinuationCanonicalJsonError(
+                "runtime Git index oid does not match the repository object format"
+            )
+        if stage_text not in {"0", "1", "2", "3"}:
+            raise ContinuationCanonicalJsonError("runtime Git index stage is invalid")
+        stage = int(stage_text)
+        try:
+            path = raw_path.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git index record {index} path is not strict UTF-8"
+            ) from exc
+        if path.encode("utf-8") != raw_path:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git index record {index} path does not round-trip to the observed bytes"
+            )
+        path = _require_workspace_path(path, label=f"runtime Git index record {index} path")
+        alias = path.casefold()
+        prior = alias_spellings.get(alias)
+        if prior is not None and prior != path:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git index contains a Windows case-fold alias: {prior!r} / {path!r}"
+            )
+        alias_spellings[alias] = path
+        logical_key = (path, stage)
+        if logical_key in logical_keys:
+            raise ContinuationCanonicalJsonError(
+                "runtime Git index contains a duplicate (path, stage) entry"
+            )
+        logical_keys.add(logical_key)
+        parsed.append(
+            RuntimeGitIndexStageEntry(
+                path=path,
+                raw_path=raw_path,
+                mode=mode,
+                oid=oid,
+                stage=stage,
+            )
+        )
+
+    parsed.sort(key=lambda entry: (entry.raw_path, entry.stage))
+    return tuple(parsed)
+
+
+def validate_runtime_git_head_tree(raw: bytes, *, head: str) -> None:
+    """Validate a fixed-HEAD ``git ls-tree -r -z`` for unsupported gitlinks."""
+
+    if not isinstance(raw, bytes):
+        raise ContinuationCanonicalJsonError("runtime Git HEAD tree observation must be bytes")
+    if not isinstance(head, str) or _EXPECTED_HEAD_RE.fullmatch(head) is None:
+        raise ContinuationCanonicalJsonError("runtime Git HEAD must be lowercase 40-64 hex")
+    if raw and not raw.endswith(b"\x00"):
+        raise ContinuationCanonicalJsonError("runtime Git HEAD tree observation is truncated")
+
+    oid_length = len(head)
+    alias_spellings: dict[str, str] = {}
+    records = raw[:-1].split(b"\x00") if raw else []
+    for index, record in enumerate(records):
+        if not record:
+            raise ContinuationCanonicalJsonError("runtime Git HEAD tree contains an empty record")
+        try:
+            metadata, raw_path = record.split(b"\t", 1)
+        except ValueError as exc:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git HEAD tree record {index} is missing its path separator"
+            ) from exc
+        try:
+            metadata_text = metadata.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git HEAD tree record {index} metadata is not ASCII"
+            ) from exc
+        metadata_parts = metadata_text.split(" ")
+        if len(metadata_parts) != 3 or any(not part for part in metadata_parts):
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git HEAD tree record {index} metadata is malformed"
+            )
+        mode, object_type, oid = metadata_parts
+        if mode == "160000" or object_type == "commit":
+            raise ContinuationCanonicalJsonError(
+                "Protocol v2 runtime workspace observation rejects Git gitlinks"
+            )
+        if mode not in {"100644", "100755", "120000"} or object_type != "blob":
+            raise ContinuationCanonicalJsonError("runtime Git HEAD tree entry is unsupported")
+        if len(oid) != oid_length or _EXPECTED_HEAD_RE.fullmatch(oid) is None:
+            raise ContinuationCanonicalJsonError(
+                "runtime Git HEAD tree oid does not match the repository object format"
+            )
+        try:
+            path = raw_path.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git HEAD tree record {index} path is not strict UTF-8"
+            ) from exc
+        if path.encode("utf-8") != raw_path:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git HEAD tree record {index} path does not round-trip"
+            )
+        path = _require_workspace_path(path, label=f"runtime Git HEAD tree record {index} path")
+        alias = path.casefold()
+        prior = alias_spellings.get(alias)
+        if prior is not None and prior != path:
+            raise ContinuationCanonicalJsonError(
+                f"runtime Git HEAD tree contains a Windows case-fold alias: {prior!r} / {path!r}"
+            )
+        alias_spellings[alias] = path
+
+
+def _workspace_detached_copy(value: Mapping[str, Any]) -> dict[str, Any]:
+    return json.loads(canonical_json_bytes(value).decode("utf-8"))
+
+
+def _validate_workspace_components_structure(
+    record: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[tuple[str, int, str], str]]:
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("workspace components must be an object")
+    _require_exact_fields(record, WORKSPACE_COMPONENTS_FIELDS, label="workspace components")
+    if record["schema_version"] != WORKSPACE_COMPONENTS_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("workspace components schema_version is invalid")
+    if type(record["snapshot_version"]) is not int or record["snapshot_version"] != 1:
+        raise ContinuationCanonicalJsonError("workspace components snapshot_version must be 1")
+    head = record["head"]
+    if not isinstance(head, str) or _EXPECTED_HEAD_RE.fullmatch(head) is None:
+        raise ContinuationCanonicalJsonError("workspace components head must be lowercase 40-64 hex")
+    _require_timestamp(record["sampled_at"], label="workspace components sampled_at")
+
+    alias_spellings: dict[str, str] = {}
+    required_witnesses: dict[tuple[str, int, str], str] = {}
+
+    def register_path(path: str, *, label: str) -> str:
+        checked = _require_workspace_path(path, label=label)
+        alias = checked.casefold()
+        prior = alias_spellings.get(alias)
+        if prior is not None and prior != checked:
+            raise ContinuationCanonicalJsonError(
+                f"workspace paths contain a Windows case-fold alias: {prior!r} / {checked!r}"
+            )
+        alias_spellings[alias] = checked
+        return checked
+
+    for component in WORKSPACE_COMPONENT_DOMAINS:
+        entries = record[component]
+        if not isinstance(entries, list):
+            raise ContinuationCanonicalJsonError(f"workspace component {component} must be an array")
+        if component == "submodule" and entries:
+            raise ContinuationCanonicalJsonError("Protocol v2 workspace submodule component must be empty")
+        canonical_entries: list[bytes] = []
+        logical_keys: list[Any] = []
+        sort_keys: list[Any] = []
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, Mapping):
+                raise ContinuationCanonicalJsonError(
+                    f"workspace component {component}[{index}] must be an object"
+                )
+            _require_exact_fields(
+                entry,
+                WORKSPACE_COMPONENT_ENTRY_FIELDS[component],
+                label=f"workspace component {component}[{index}]",
+            )
+            canonical_entries.append(canonical_json_bytes(entry))
+
+            if component == "index_stage":
+                path = register_path(entry["path"], label=f"{component}[{index}].path")
+                mode = entry["mode"]
+                if not isinstance(mode, str) or re.fullmatch(r"[0-7]{6}", mode) is None:
+                    raise ContinuationCanonicalJsonError("workspace index mode must be six octal digits")
+                if mode not in {"100644", "100755", "120000"}:
+                    raise ContinuationCanonicalJsonError("workspace index mode is unsupported")
+                oid = entry["oid"]
+                if not isinstance(oid, str) or _EXPECTED_HEAD_RE.fullmatch(oid) is None:
+                    raise ContinuationCanonicalJsonError("workspace index oid must be lowercase 40-64 hex")
+                stage = entry["stage"]
+                if type(stage) is not int or stage not in {0, 1, 2, 3}:
+                    raise ContinuationCanonicalJsonError("workspace index stage is invalid")
+                logical_keys.append((path, stage))
+                sort_keys.append((_workspace_path_sort_key(path), stage))
+            elif component == "tracked_dirty":
+                path = register_path(entry["path"], label=f"{component}[{index}].path")
+                for prefix in ("staged", "unstaged"):
+                    state = entry[f"{prefix}_state"]
+                    digest = entry[f"{prefix}_digest"]
+                    if not isinstance(state, str) or state not in {"present", "absent"}:
+                        raise ContinuationCanonicalJsonError(
+                            f"workspace tracked {prefix}_state is invalid"
+                        )
+                    if state == "present":
+                        _require_digest(digest, label=f"{component}[{index}].{prefix}_digest")
+                        required_witnesses[(component, index, f"{prefix}_digest")] = digest
+                    elif digest is not None:
+                        raise ContinuationCanonicalJsonError(
+                            f"workspace tracked absent {prefix} state requires null digest"
+                        )
+                logical_keys.append(path)
+                sort_keys.append(_workspace_path_sort_key(path))
+            elif component == "untracked":
+                path = register_path(entry["path"], label=f"{component}[{index}].path")
+                kind = entry["kind"]
+                if not isinstance(kind, str):
+                    raise ContinuationCanonicalJsonError("workspace untracked kind is invalid")
+                if kind == "file":
+                    digest = _require_digest(
+                        entry["content_digest"], label=f"{component}[{index}].content_digest"
+                    )
+                    if entry["symlink_target"] is not None:
+                        raise ContinuationCanonicalJsonError(
+                            "workspace untracked file requires null symlink_target"
+                        )
+                    required_witnesses[(component, index, "content_digest")] = digest
+                elif kind == "symlink":
+                    if entry["content_digest"] is not None:
+                        raise ContinuationCanonicalJsonError(
+                            "workspace untracked symlink requires null content_digest"
+                        )
+                    target = entry["symlink_target"]
+                    if not isinstance(target, str) or not target or len(target) > 4096:
+                        raise ContinuationCanonicalJsonError(
+                            "workspace untracked symlink target is invalid"
+                        )
+                else:
+                    raise ContinuationCanonicalJsonError("workspace untracked kind is invalid")
+                logical_keys.append(path)
+                sort_keys.append(_workspace_path_sort_key(path))
+            elif component == "rename_copy":
+                kind = entry["kind"]
+                if not isinstance(kind, str) or kind not in {"rename", "copy"}:
+                    raise ContinuationCanonicalJsonError("workspace rename_copy kind is invalid")
+                source = register_path(entry["source"], label=f"{component}[{index}].source")
+                destination = register_path(
+                    entry["destination"], label=f"{component}[{index}].destination"
+                )
+                sort_keys.append(
+                    (_workspace_path_sort_key(source), _workspace_path_sort_key(destination), kind)
+                )
+                logical_keys.append((source, destination, kind))
+            elif component == "symlink":
+                path = register_path(entry["path"], label=f"{component}[{index}].path")
+                target = entry["target"]
+                if not isinstance(target, str) or not target or len(target) > 4096:
+                    raise ContinuationCanonicalJsonError("workspace symlink target is invalid")
+                logical_keys.append(path)
+                sort_keys.append(_workspace_path_sort_key(path))
+            elif component == "stat_only":
+                path = register_path(entry["path"], label=f"{component}[{index}].path")
+                logical_keys.append(path)
+                sort_keys.append(_workspace_path_sort_key(path))
+
+        if len(set(canonical_entries)) != len(canonical_entries):
+            raise ContinuationCanonicalJsonError(f"workspace component {component} contains duplicates")
+        if len(set(logical_keys)) != len(logical_keys):
+            raise ContinuationCanonicalJsonError(
+                f"workspace component {component} contains duplicate logical entries"
+            )
+        if sort_keys != sorted(sort_keys):
+            raise ContinuationCanonicalJsonError(
+                f"workspace component {component} is not in frozen canonical order"
+            )
+
+    return _workspace_detached_copy(record), required_witnesses
+
+
+def validate_workspace_components(
+    record: Mapping[str, Any],
+    *,
+    content_witnesses: Mapping[tuple[str, int, str], bytes],
+) -> dict[str, Any]:
+    """Validate typed workspace structure and all raw-byte content witnesses.
+
+    The result proves self-consistency of the supplied evidence only. Runtime
+    freshness, complete Git enumeration and concurrent-writer exclusion remain
+    separate outer-sampler obligations.
+    """
+
+    validated, required_witnesses = _validate_workspace_components_structure(record)
+    if not isinstance(content_witnesses, Mapping):
+        raise ContinuationCanonicalJsonError("workspace content_witnesses must be a mapping")
+    supplied_witness_keys = set(content_witnesses)
+    for key in supplied_witness_keys:
+        if (
+            not isinstance(key, tuple)
+            or len(key) != 3
+            or not isinstance(key[0], str)
+            or type(key[1]) is not int
+            or not isinstance(key[2], str)
+        ):
+            raise ContinuationCanonicalJsonError("workspace content witness key is invalid")
+    if supplied_witness_keys != set(required_witnesses):
+        raise ContinuationCanonicalJsonError(
+            "workspace content witnesses do not exactly cover present content digests"
+        )
+    for key, expected_digest in required_witnesses.items():
+        content = content_witnesses[key]
+        if not isinstance(content, bytes):
+            raise ContinuationCanonicalJsonError("workspace content witness must contain exact bytes")
+        if workspace_content_digest(content) != expected_digest:
+            raise ContinuationCanonicalJsonError("workspace content witness digest does not match")
+    return validated
+
+
+def workspace_component_digests(record: Mapping[str, Any]) -> dict[str, str]:
+    """Compute frozen component projections after structural validation only."""
+
+    validated, _ = _validate_workspace_components_structure(record)
+    result: dict[str, str] = {}
+    for component, domain in WORKSPACE_COMPONENT_DOMAINS.items():
+        projection = {
+            "schema_version": validated["schema_version"],
+            "snapshot_version": validated["snapshot_version"],
+            "entries": validated[component],
+        }
+        result[f"{component}_digest"] = canonical_domain_digest(domain, projection)
+    return result
+
+
+def workspace_fingerprint_digest(record: Mapping[str, Any]) -> str:
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("workspace fingerprint must be an object")
+    _require_exact_fields(record, WORKSPACE_FINGERPRINT_FIELDS, label="workspace fingerprint")
+    if record["schema_version"] != WORKSPACE_FINGERPRINT_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("workspace fingerprint schema_version is invalid")
+    if type(record["snapshot_version"]) is not int or record["snapshot_version"] != 1:
+        raise ContinuationCanonicalJsonError("workspace fingerprint snapshot_version must be 1")
+    head = record["head"]
+    if not isinstance(head, str) or _EXPECTED_HEAD_RE.fullmatch(head) is None:
+        raise ContinuationCanonicalJsonError("workspace fingerprint head is invalid")
+    for field in WORKSPACE_FINGERPRINT_DIGEST_FIELDS[3:]:
+        _require_digest(record[field], label=field)
+    _require_digest(record["fingerprint_digest"], label="fingerprint_digest")
+    _require_timestamp(record["sampled_at"], label="workspace fingerprint sampled_at")
+    return canonical_projection_digest(
+        WORKSPACE_FINGERPRINT_DOMAIN, record, WORKSPACE_FINGERPRINT_DIGEST_FIELDS
+    )
+
+
+def build_workspace_fingerprint(
+    record: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Build the typed fingerprint from an already sampled structural record.
+
+    This digest builder does not prove raw content witnesses or sampler freshness.
+    Call ``validate_workspace_components`` before using the result as evidence.
+    """
+
+    validated, _ = _validate_workspace_components_structure(record)
+    fingerprint: dict[str, Any] = {
+        "schema_version": WORKSPACE_FINGERPRINT_SCHEMA_VERSION,
+        "snapshot_version": validated["snapshot_version"],
+        "head": validated["head"],
+        **workspace_component_digests(validated),
+        "fingerprint_digest": "0" * 64,
+        "sampled_at": validated["sampled_at"],
+    }
+    fingerprint["fingerprint_digest"] = workspace_fingerprint_digest(fingerprint)
+    return fingerprint
+
+
+def validate_workspace_fingerprint(record: Mapping[str, Any]) -> dict[str, Any]:
+    calculated = workspace_fingerprint_digest(record)
+    if record["fingerprint_digest"] != calculated:
+        raise ContinuationCanonicalJsonError("workspace fingerprint digest does not match content")
+    return _workspace_detached_copy(record)
+
+
+def prepared_workspace_snapshot_digest(
+    record: Mapping[str, Any],
+) -> str:
+    """Compute the frozen prepared-workspace projection digest.
+
+    Raw content witness verification is intentionally separate so Closure golden
+    vectors can be recomputed from their typed record alone.
+    """
+
+    validated, _ = _validate_workspace_components_structure(record)
+    projection = {field: validated[field] for field in WORKSPACE_COMPONENTS_FIELDS if field != "sampled_at"}
+    return canonical_domain_digest(PREPARED_WORKSPACE_SNAPSHOT_DOMAIN, projection)
+
+
+def validate_prepared_workspace_binding(
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+    *,
+    content_witnesses: Mapping[tuple[str, int, str], bytes],
+) -> dict[str, Any]:
+    validated_package = validate_transaction_package(package)
+    validated_components = validate_workspace_components(
+        components, content_witnesses=content_witnesses
+    )
+    validated_fingerprint = validate_workspace_fingerprint(fingerprint)
+    expected_fingerprint = build_workspace_fingerprint(validated_components)
+    if canonical_json_bytes(validated_fingerprint) != canonical_json_bytes(expected_fingerprint):
+        raise ContinuationCanonicalJsonError(
+            "prepared workspace fingerprint does not match components"
+        )
+    if validated_package["expected_head"] != validated_components["head"]:
+        raise ContinuationCanonicalJsonError("prepared workspace head does not match package")
+    if validated_package["prepared_workspace_fingerprint"] != validated_fingerprint["fingerprint_digest"]:
+        raise ContinuationCanonicalJsonError(
+            "prepared workspace fingerprint digest does not match package"
+        )
+    snapshot_digest = prepared_workspace_snapshot_digest(validated_components)
+    if validated_package["prepared_workspace_snapshot_digest"] != snapshot_digest:
+        raise ContinuationCanonicalJsonError(
+            "prepared workspace snapshot digest does not match package"
+        )
+    return {
+        "components": validated_components,
+        "fingerprint": validated_fingerprint,
+        "snapshot_digest": snapshot_digest,
+    }
+
+
+def _validate_effect_journal_entry(entry: Any, *, index: int) -> dict[str, Any]:
+    if not isinstance(entry, Mapping):
+        raise ContinuationCanonicalJsonError(f"effect journal entry {index} must be an object")
+    _require_exact_fields(entry, EFFECT_JOURNAL_ENTRY_FIELDS, label=f"effect journal entry {index}")
+    _require_safe_identity(entry["effect_id"], label=f"effect journal entry {index} effect_id")
+    _require_digest(
+        entry["effect_contract_digest"],
+        label=f"effect journal entry {index} effect_contract_digest",
+    )
+    if not isinstance(entry["status"], str) or entry["status"] not in EFFECT_STATUSES:
+        raise ContinuationCanonicalJsonError(f"effect journal entry {index} status is invalid")
+    if entry["external_identity"] is not None:
+        _require_safe_identity(
+            entry["external_identity"], label=f"effect journal entry {index} external_identity"
+        )
+    if (
+        not isinstance(entry["responsibility"], str)
+        or entry["responsibility"] not in EFFECT_RESPONSIBILITIES
+    ):
+        raise ContinuationCanonicalJsonError(
+            f"effect journal entry {index} responsibility is invalid"
+        )
+    if type(entry["local_writer_live"]) is not bool:
+        raise ContinuationCanonicalJsonError(
+            f"effect journal entry {index} local_writer_live must be boolean"
+        )
+    if (
+        not isinstance(entry["terminality"], str)
+        or entry["terminality"] not in EFFECT_TERMINALITIES
+    ):
+        raise ContinuationCanonicalJsonError(
+            f"effect journal entry {index} terminality is invalid"
+        )
+    return _workspace_detached_copy(entry)
+
+
+def build_effect_journal_projection(
+    journal_revision: int,
+    entries: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    _require_non_negative_integer(journal_revision, label="effect journal revision")
+    copied: list[dict[str, Any]] = []
+    for index, entry in enumerate(entries):
+        if index >= 256:
+            raise ContinuationCanonicalJsonError("effect journal exceeds 256 entries")
+        copied.append(_validate_effect_journal_entry(entry, index=index))
+    copied.sort(key=lambda entry: entry["effect_id"])
+    ids = [entry["effect_id"] for entry in copied]
+    if len(set(ids)) != len(ids):
+        raise ContinuationCanonicalJsonError("effect journal effect_id values must be unique")
+    return {
+        "schema_version": EFFECT_JOURNAL_SCHEMA_VERSION,
+        "journal_revision": journal_revision,
+        "entries": copied,
+    }
+
+
+def validate_effect_journal_projection(record: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("effect journal projection must be an object")
+    _require_exact_fields(record, EFFECT_JOURNAL_FIELDS, label="effect journal projection")
+    if record["schema_version"] != EFFECT_JOURNAL_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("effect journal projection schema_version is invalid")
+    _require_non_negative_integer(record["journal_revision"], label="effect journal revision")
+    entries = record["entries"]
+    if not isinstance(entries, list) or len(entries) > 256:
+        raise ContinuationCanonicalJsonError("effect journal entries must be an array of at most 256 items")
+    validated = [_validate_effect_journal_entry(entry, index=index) for index, entry in enumerate(entries)]
+    ids = [entry["effect_id"] for entry in validated]
+    if len(set(ids)) != len(ids):
+        raise ContinuationCanonicalJsonError("effect journal effect_id values must be unique")
+    if ids != sorted(ids):
+        raise ContinuationCanonicalJsonError("effect journal entries are not in frozen effect_id order")
+    return {
+        "schema_version": EFFECT_JOURNAL_SCHEMA_VERSION,
+        "journal_revision": record["journal_revision"],
+        "entries": validated,
+    }
+
+
+def effect_journal_digest(record: Mapping[str, Any]) -> str:
+    validated = validate_effect_journal_projection(record)
+    return canonical_domain_digest(EFFECT_JOURNAL_DOMAIN, validated)
+
+
+def effect_contract_digest(record: Mapping[str, Any]) -> str:
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("effect contract must be an object")
+    _require_exact_fields(record, EFFECT_CONTRACT_FIELDS, label="effect contract")
+    if record["schema_version"] != EFFECT_CONTRACT_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("effect contract schema_version is invalid")
+    _require_safe_identity(record["effect_contract_id"], label="effect_contract_id")
+    _require_safe_identity(record["effect_kind"], label="effect_kind")
+    states = record["allowed_proposed_states"]
+    if not isinstance(states, list):
+        raise ContinuationCanonicalJsonError("effect contract allowed_proposed_states must be an array")
+    if any(
+        not isinstance(state, str) or state not in {"waiting_external", "reconciling"}
+        for state in states
+    ):
+        raise ContinuationCanonicalJsonError("effect contract allowed_proposed_states is invalid")
+    if len(set(states)) != len(states):
+        raise ContinuationCanonicalJsonError("effect contract allowed_proposed_states must be unique")
+    if type(record["requires_external_identity"]) is not bool:
+        raise ContinuationCanonicalJsonError("effect contract requires_external_identity must be boolean")
+    _require_digest(record["contract_digest"], label="effect contract contract_digest")
+    return canonical_excluding_digest(EFFECT_CONTRACT_DOMAIN, record, ("contract_digest",))
+
+
+def validate_effect_contract(record: Mapping[str, Any]) -> dict[str, Any]:
+    calculated = effect_contract_digest(record)
+    if record["contract_digest"] != calculated:
+        raise ContinuationCanonicalJsonError("effect contract digest does not match content")
+    return _workspace_detached_copy(record)
+
+
+def effect_snapshot_digest(record: Mapping[str, Any]) -> str:
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("effect snapshot must be an object")
+    _require_exact_fields(record, EFFECT_SNAPSHOT_FIELDS, label="effect snapshot")
+    if record["schema_version"] != EFFECT_SNAPSHOT_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("effect snapshot schema_version is invalid")
+    _require_non_negative_integer(record["effect_journal_revision"], label="effect journal revision")
+    _require_digest(record["effect_journal_digest"], label="effect_journal_digest")
+    entry_count = _require_non_negative_integer(
+        record["effect_journal_entry_count"], label="effect_journal_entry_count"
+    )
+    if entry_count > 256:
+        raise ContinuationCanonicalJsonError("effect_journal_entry_count exceeds 256")
+    unresolved_count = _require_non_negative_integer(
+        record["unresolved_effect_count"], label="unresolved_effect_count"
+    )
+    if unresolved_count > 1:
+        raise ContinuationCanonicalJsonError("Protocol v2 supports at most one unresolved effect")
+    covered = record["covered_effect_ids"]
+    if not isinstance(covered, list) or len(covered) > 1:
+        raise ContinuationCanonicalJsonError("covered_effect_ids must contain at most one item")
+    for effect_id in covered:
+        _require_safe_identity(effect_id, label="covered_effect_id")
+    if len(set(covered)) != len(covered):
+        raise ContinuationCanonicalJsonError("covered_effect_ids must be unique")
+    if record["effect_id"] is not None:
+        _require_safe_identity(record["effect_id"], label="effect_id")
+    if record["effect_contract_digest"] is not None:
+        _require_digest(record["effect_contract_digest"], label="effect_contract_digest")
+    if record["external_identity"] is not None:
+        _require_safe_identity(record["external_identity"], label="external_identity")
+    if not isinstance(record["status"], str) or record["status"] not in EFFECT_STATUSES:
+        raise ContinuationCanonicalJsonError("effect snapshot status is invalid")
+    if (
+        not isinstance(record["responsibility"], str)
+        or record["responsibility"] not in EFFECT_RESPONSIBILITIES
+    ):
+        raise ContinuationCanonicalJsonError("effect snapshot responsibility is invalid")
+    if type(record["local_writer_live"]) is not bool:
+        raise ContinuationCanonicalJsonError("effect snapshot local_writer_live must be boolean")
+    if (
+        not isinstance(record["terminality"], str)
+        or record["terminality"] not in EFFECT_TERMINALITIES
+    ):
+        raise ContinuationCanonicalJsonError("effect snapshot terminality is invalid")
+    _require_digest(record["snapshot_digest"], label="snapshot_digest")
+    _require_timestamp(record["sampled_at"], label="effect snapshot sampled_at")
+    if unresolved_count == 0:
+        expected_empty = (
+            not covered
+            and record["effect_id"] is None
+            and record["effect_contract_digest"] is None
+            and record["status"] == "none"
+            and record["external_identity"] is None
+            and record["responsibility"] == "none"
+            and record["local_writer_live"] is False
+            and record["terminality"] == "none"
+        )
+        if not expected_empty:
+            raise ContinuationCanonicalJsonError("zero-unresolved effect snapshot summary is invalid")
+    else:
+        if (
+            len(covered) != 1
+            or record["effect_id"] is None
+            or record["effect_contract_digest"] is None
+            or record["status"] == "none"
+            or record["responsibility"] == "none"
+            or record["terminality"] in {"none", "terminal"}
+        ):
+            raise ContinuationCanonicalJsonError("single-unresolved effect snapshot summary is invalid")
+    return canonical_excluding_digest(
+        EFFECT_SNAPSHOT_DOMAIN, record, ("snapshot_digest", "sampled_at")
+    )
+
+
+def build_effect_snapshot(
+    journal_projection: Mapping[str, Any],
+    *,
+    sampled_at: str,
+) -> dict[str, Any]:
+    journal = validate_effect_journal_projection(journal_projection)
+    _require_timestamp(sampled_at, label="effect snapshot sampled_at")
+    unresolved = [
+        entry
+        for entry in journal["entries"]
+        if entry["status"] != "none" and entry["terminality"] != "terminal"
+    ]
+    if len(unresolved) > 1:
+        raise ContinuationCanonicalJsonError("Protocol v2 supports at most one unresolved effect")
+    if unresolved:
+        sole = unresolved[0]
+        summary = {field: sole[field] for field in EFFECT_JOURNAL_ENTRY_FIELDS}
+        covered = [sole["effect_id"]]
+    else:
+        summary = {
+            "effect_id": None,
+            "effect_contract_digest": None,
+            "status": "none",
+            "external_identity": None,
+            "responsibility": "none",
+            "local_writer_live": False,
+            "terminality": "none",
+        }
+        covered = []
+    snapshot: dict[str, Any] = {
+        "schema_version": EFFECT_SNAPSHOT_SCHEMA_VERSION,
+        "effect_journal_revision": journal["journal_revision"],
+        "effect_journal_digest": effect_journal_digest(journal),
+        "effect_journal_entry_count": len(journal["entries"]),
+        "unresolved_effect_count": len(unresolved),
+        "covered_effect_ids": covered,
+        **summary,
+        "snapshot_digest": "0" * 64,
+        "sampled_at": sampled_at,
+    }
+    snapshot["snapshot_digest"] = effect_snapshot_digest(snapshot)
+    return snapshot
+
+
+def validate_effect_snapshot(
+    record: Mapping[str, Any],
+    *,
+    journal_projection: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate snapshot shape/digest and complete-journal coverage only.
+
+    A successful return is not Effect Gate authorization.  In particular the
+    wire schema can represent ``unknown`` semantic values; the later Gate must
+    reject those unless a frozen contract explicitly proves the required fact.
+    """
+
+    calculated_snapshot_digest = effect_snapshot_digest(record)
+    if record["snapshot_digest"] != calculated_snapshot_digest:
+        raise ContinuationCanonicalJsonError("effect snapshot digest does not match content")
+    journal = validate_effect_journal_projection(journal_projection)
+    if record["effect_journal_revision"] != journal["journal_revision"]:
+        raise ContinuationCanonicalJsonError("effect snapshot journal revision does not match")
+    if record["effect_journal_digest"] != effect_journal_digest(journal):
+        raise ContinuationCanonicalJsonError("effect snapshot journal digest does not match")
+    if record["effect_journal_entry_count"] != len(journal["entries"]):
+        raise ContinuationCanonicalJsonError("effect snapshot journal entry count does not match")
+    unresolved = [
+        entry
+        for entry in journal["entries"]
+        if entry["status"] != "none" and entry["terminality"] != "terminal"
+    ]
+    if len(unresolved) > 1:
+        raise ContinuationCanonicalJsonError("Protocol v2 supports at most one unresolved effect")
+    if record["unresolved_effect_count"] != len(unresolved):
+        raise ContinuationCanonicalJsonError("effect snapshot unresolved effect count does not match")
+    expected_ids = [entry["effect_id"] for entry in unresolved]
+    if record["covered_effect_ids"] != expected_ids:
+        raise ContinuationCanonicalJsonError("effect snapshot covered_effect_ids do not match")
+    expected = build_effect_snapshot(journal, sampled_at=record["sampled_at"])
+    summary_fields = EFFECT_JOURNAL_ENTRY_FIELDS
+    for field in summary_fields:
+        if record[field] != expected[field]:
+            raise ContinuationCanonicalJsonError(
+                f"effect snapshot {field} does not match complete journal coverage"
+            )
+    return _workspace_detached_copy(record)
 
 
 def canonical_projection(record: Mapping[str, Any], fields: Iterable[str]) -> dict[str, Any]:
@@ -1277,6 +2206,335 @@ def lookup_authority_record_digest(record: Mapping[str, Any]) -> str:
     )
 
 
+def guard_proposal_cancellation_digest(record: Mapping[str, Any]) -> str:
+    """Return the frozen digest for one immutable guard-cancellation audit."""
+
+    return canonical_projection_digest(
+        GUARD_PROPOSAL_CANCELLATION_DOMAIN,
+        record,
+        GUARD_PROPOSAL_CANCELLATION_DIGEST_FIELDS,
+    )
+
+
+def _validate_guard_cancellation_pointer(
+    pointer: Any,
+    *,
+    label: str,
+) -> dict[str, str] | None:
+    if pointer is None:
+        return None
+    if not isinstance(pointer, Mapping):
+        raise ContinuationCanonicalJsonError(f"{label} must be an object or null")
+    _require_exact_fields(pointer, ("record_locator", "record_digest"), label=label)
+    _require_safe_locator(pointer["record_locator"], label=f"{label} record_locator")
+    _require_digest(pointer["record_digest"], label=f"{label} record_digest")
+    return {
+        "record_locator": str(pointer["record_locator"]),
+        "record_digest": str(pointer["record_digest"]),
+    }
+
+
+def guard_proposal_cancellation_source_authority_digest(
+    record: Mapping[str, Any],
+) -> str:
+    """Reconstruct the exact publishing lookup-authority digest bound by an audit."""
+
+    source_projection = {
+        "schema_version": LOOKUP_AUTHORITY_SCHEMA_VERSION,
+        "task_instance_id": record["task_instance_id"],
+        "authority_epoch": record["authority_epoch"],
+        "authority_revision": record["source_authority_revision"],
+        "record_revision": record["source_record_revision"],
+        "state": "publishing",
+        "pending": record["pending"],
+        "last_guard_cancellation": record["previous_cancellation"],
+    }
+    return lookup_authority_record_digest(source_projection)
+
+
+def guard_proposal_cancellation_locator(record: Mapping[str, Any]) -> str:
+    """Return the frozen runtime-relative locator for one cancellation audit."""
+
+    return (
+        f"transactions/{record['operation_id']}/guard-cancellations/"
+        f"{record['source_authority_digest']}.json"
+    )
+
+
+def validate_guard_proposal_cancellation(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate one immutable Protocol §6.1.1 cancellation audit and source binding."""
+
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("guard cancellation audit must be an object")
+    _require_exact_fields(
+        record,
+        GUARD_PROPOSAL_CANCELLATION_RECORD_FIELDS,
+        label="guard cancellation audit",
+    )
+    if record["schema_version"] != GUARD_PROPOSAL_CANCELLATION_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("guard cancellation schema_version is invalid")
+    _require_safe_identity(record["task_instance_id"], label="task_instance_id")
+    _require_safe_identity(record["operation_id"], label="operation_id")
+    authority_epoch = _require_non_negative_integer(
+        record["authority_epoch"], label="authority_epoch"
+    )
+    source_authority_revision = _require_non_negative_integer(
+        record["source_authority_revision"], label="source_authority_revision"
+    )
+    source_record_revision = _require_non_negative_integer(
+        record["source_record_revision"], label="source_record_revision"
+    )
+    if authority_epoch < 1:
+        raise ContinuationCanonicalJsonError("guard cancellation authority_epoch must be at least 1")
+    if source_authority_revision < 1:
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation source_authority_revision must be at least 1"
+        )
+    if source_record_revision < 2:
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation source_record_revision must be at least 2"
+        )
+    _require_digest(record["source_authority_digest"], label="source_authority_digest")
+    pending = _validate_lookup_pending(record["pending"])
+    if pending["namespace"] != "guard" or pending["action"] != "update":
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation requires guard/update lookup pending"
+        )
+    if pending["record_locator"] != TRANSACTION_GUARD_LOCATOR:
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation pending record_locator must be transaction-guard.json"
+        )
+    expected_guard = validate_transaction_guard(record["expected_guard"])
+    if not (
+        pending["operation_id"]
+        == record["operation_id"]
+        == expected_guard["operation_id"]
+    ):
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation operation identity is inconsistent"
+        )
+    if pending["expected_record_digest"] != expected_guard["guard_digest"]:
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation expected digest does not match predecessor guard"
+        )
+    expected_staged_locator = (
+        f"transactions/{record['operation_id']}/guard-history/"
+        f"{expected_guard['guard_revision'] + 1}/{pending['new_record_digest']}.json"
+    )
+    if pending["staged_record_locator"] != expected_staged_locator:
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation staged proposal locator is inconsistent"
+        )
+    if record["reason"] not in GUARD_PROPOSAL_CANCELLATION_REASONS:
+        raise ContinuationCanonicalJsonError("guard cancellation reason is invalid")
+    previous_cancellation = _validate_guard_cancellation_pointer(
+        record["previous_cancellation"], label="previous_cancellation"
+    )
+    _require_timestamp(record["published_at"], label="guard cancellation published_at")
+    _require_digest(record["cancellation_digest"], label="cancellation_digest")
+
+    validated = dict(record)
+    validated["pending"] = pending
+    validated["expected_guard"] = expected_guard
+    validated["previous_cancellation"] = previous_cancellation
+    if guard_proposal_cancellation_digest(validated) != validated["cancellation_digest"]:
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation digest does not match content"
+        )
+    if (
+        guard_proposal_cancellation_source_authority_digest(validated)
+        != validated["source_authority_digest"]
+    ):
+        raise ContinuationCanonicalJsonError(
+            "guard cancellation source authority digest does not match reconstructed publishing record"
+        )
+    return validated
+
+
+def verify_lookup_guard_cancellation_chain(
+    runtime_root: Path,
+    authority: Mapping[str, Any],
+) -> tuple[dict[str, Any], ...]:
+    """Verify the consumed guard-cancellation chain from the live authority head.
+
+    The Protocol v2 authority pointer is the only traversal root.  The reader
+    never enumerates cancellation directories and never treats a missing,
+    unreadable or over-budget audit as proof of absence.  Those storage and
+    completeness failures remain distinct from proven canonical or lineage
+    corruption so callers can preserve the frozen lookup-incomplete contract.
+    """
+
+    current = validate_lookup_authority(authority)
+    pointer = _validate_guard_cancellation_pointer(
+        current["last_guard_cancellation"],
+        label="last_guard_cancellation",
+    )
+    if pointer is None:
+        return ()
+
+    runtime_root = Path(runtime_root)
+    records: list[dict[str, Any]] = []
+    seen_locators: set[str] = set()
+    seen_digests: set[str] = set()
+    seen_source_digests: set[str] = set()
+    total_bytes = 0
+    previous_epoch: int | None = None
+    previous_authority_revision: int | None = None
+    previous_record_revision: int | None = None
+
+    while pointer is not None:
+        if len(records) >= GUARD_CANCELLATION_CHAIN_MAX_DEPTH:
+            raise ContinuationLookupIncomplete(
+                "guard cancellation chain exceeds the bounded traversal depth"
+            )
+        locator = pointer["record_locator"]
+        pointer_digest = pointer["record_digest"]
+        if locator in seen_locators or pointer_digest in seen_digests:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation chain contains a repeated pointer"
+            )
+        seen_locators.add(locator)
+        seen_digests.add(pointer_digest)
+
+        try:
+            path = _resolve_runtime_locator(runtime_root, locator)
+        except ContinuationRequestInvalid as exc:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation pointer locator cannot be resolved safely"
+            ) from exc
+
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError as exc:
+            raise ContinuationLookupIncomplete(
+                "guard cancellation audit is missing",
+                path=path,
+            ) from exc
+        except OSError as exc:
+            raise ContinuationLookupIncomplete(
+                "guard cancellation audit cannot be inspected",
+                path=path,
+            ) from exc
+        if size > GUARD_CANCELLATION_RECORD_MAX_BYTES:
+            raise ContinuationLookupIncomplete(
+                "guard cancellation audit exceeds the bounded record budget",
+                path=path,
+            )
+        try:
+            content = path.read_bytes()
+        except OSError as exc:
+            raise ContinuationLookupIncomplete(
+                "guard cancellation audit cannot be read",
+                path=path,
+            ) from exc
+        if len(content) > GUARD_CANCELLATION_RECORD_MAX_BYTES:
+            raise ContinuationLookupIncomplete(
+                "guard cancellation audit exceeds the bounded record budget",
+                path=path,
+            )
+        total_bytes += len(content)
+        if total_bytes > GUARD_CANCELLATION_CHAIN_MAX_BYTES:
+            raise ContinuationLookupIncomplete(
+                "guard cancellation chain exceeds the bounded aggregate budget",
+                path=path,
+            )
+
+        record, _ = _decode_canonical_record(path, content)
+        validated = validate_guard_proposal_cancellation(record)
+        if pointer_digest != validated["cancellation_digest"]:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation pointer digest does not match the audit"
+            )
+        if locator != guard_proposal_cancellation_locator(validated):
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation pointer locator does not match the audit source"
+            )
+        if validated["task_instance_id"] != current["task_instance_id"]:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation task instance does not match lookup authority"
+            )
+
+        source_digest = validated["source_authority_digest"]
+        if source_digest in seen_source_digests:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation chain repeats a source authority"
+            )
+        seen_source_digests.add(source_digest)
+
+        epoch = validated["authority_epoch"]
+        authority_revision = validated["source_authority_revision"]
+        record_revision = validated["source_record_revision"]
+        if epoch > current["authority_epoch"]:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation chain contains a future authority epoch"
+            )
+        if authority_revision > current["authority_revision"]:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation chain contains a future authority revision"
+            )
+        if record_revision >= current["record_revision"]:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation chain contains a non-historical record revision"
+            )
+        if not records:
+            epoch_delta = current["authority_epoch"] - epoch
+            authority_delta = current["authority_revision"] - authority_revision
+            if current["state"] == "clean":
+                expected_record_delta = 1 + epoch_delta + (2 * authority_delta)
+            elif current["state"] == "publishing":
+                if authority_delta < 1:
+                    raise ContinuationCanonicalJsonError(
+                        "publishing lookup authority is not reachable after the cancellation head"
+                    )
+                expected_record_delta = epoch_delta + (2 * authority_delta)
+            else:
+                expected_record_delta = None
+            if (
+                expected_record_delta is not None
+                and current["record_revision"] - record_revision != expected_record_delta
+            ):
+                raise ContinuationCanonicalJsonError(
+                    "lookup authority revisions are not reachable from the cancellation head"
+                )
+        if previous_epoch is not None and epoch > previous_epoch:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation authority epochs advance while walking history"
+            )
+        if (
+            previous_authority_revision is not None
+            and authority_revision >= previous_authority_revision
+        ):
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation authority revisions do not move backward"
+            )
+        if previous_record_revision is not None and record_revision >= previous_record_revision:
+            raise ContinuationCanonicalJsonError(
+                "guard cancellation record revisions do not move backward"
+            )
+        if (
+            previous_epoch is not None
+            and previous_authority_revision is not None
+            and previous_record_revision is not None
+        ):
+            epoch_delta = previous_epoch - epoch
+            authority_delta = previous_authority_revision - authority_revision
+            if authority_delta < 1 or (
+                previous_record_revision - record_revision
+                != epoch_delta + (2 * authority_delta)
+            ):
+                raise ContinuationCanonicalJsonError(
+                    "guard cancellation source revisions are not reachable across authority history"
+                )
+
+        records.append(validated)
+        previous_epoch = epoch
+        previous_authority_revision = authority_revision
+        previous_record_revision = record_revision
+        pointer = validated["previous_cancellation"]
+
+    return tuple(records)
+
+
 def _validate_lookup_pending(pending: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(pending, Mapping):
         raise ContinuationCanonicalJsonError("lookup-authority pending must be an object")
@@ -1748,6 +3006,7 @@ def initialize_lookup_authority_record(
         or authority["record_revision"] != 1
         or authority["state"] != "clean"
         or authority["pending"] is not None
+        or authority["last_guard_cancellation"] is not None
     ):
         raise ContinuationCanonicalJsonError(
             "lookup-authority initialization requires clean epoch-1 revision-0/record-1"
@@ -1856,6 +3115,7 @@ def persist_lookup_authority_cas(
             raise ContinuationCanonicalJsonError(
                 "lookup-authority publish CAS counters are invalid"
             )
+        verify_lookup_guard_cancellation_chain(runtime_root, before)
     elif before["state"] == "publishing" and after["state"] == "clean":
         if (
             after["authority_revision"] != before["authority_revision"]
@@ -1865,6 +3125,7 @@ def persist_lookup_authority_cas(
             raise ContinuationCanonicalJsonError(
                 "lookup-authority completion CAS counters are invalid"
             )
+        verify_lookup_guard_cancellation_chain(runtime_root, before)
     else:
         raise ContinuationCanonicalJsonError(
             "lookup-authority CAS transition is not permitted"
@@ -2127,6 +3388,7 @@ def _verify_initial_guard_publication_snapshot(
         raise ContinuationCanonicalJsonError(
             "initial guard publication snapshot requires clean lookup authority"
         )
+    verify_lookup_guard_cancellation_chain(runtime_root, authority)
 
     guard_bytes = canonical_json_bytes(guard)
     proposal_path = _resolve_runtime_locator(
@@ -2164,13 +3426,20 @@ def verify_transaction_targets_all_before(
 
     package = validate_transaction_package(package)
     verified: list[str] = []
+    drift_path: Path | None = None
     for target in package["targets"]:
         logical_target = str(target["logical_target"])
         live_path = _resolve_runtime_locator(Path(runtime_root), logical_target)
         if target["before_state"] == "absent":
-            if live_path.exists():
-                raise ContinuationCasConflict(live_path)
-            verified.append(logical_target)
+            try:
+                live_path.stat()
+            except FileNotFoundError:
+                verified.append(logical_target)
+            except OSError as exc:
+                raise ContinuationCasConflict(live_path) from exc
+            else:
+                if drift_path is None:
+                    drift_path = live_path
             continue
 
         blob_locator = target["before_blob_locator"]
@@ -2188,12 +3457,20 @@ def verify_transaction_targets_all_before(
             raise ContinuationCasConflict(blob_path)
         try:
             current_bytes = live_path.read_bytes()
+        except FileNotFoundError:
+            if drift_path is None:
+                drift_path = live_path
+            continue
         except OSError as exc:
             raise ContinuationCasConflict(live_path) from exc
         if current_bytes != expected_bytes:
-            raise ContinuationCasConflict(live_path)
-        verified.append(logical_target)
+            if drift_path is None:
+                drift_path = live_path
+        else:
+            verified.append(logical_target)
 
+    if drift_path is not None:
+        raise ContinuationTargetBeforeImageDrift(drift_path)
     return tuple(verified)
 
 
@@ -2227,6 +3504,11 @@ def persist_initial_guard_pending_after_fresh_gates(
         )
     guard = _validate_initial_guard_package_binding(package, guard)
     authority = validate_lookup_authority(authority)
+    if authority["state"] != "clean" or authority["pending"] is not None:
+        raise ContinuationCanonicalJsonError(
+            "initial guard pending persistence requires clean lookup authority"
+        )
+    verify_lookup_guard_cancellation_chain(runtime_root, authority)
     successor = validate_lookup_authority(publishing_authority)
     expected_successor = build_initial_guard_lookup_pending(
         authority,
@@ -2256,7 +3538,13 @@ def persist_initial_guard_pending_after_fresh_gates(
     )
     _require_exact_artifact_bytes(proposal_path, canonical_json_bytes(guard))
     live_path = _resolve_runtime_locator(Path(runtime_root), live_guard_locator)
-    if live_path.exists():
+    try:
+        live_path.stat()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise ContinuationCasConflict(live_path) from exc
+    else:
         raise ContinuationCasConflict(live_path)
     verify_transaction_targets_all_before(runtime_root, operation_root, package)
     return persist_lookup_authority_cas(
@@ -2299,6 +3587,10 @@ def resume_initial_guard_lookup_publication(
         guard,
         live_guard_locator=live_guard_locator,
     )
+    # Branch 2 consumes an already-durable publishing authority.  A non-null
+    # cancellation head is part of that authority's identity and must be
+    # proven complete before either response-loss replay or live-guard write.
+    verify_lookup_guard_cancellation_chain(runtime_root, authority)
     publication_path = _resolve_runtime_locator(
         Path(operation_root),
         package["guard_publication_locator"],
@@ -2950,6 +4242,7 @@ __all__ = [
     "CONTROL_V2_RECORD_FIELDS",
     "ContinuationCanonicalJsonError",
     "ContinuationCasConflict",
+    "ContinuationLookupIncomplete",
     "ContinuationIdempotencyConflict",
     "ContinuationImmutableConflict",
     "ContinuationRequestInvalid",
@@ -2978,6 +4271,16 @@ __all__ = [
     "MIGRATION_RECORD_DOMAIN",
     "MIGRATION_RECORD_FIELDS",
     "WORKSPACE_CONTENT_DOMAIN",
+    "WORKSPACE_COMPONENTS_SCHEMA_VERSION",
+    "WORKSPACE_FINGERPRINT_SCHEMA_VERSION",
+    "WORKSPACE_FINGERPRINT_DOMAIN",
+    "PREPARED_WORKSPACE_SNAPSHOT_DOMAIN",
+    "EFFECT_JOURNAL_SCHEMA_VERSION",
+    "EFFECT_JOURNAL_DOMAIN",
+    "EFFECT_SNAPSHOT_SCHEMA_VERSION",
+    "EFFECT_SNAPSHOT_DOMAIN",
+    "EFFECT_CONTRACT_SCHEMA_VERSION",
+    "EFFECT_CONTRACT_DOMAIN",
     "REQUEST_PAYLOAD_FIELDS",
     "TERMINAL_RECEIPT_DOMAIN",
     "TRANSACTION_GUARD_DOMAIN",
@@ -3006,6 +4309,9 @@ __all__ = [
     "control_v2_record_digest",
     "finalize_scope_id",
     "guard_publication_digest",
+    "guard_proposal_cancellation_digest",
+    "guard_proposal_cancellation_locator",
+    "guard_proposal_cancellation_source_authority_digest",
     "guard_history_locator",
     "initial_guard_publication_digest",
     "migration_record_digest",
@@ -3032,9 +4338,26 @@ __all__ = [
     "validate_candidate_publication_lineage",
     "validate_caller_request_envelope",
     "validate_guard_publication_progress_record",
+    "validate_guard_proposal_cancellation",
     "validate_initial_guard_publication",
     "validate_lookup_authority",
     "validate_transaction_guard",
     "verify_transaction_targets_all_before",
+    "verify_lookup_guard_cancellation_chain",
     "workspace_content_digest",
+    "validate_workspace_components",
+    "workspace_component_digests",
+    "workspace_fingerprint_digest",
+    "build_workspace_fingerprint",
+    "validate_workspace_fingerprint",
+    "prepared_workspace_snapshot_digest",
+    "validate_prepared_workspace_binding",
+    "build_effect_journal_projection",
+    "validate_effect_journal_projection",
+    "effect_journal_digest",
+    "effect_contract_digest",
+    "validate_effect_contract",
+    "effect_snapshot_digest",
+    "build_effect_snapshot",
+    "validate_effect_snapshot",
 ]
