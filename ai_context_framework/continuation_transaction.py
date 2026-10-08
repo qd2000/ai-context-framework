@@ -144,6 +144,7 @@ CANDIDATE_MARKER_DOMAIN = "acf.finalize.candidate-marker.v1"
 TRANSACTION_PACKAGE_DOMAIN = "acf.finalize.package.v1"
 TRANSACTION_GUARD_DOMAIN = "acf.finalize.guard.v1"
 TERMINAL_RECEIPT_DOMAIN = "acf.finalize.receipt.v1"
+CANONICAL_RESULT_DOMAIN = "acf.finalize.result.v1"
 CONTROL_V2_RECORD_DOMAIN = "acf.finalize.control-v2.v1"
 CONFIG_V2_RECORD_DOMAIN = "acf.finalize.config-v2.v1"
 MIGRATION_RECORD_DOMAIN = "acf.finalize.migration.v1"
@@ -472,6 +473,69 @@ TRANSACTION_TARGET_LAYOUT = (
     ("lease.json", frozenset({"delete_after"})),
 )
 TRANSACTION_DURABILITY_LEVELS = frozenset({"E", "P", "R", "L"})
+TERMINAL_RECEIPT_SCHEMA_VERSION = "acf.continuation.terminal-receipt.v1"
+TERMINAL_RECEIPT_RECORD_FIELDS = (
+    "schema_version",
+    "operation_id",
+    "finalize_scope_id",
+    "task_instance_id",
+    "client_request_id",
+    "request_digest",
+    "lease_id",
+    "generation",
+    "transaction_epoch",
+    "terminal_outcome",
+    "business_committed",
+    "domain_outcome",
+    "original_plan_digest",
+    "effective_plan_kind",
+    "effective_plan_digest",
+    "resolution_id",
+    "resolution_authority_digest",
+    "canonical_result_digest",
+    "cleanup_intent_digest",
+    "receipt_digest",
+    "published_at",
+    "resolution_package_digest",
+    "effective_resolution_authority_digest",
+    "resolution_reauthorization_digests",
+    "initial_guard_cancellation",
+)
+TERMINAL_RECEIPT_RESULT_FIELDS = (
+    "schema_version",
+    "operation_id",
+    "finalize_scope_id",
+    "task_instance_id",
+    "client_request_id",
+    "request_digest",
+    "lease_id",
+    "generation",
+    "transaction_epoch",
+    "terminal_outcome",
+    "business_committed",
+    "domain_outcome",
+    "original_plan_digest",
+    "effective_plan_kind",
+    "effective_plan_digest",
+    "resolution_id",
+    "resolution_authority_digest",
+    "cleanup_intent_digest",
+    "resolution_package_digest",
+    "effective_resolution_authority_digest",
+    "resolution_reauthorization_digests",
+    "initial_guard_cancellation",
+)
+TERMINAL_RECEIPT_COMMITTED_OUTCOMES = frozenset(
+    {"released_to_running_handoff", "released_to_reconciling"}
+)
+TERMINAL_RECEIPT_ABORTED_OUTCOMES = frozenset(
+    {
+        "owner_authorized_abort",
+        "abandoned_before_guard",
+        "resolution_restored_original_before",
+        "externally_cancelled_guard_publication",
+    }
+)
 CONTROL_V2_RECORD_FIELDS = (
     "schema_version",
     "protocol_version",
@@ -2812,10 +2876,10 @@ def _validate_lookup_pending(pending: Mapping[str, Any]) -> dict[str, Any]:
     _require_exact_fields(pending, LOOKUP_PENDING_FIELDS, label="lookup-authority pending")
     _require_safe_identity(pending["operation_id"], label="lookup pending operation_id")
     namespace = pending["namespace"]
-    if namespace not in {"candidate", "guard", "receipt"}:
+    if not isinstance(namespace, str) or namespace not in {"candidate", "guard", "receipt"}:
         raise ContinuationCanonicalJsonError("lookup pending namespace is invalid")
     action = pending["action"]
-    if action not in {"create", "update", "delete"}:
+    if not isinstance(action, str) or action not in {"create", "update", "delete"}:
         raise ContinuationCanonicalJsonError("lookup pending action is invalid")
     _require_safe_locator(pending["record_locator"], label="lookup pending record_locator")
     expected = pending["expected_record_digest"]
@@ -2858,7 +2922,7 @@ def validate_lookup_authority(record: Mapping[str, Any]) -> dict[str, Any]:
     if record_revision < 1:
         raise ContinuationCanonicalJsonError("record_revision must be at least 1")
     state = record["state"]
-    if state not in {"clean", "publishing", "needs_review"}:
+    if not isinstance(state, str) or state not in {"clean", "publishing", "needs_review"}:
         raise ContinuationCanonicalJsonError("lookup authority state is invalid")
     pending = record["pending"]
     if state == "clean":
@@ -3682,16 +3746,17 @@ def read_initial_guard_recovery_snapshot(
         validate_transaction_guard,
     )
 
-    terminal_receipt_locator = f"receipts/{package['operation_id']}.json"
-    receipt_path = _resolve_runtime_locator(runtime_root, terminal_receipt_locator)
-    try:
-        receipt_path.read_bytes()
-    except FileNotFoundError:
-        receipt_observation = "verified_absent"
-    except OSError:
-        receipt_observation = "unknown"
-    else:
-        receipt_observation = "present"
+    terminal_locator = terminal_receipt_locator(package["operation_id"])
+    receipt_path = _resolve_runtime_locator(runtime_root, terminal_locator)
+    receipt_observation, terminal_receipt = _observe_optional_canonical_record(
+        receipt_path,
+        validate_terminal_receipt,
+    )
+    if terminal_receipt is not None:
+        try:
+            validate_terminal_receipt_package_binding(terminal_receipt, package)
+        except ContinuationCanonicalJsonError:
+            receipt_observation = "unknown"
 
     return InitialGuardRecoverySnapshot(
         package=package,
@@ -3703,7 +3768,7 @@ def read_initial_guard_recovery_snapshot(
         live_guard_locator=live_guard_locator,
         live_guard_observation=live_guard_observation,
         live_guard=live_guard,
-        terminal_receipt_locator=terminal_receipt_locator,
+        terminal_receipt_locator=terminal_locator,
         receipt_observation=receipt_observation,
     )
 
@@ -4134,6 +4199,23 @@ def terminal_receipt_digest(record: Mapping[str, Any]) -> str:
     )
 
 
+def canonical_result_digest(record: Mapping[str, Any]) -> str:
+    """Return the frozen business/domain result digest for a terminal receipt."""
+
+    return canonical_projection_digest(
+        CANONICAL_RESULT_DOMAIN,
+        record,
+        TERMINAL_RECEIPT_RESULT_FIELDS,
+    )
+
+
+def terminal_receipt_locator(operation_id_value: str) -> str:
+    """Return the stable task-runtime locator for one terminal receipt."""
+
+    _require_safe_identity(operation_id_value, label="operation_id")
+    return f"receipts/{operation_id_value}.json"
+
+
 def control_v2_record_digest(record: Mapping[str, Any]) -> str:
     return canonical_projection_digest(CONTROL_V2_RECORD_DOMAIN, record, CONTROL_V2_RECORD_FIELDS)
 
@@ -4456,6 +4538,488 @@ def bind_caller_request_envelope(
     if not same_binding:
         raise ContinuationIdempotencyConflict(path)
     return "replayed", existing
+
+
+def validate_terminal_receipt(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate one immutable historical terminal authority record."""
+
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("terminal receipt must be an object")
+    _require_exact_fields(record, TERMINAL_RECEIPT_RECORD_FIELDS, label="terminal receipt")
+    if record["schema_version"] != TERMINAL_RECEIPT_SCHEMA_VERSION:
+        raise ContinuationCanonicalJsonError("terminal receipt schema_version is invalid")
+    for field in (
+        "operation_id",
+        "finalize_scope_id",
+        "task_instance_id",
+        "client_request_id",
+        "lease_id",
+        "transaction_epoch",
+    ):
+        _require_safe_identity(record[field], label=field)
+    _require_non_negative_integer(record["generation"], label="generation")
+    for field in (
+        "request_digest",
+        "original_plan_digest",
+        "effective_plan_digest",
+        "canonical_result_digest",
+        "cleanup_intent_digest",
+        "receipt_digest",
+    ):
+        _require_digest(record[field], label=field)
+    _require_timestamp(record["published_at"], label="terminal receipt published_at")
+
+    terminal_outcome = record["terminal_outcome"]
+    if not isinstance(terminal_outcome, str) or terminal_outcome not in {
+        "committed",
+        "aborted",
+    }:
+        raise ContinuationCanonicalJsonError("terminal receipt terminal_outcome is invalid")
+    if type(record["business_committed"]) is not bool:
+        raise ContinuationCanonicalJsonError("terminal receipt business_committed must be a boolean")
+    domain_outcome = record["domain_outcome"]
+    if not isinstance(domain_outcome, str) or domain_outcome not in (
+        TERMINAL_RECEIPT_COMMITTED_OUTCOMES | TERMINAL_RECEIPT_ABORTED_OUTCOMES
+    ):
+        raise ContinuationCanonicalJsonError("terminal receipt domain_outcome is invalid")
+    if terminal_outcome == "committed":
+        if record["business_committed"] is not True:
+            raise ContinuationCanonicalJsonError(
+                "committed terminal receipt requires business_committed=true"
+            )
+        if domain_outcome not in TERMINAL_RECEIPT_COMMITTED_OUTCOMES:
+            raise ContinuationCanonicalJsonError(
+                "committed terminal receipt domain_outcome is invalid"
+            )
+    else:
+        if record["business_committed"] is not False:
+            raise ContinuationCanonicalJsonError(
+                "aborted terminal receipt requires business_committed=false"
+            )
+        if domain_outcome not in TERMINAL_RECEIPT_ABORTED_OUTCOMES:
+            raise ContinuationCanonicalJsonError(
+                "aborted terminal receipt domain_outcome is invalid"
+            )
+
+    effective_plan_kind = record["effective_plan_kind"]
+    if not isinstance(effective_plan_kind, str) or effective_plan_kind not in {
+        "original",
+        "resolution",
+    }:
+        raise ContinuationCanonicalJsonError("terminal receipt effective_plan_kind is invalid")
+    resolution_id = record["resolution_id"]
+    resolution_authority_digest = record["resolution_authority_digest"]
+    resolution_package_digest = record["resolution_package_digest"]
+    effective_resolution_authority_digest = record[
+        "effective_resolution_authority_digest"
+    ]
+    reauthorization_digests = record["resolution_reauthorization_digests"]
+    if not isinstance(reauthorization_digests, list):
+        raise ContinuationCanonicalJsonError(
+            "terminal receipt resolution_reauthorization_digests must be an array"
+        )
+    for index, digest in enumerate(reauthorization_digests):
+        _require_digest(digest, label=f"resolution_reauthorization_digests[{index}]")
+    if len(set(reauthorization_digests)) != len(reauthorization_digests):
+        raise ContinuationCanonicalJsonError(
+            "terminal receipt resolution_reauthorization_digests must be unique"
+        )
+
+    if effective_plan_kind == "original":
+        if record["effective_plan_digest"] != record["original_plan_digest"]:
+            raise ContinuationCanonicalJsonError(
+                "original terminal receipt effective_plan_digest must match original_plan_digest"
+            )
+        if any(
+            value is not None
+            for value in (
+                resolution_id,
+                resolution_authority_digest,
+                resolution_package_digest,
+                effective_resolution_authority_digest,
+            )
+        ) or reauthorization_digests:
+            raise ContinuationCanonicalJsonError(
+                "original terminal receipt cannot carry resolution identity"
+            )
+    else:
+        _require_identity(resolution_id, label="resolution_id")
+        _require_digest(
+            resolution_authority_digest,
+            label="resolution_authority_digest",
+        )
+        _require_digest(
+            resolution_package_digest,
+            label="resolution_package_digest",
+        )
+        _require_digest(
+            effective_resolution_authority_digest,
+            label="effective_resolution_authority_digest",
+        )
+
+    if domain_outcome in {
+        "owner_authorized_abort",
+        "abandoned_before_guard",
+        "externally_cancelled_guard_publication",
+    } and effective_plan_kind != "original":
+        raise ContinuationCanonicalJsonError(
+            f"{domain_outcome} requires effective_plan_kind=original"
+        )
+    if (
+        domain_outcome == "resolution_restored_original_before"
+        and effective_plan_kind != "resolution"
+    ):
+        raise ContinuationCanonicalJsonError(
+            "resolution_restored_original_before requires effective_plan_kind=resolution"
+        )
+
+    cancellation = _validate_guard_cancellation_pointer(
+        record["initial_guard_cancellation"],
+        label="terminal receipt initial_guard_cancellation",
+    )
+    if domain_outcome == "externally_cancelled_guard_publication":
+        if cancellation is None:
+            raise ContinuationCanonicalJsonError(
+                "externally cancelled terminal receipt requires initial_guard_cancellation"
+            )
+    elif cancellation is not None:
+        raise ContinuationCanonicalJsonError(
+            "terminal receipt initial_guard_cancellation is only valid for external cancellation"
+        )
+
+    if record["canonical_result_digest"] != canonical_result_digest(record):
+        raise ContinuationCanonicalJsonError(
+            "terminal receipt canonical_result_digest does not match content"
+        )
+    if record["receipt_digest"] != terminal_receipt_digest(record):
+        raise ContinuationCanonicalJsonError(
+            "terminal receipt receipt_digest does not match content"
+        )
+    return dict(record)
+
+
+def build_terminal_receipt(
+    package: Mapping[str, Any],
+    *,
+    terminal_outcome: str,
+    domain_outcome: str,
+    published_at: str,
+    effective_plan_kind: str = "original",
+    effective_plan_digest: str | None = None,
+    resolution_id: str | None = None,
+    resolution_authority_digest: str | None = None,
+    resolution_package_digest: str | None = None,
+    effective_resolution_authority_digest: str | None = None,
+    resolution_reauthorization_digests: Iterable[str] = (),
+    initial_guard_cancellation: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build one schema-complete immutable terminal receipt from its package."""
+
+    package = validate_transaction_package(package)
+    if effective_plan_digest is None and effective_plan_kind == "original":
+        effective_plan_digest = package["original_plan_digest"]
+    cancellation = _validate_guard_cancellation_pointer(
+        initial_guard_cancellation,
+        label="terminal receipt initial_guard_cancellation",
+    )
+    record: dict[str, Any] = {
+        "schema_version": TERMINAL_RECEIPT_SCHEMA_VERSION,
+        "operation_id": package["operation_id"],
+        "finalize_scope_id": package["finalize_scope_id"],
+        "task_instance_id": package["task_instance_id"],
+        "client_request_id": package["client_request_id"],
+        "request_digest": package["request_digest"],
+        "lease_id": package["lease_id"],
+        "generation": package["generation"],
+        "transaction_epoch": package["transaction_epoch"],
+        "terminal_outcome": terminal_outcome,
+        "business_committed": terminal_outcome == "committed",
+        "domain_outcome": domain_outcome,
+        "original_plan_digest": package["original_plan_digest"],
+        "effective_plan_kind": effective_plan_kind,
+        "effective_plan_digest": effective_plan_digest,
+        "resolution_id": resolution_id,
+        "resolution_authority_digest": resolution_authority_digest,
+        "cleanup_intent_digest": package["cleanup_intent_source"][
+            "cleanup_intent_digest"
+        ],
+        "published_at": published_at,
+        "resolution_package_digest": resolution_package_digest,
+        "effective_resolution_authority_digest": (
+            effective_resolution_authority_digest
+        ),
+        "resolution_reauthorization_digests": list(
+            resolution_reauthorization_digests
+        ),
+        "initial_guard_cancellation": cancellation,
+    }
+    record["canonical_result_digest"] = canonical_result_digest(record)
+    record["receipt_digest"] = terminal_receipt_digest(record)
+    return validate_terminal_receipt(record)
+
+
+def validate_terminal_receipt_package_binding(
+    receipt: Mapping[str, Any],
+    package: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Prove that one terminal receipt closes the exact immutable package."""
+
+    receipt = validate_terminal_receipt(receipt)
+    package = validate_transaction_package(package)
+    expected = {
+        "operation_id": package["operation_id"],
+        "finalize_scope_id": package["finalize_scope_id"],
+        "task_instance_id": package["task_instance_id"],
+        "client_request_id": package["client_request_id"],
+        "request_digest": package["request_digest"],
+        "lease_id": package["lease_id"],
+        "generation": package["generation"],
+        "transaction_epoch": package["transaction_epoch"],
+        "original_plan_digest": package["original_plan_digest"],
+        "cleanup_intent_digest": package["cleanup_intent_source"][
+            "cleanup_intent_digest"
+        ],
+    }
+    for field, value in expected.items():
+        if receipt[field] != value:
+            raise ContinuationCanonicalJsonError(
+                f"terminal receipt {field} does not match transaction package"
+            )
+    return receipt
+
+
+def validate_terminal_receipt_request_binding(
+    receipt: Mapping[str, Any],
+    envelope: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Bind a terminal result to the task-instance-wide caller request."""
+
+    receipt = validate_terminal_receipt(receipt)
+    envelope = validate_caller_request_envelope(envelope)
+    payload = envelope["payload"]
+    expected = {
+        "operation_id": envelope["operation_id"],
+        "finalize_scope_id": envelope["finalize_scope_id"],
+        "task_instance_id": payload["task_instance_id"],
+        "client_request_id": payload["client_request_id"],
+        "request_digest": envelope["request_digest"],
+        "lease_id": payload["lease_id"],
+        "generation": payload["generation"],
+    }
+    for field, value in expected.items():
+        if receipt[field] != value:
+            raise ContinuationCanonicalJsonError(
+                f"terminal receipt {field} does not match caller request"
+            )
+    return receipt
+
+
+def publish_terminal_receipt(
+    runtime_root: Path,
+    record: Mapping[str, Any],
+) -> tuple[str, str, dict[str, Any]]:
+    """Create or exact-replay the immutable historical terminal receipt."""
+
+    receipt = validate_terminal_receipt(record)
+    locator = terminal_receipt_locator(receipt["operation_id"])
+    path = _resolve_runtime_locator(Path(runtime_root), locator)
+    receipt_bytes = canonical_json_bytes(receipt)
+
+    def replay_existing() -> dict[str, Any]:
+        try:
+            existing_record, existing_bytes = _read_canonical_record(path)
+            existing = validate_terminal_receipt(existing_record)
+        except (ContinuationCasConflict, ContinuationCanonicalJsonError) as exc:
+            raise ContinuationImmutableConflict(path) from exc
+        expected_existing = dict(receipt)
+        expected_existing["published_at"] = existing["published_at"]
+        if canonical_json_bytes(expected_existing) != existing_bytes:
+            raise ContinuationImmutableConflict(path)
+        return existing
+
+    try:
+        path.read_bytes()
+    except FileNotFoundError:
+        try:
+            publication = publish_immutable_bytes(path, receipt_bytes)
+        except ContinuationImmutableConflict:
+            return "replayed", locator, replay_existing()
+        if publication == "created":
+            return "created", locator, receipt
+        return "replayed", locator, replay_existing()
+    except OSError as exc:
+        raise ContinuationImmutableConflict(path) from exc
+    return "replayed", locator, replay_existing()
+
+
+def direct_lookup_operation(
+    runtime_root: Path,
+    operation_id_value: str,
+) -> dict[str, Any]:
+    """Perform exact receipt/candidate lookup without index or directory scan."""
+
+    runtime_root = Path(runtime_root)
+    receipt_locator = terminal_receipt_locator(operation_id_value)
+    receipt_path = _resolve_runtime_locator(runtime_root, receipt_locator)
+    receipt_observation, receipt = _observe_optional_canonical_record(
+        receipt_path,
+        validate_terminal_receipt,
+    )
+    if receipt_observation == "unknown":
+        raise ContinuationLookupIncomplete(
+            "terminal receipt lookup is unreadable or invalid",
+            path=receipt_path,
+        )
+    if receipt is not None:
+        if receipt["operation_id"] != operation_id_value:
+            raise ContinuationLookupIncomplete(
+                "terminal receipt operation identity does not match its locator",
+                path=receipt_path,
+            )
+        return {
+            "status": "terminal",
+            "operation_id": operation_id_value,
+            "candidate_marker_locator": candidate_marker_locator(operation_id_value),
+            "terminal_receipt_locator": receipt_locator,
+            "candidate_marker": None,
+            "terminal_receipt": receipt,
+        }
+
+    marker_locator = candidate_marker_locator(operation_id_value)
+    marker_path = _resolve_runtime_locator(runtime_root, marker_locator)
+    marker_observation, marker = _observe_optional_canonical_record(
+        marker_path,
+        validate_candidate_marker,
+    )
+    if marker_observation == "unknown":
+        raise ContinuationLookupIncomplete(
+            "candidate marker lookup is unreadable or invalid",
+            path=marker_path,
+        )
+    if marker is not None:
+        if marker["operation_id"] != operation_id_value:
+            raise ContinuationLookupIncomplete(
+                "candidate marker operation identity does not match its locator",
+                path=marker_path,
+            )
+        return {
+            "status": "nonterminal",
+            "operation_id": operation_id_value,
+            "candidate_marker_locator": marker_locator,
+            "terminal_receipt_locator": receipt_locator,
+            "candidate_marker": marker,
+            "terminal_receipt": None,
+        }
+
+    # Exact-path absence is authoritative only while the task-level lookup
+    # authority is a complete clean snapshot.  A missing/corrupt authority or
+    # an in-flight publication can have a durable staged record whose final
+    # candidate/receipt locator is not yet visible; reporting not-found here
+    # would turn an unknown response-loss prefix into false absence.
+    authority_path = _resolve_runtime_locator(runtime_root, "lookup-authority.json")
+    authority_observation, authority = _observe_optional_canonical_record(
+        authority_path,
+        validate_lookup_authority,
+    )
+    if authority_observation != "present" or authority is None:
+        raise ContinuationLookupIncomplete(
+            "lookup authority is missing, unreadable or invalid",
+            path=authority_path,
+        )
+    if authority["state"] != "clean" or authority["pending"] is not None:
+        raise ContinuationLookupIncomplete(
+            "lookup authority has an incomplete publication",
+            path=authority_path,
+        )
+    try:
+        verify_lookup_guard_cancellation_chain(runtime_root, authority)
+    except (ContinuationCasConflict, ContinuationCanonicalJsonError) as exc:
+        raise ContinuationLookupIncomplete(
+            "lookup authority guard cancellation evidence is corrupt",
+            path=authority_path,
+        ) from exc
+    return {
+        "status": "absent",
+        "operation_id": operation_id_value,
+        "candidate_marker_locator": marker_locator,
+        "terminal_receipt_locator": receipt_locator,
+        "candidate_marker": None,
+        "terminal_receipt": None,
+    }
+
+
+def direct_lookup_request(
+    runtime_root: Path,
+    client_request_id: str,
+) -> dict[str, Any]:
+    """Resolve a task-instance-wide request binding to its exact operation."""
+
+    runtime_root = Path(runtime_root)
+    request_locator = caller_request_locator(client_request_id)
+    request_path = _resolve_runtime_locator(runtime_root, request_locator)
+    try:
+        request_bytes = request_path.read_bytes()
+    except FileNotFoundError:
+        return {
+            "status": "absent",
+            "client_request_id": client_request_id,
+            "request_file_locator": request_locator,
+            "operation_id": None,
+            "operation_lookup": None,
+        }
+    except OSError as exc:
+        raise ContinuationLookupIncomplete(
+            "caller-request lookup is unreadable",
+            path=request_path,
+        ) from exc
+    envelope = _decode_caller_request_envelope(request_bytes, path=request_path)
+    if envelope["payload"]["client_request_id"] != client_request_id:
+        raise ContinuationLookupIncomplete(
+            "caller-request identity does not match its locator",
+            path=request_path,
+        )
+    operation_lookup = direct_lookup_operation(
+        runtime_root,
+        envelope["operation_id"],
+    )
+    if operation_lookup["status"] == "terminal":
+        receipt = operation_lookup["terminal_receipt"]
+        assert isinstance(receipt, Mapping)
+        try:
+            validate_terminal_receipt_request_binding(receipt, envelope)
+        except ContinuationCanonicalJsonError as exc:
+            raise ContinuationLookupIncomplete(
+                "terminal receipt does not match caller-request binding",
+                path=_resolve_runtime_locator(
+                    runtime_root,
+                    operation_lookup["terminal_receipt_locator"],
+                ),
+            ) from exc
+        status = "terminal"
+    elif operation_lookup["status"] == "nonterminal":
+        marker = operation_lookup["candidate_marker"]
+        assert isinstance(marker, Mapping)
+        if (
+            marker["operation_id"] != envelope["operation_id"]
+            or marker["task_instance_id"] != envelope["payload"]["task_instance_id"]
+        ):
+            raise ContinuationLookupIncomplete(
+                "candidate marker does not match caller-request binding",
+                path=_resolve_runtime_locator(
+                    runtime_root,
+                    operation_lookup["candidate_marker_locator"],
+                ),
+            )
+        status = "nonterminal"
+    else:
+        status = "request_bound"
+    return {
+        "status": status,
+        "client_request_id": client_request_id,
+        "request_file_locator": request_locator,
+        "operation_id": envelope["operation_id"],
+        "operation_lookup": operation_lookup,
+    }
 
 
 def _write_all(fd: int, content: bytes) -> None:
@@ -5334,6 +5898,7 @@ __all__ = [
     "CANDIDATE_MARKER_FIELDS",
     "CANDIDATE_MARKER_RECORD_FIELDS",
     "CANDIDATE_MARKER_SCHEMA_VERSION",
+    "CANONICAL_RESULT_DOMAIN",
     "CONFIG_V2_RECORD_DOMAIN",
     "CONFIG_V2_RECORD_FIELDS",
     "CONTROL_V2_RECORD_DOMAIN",
@@ -5381,6 +5946,9 @@ __all__ = [
     "EFFECT_CONTRACT_DOMAIN",
     "REQUEST_PAYLOAD_FIELDS",
     "TERMINAL_RECEIPT_DOMAIN",
+    "TERMINAL_RECEIPT_RECORD_FIELDS",
+    "TERMINAL_RECEIPT_RESULT_FIELDS",
+    "TERMINAL_RECEIPT_SCHEMA_VERSION",
     "TRANSACTION_GUARD_DOMAIN",
     "TRANSACTION_GUARD_LOCATOR",
     "TRANSACTION_GUARD_RECORD_FIELDS",
@@ -5397,6 +5965,7 @@ __all__ = [
     "candidate_marker_digest",
     "candidate_marker_locator",
     "caller_request_locator",
+    "canonical_result_digest",
     "canonical_domain_digest",
     "canonical_excluding_digest",
     "canonical_json_bytes",
@@ -5420,10 +5989,13 @@ __all__ = [
     "persist_lookup_authority_cas",
     "publish_live_guard_from_lookup_pending",
     "operation_id",
+    "direct_lookup_operation",
+    "direct_lookup_request",
     "prepare_initial_transaction_guard",
     "publish_candidate_marker",
     "publish_immutable_bytes",
     "publish_prepared_workspace_components",
+    "publish_terminal_receipt",
     "publish_transaction_package",
     "publish_transaction_guard_proposal",
     "read_initial_guard_recovery_snapshot",
@@ -5432,12 +6004,16 @@ __all__ = [
     "restore_paths",
     "snapshot_paths",
     "terminal_receipt_digest",
+    "terminal_receipt_locator",
     "transaction_guard_digest",
     "transaction_package_digest",
     "advance_lookup_authority_to_publishing_create",
     "complete_lookup_authority_publication",
     "validate_transaction_package",
     "validate_transaction_package_request_binding",
+    "validate_terminal_receipt",
+    "validate_terminal_receipt_package_binding",
+    "validate_terminal_receipt_request_binding",
     "validate_candidate_marker",
     "validate_candidate_publication_lineage",
     "validate_caller_request_envelope",

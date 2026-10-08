@@ -2728,7 +2728,22 @@ class ContinuationExecutionTests(unittest.TestCase):
 
             receipt_path = runtime_root / snapshot.terminal_receipt_locator
             receipt_path.parent.mkdir(parents=True, exist_ok=True)
-            receipt_path.write_bytes(b"present-but-not-read-by-this-slice")
+            receipt_path.write_bytes(b"{}")
+            snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
+                runtime_root,
+                operation_root,
+                package_locator="package.json",
+                candidate_marker_locator=candidate_locator,
+            )
+            self.assertEqual("unknown", snapshot.receipt_observation)
+
+            receipt = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_running_handoff",
+                published_at="2026-10-05T15:20:06+09:00",
+            )
+            receipt_path.write_bytes(continuation_transaction.canonical_json_bytes(receipt))
             snapshot = continuation_transaction.read_initial_guard_recovery_snapshot(
                 runtime_root,
                 operation_root,
@@ -5201,6 +5216,458 @@ class ContinuationExecutionTests(unittest.TestCase):
             continuation_transaction.caller_request_locator("NUL")
         with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
             continuation_transaction.caller_request_locator("request.")
+
+    def test_protocol_v2_terminal_receipt_schema_binds_terminal_domain_and_plan(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        committed = continuation_transaction.build_terminal_receipt(
+            package,
+            terminal_outcome="committed",
+            domain_outcome="released_to_running_handoff",
+            published_at="2026-10-08T12:30:00Z",
+        )
+        self.assertTrue(committed["business_committed"])
+        self.assertEqual("original", committed["effective_plan_kind"])
+        self.assertEqual(
+            package["original_plan_digest"], committed["effective_plan_digest"]
+        )
+        self.assertEqual(
+            committed,
+            continuation_transaction.validate_terminal_receipt_package_binding(
+                committed,
+                package,
+            ),
+        )
+        self.assertEqual(
+            committed["canonical_result_digest"],
+            continuation_transaction.canonical_result_digest(
+                {
+                    **committed,
+                    "canonical_result_digest": "0" * 64,
+                    "receipt_digest": "1" * 64,
+                    "published_at": "2026-10-08T12:31:00Z",
+                }
+            ),
+        )
+
+        aborted = continuation_transaction.build_terminal_receipt(
+            package,
+            terminal_outcome="aborted",
+            domain_outcome="owner_authorized_abort",
+            published_at="2026-10-08T12:32:00Z",
+        )
+        self.assertFalse(aborted["business_committed"])
+        self.assertEqual("owner_authorized_abort", aborted["domain_outcome"])
+
+        cancellation = {
+            "record_locator": (
+                "transactions/operation-1/guard-cancellations/" + "a" * 64 + ".json"
+            ),
+            "record_digest": "b" * 64,
+        }
+        externally_cancelled = continuation_transaction.build_terminal_receipt(
+            package,
+            terminal_outcome="aborted",
+            domain_outcome="externally_cancelled_guard_publication",
+            published_at="2026-10-08T12:33:00Z",
+            initial_guard_cancellation=cancellation,
+        )
+        self.assertEqual(
+            cancellation,
+            externally_cancelled["initial_guard_cancellation"],
+        )
+
+        resolution_abort = continuation_transaction.build_terminal_receipt(
+            package,
+            terminal_outcome="aborted",
+            domain_outcome="resolution_restored_original_before",
+            published_at="2026-10-08T12:34:00Z",
+            effective_plan_kind="resolution",
+            effective_plan_digest="c" * 64,
+            resolution_id="resolution-1",
+            resolution_authority_digest="d" * 64,
+            resolution_package_digest="e" * 64,
+            effective_resolution_authority_digest="f" * 64,
+            resolution_reauthorization_digests=("1" * 64,),
+        )
+        self.assertEqual("resolution", resolution_abort["effective_plan_kind"])
+
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="owner_authorized_abort",
+                published_at="2026-10-08T12:35:00Z",
+            )
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="aborted",
+                domain_outcome="externally_cancelled_guard_publication",
+                published_at="2026-10-08T12:36:00Z",
+            )
+        for field in ("terminal_outcome", "domain_outcome", "effective_plan_kind"):
+            with self.subTest(non_string_enum=field):
+                invalid = {**committed, field: []}
+                with self.assertRaises(
+                    continuation_transaction.ContinuationCanonicalJsonError
+                ):
+                    continuation_transaction.validate_terminal_receipt(invalid)
+
+    def test_protocol_v2_terminal_receipt_publish_is_immutable_and_response_loss_safe(self) -> None:
+        package = self._protocol_v2_transaction_package()
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            first = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_running_handoff",
+                published_at="2026-10-08T12:40:00Z",
+            )
+            status, locator, published = continuation_transaction.publish_terminal_receipt(
+                runtime_root,
+                first,
+            )
+            self.assertEqual("created", status)
+            self.assertEqual(
+                continuation_transaction.terminal_receipt_locator(package["operation_id"]),
+                locator,
+            )
+            first_bytes = (runtime_root / locator).read_bytes()
+
+            retry = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_running_handoff",
+                published_at="2026-10-08T12:41:00Z",
+            )
+            status, replay_locator, replayed = (
+                continuation_transaction.publish_terminal_receipt(runtime_root, retry)
+            )
+            self.assertEqual("replayed", status)
+            self.assertEqual(locator, replay_locator)
+            self.assertEqual(published, replayed)
+            self.assertEqual(first_bytes, (runtime_root / locator).read_bytes())
+
+            conflicting = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_reconciling",
+                published_at="2026-10-08T12:42:00Z",
+            )
+            with self.assertRaises(continuation_transaction.ContinuationImmutableConflict):
+                continuation_transaction.publish_terminal_receipt(
+                    runtime_root,
+                    conflicting,
+                )
+            self.assertEqual(first_bytes, (runtime_root / locator).read_bytes())
+
+    def test_protocol_v2_direct_request_lookup_reaches_bound_candidate_and_receipt(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            absent = continuation_transaction.direct_lookup_request(
+                runtime_root,
+                str(payload["client_request_id"]),
+            )
+            self.assertEqual("absent", absent["status"])
+
+            clean_authority = continuation_transaction.build_initial_lookup_authority(
+                task_instance_id=str(payload["task_instance_id"]),
+                updated_at="2026-10-08T12:44:00Z",
+            )
+            continuation_transaction.initialize_lookup_authority_record(
+                runtime_root,
+                clean_authority,
+            )
+
+            continuation_transaction.bind_caller_request_envelope(
+                runtime_root,
+                payload,
+                persisted_at="2026-10-08T12:45:00Z",
+            )
+            request_bound = continuation_transaction.direct_lookup_request(
+                runtime_root,
+                str(payload["client_request_id"]),
+            )
+            self.assertEqual("request_bound", request_bound["status"])
+            self.assertEqual(package["operation_id"], request_bound["operation_id"])
+
+            publication = continuation_transaction.build_initial_guard_publication(
+                task_instance_id=str(package["task_instance_id"]),
+                operation_id=str(package["operation_id"]),
+                transaction_epoch=str(package["transaction_epoch"]),
+                package_digest=str(package["package_digest"]),
+                updated_at="2026-10-08T12:46:00Z",
+            )
+            marker = continuation_transaction.build_candidate_marker(
+                package,
+                publication,
+                published_at="2026-10-08T12:46:01Z",
+            )
+            continuation_transaction.publish_candidate_marker(runtime_root, marker)
+            nonterminal = continuation_transaction.direct_lookup_request(
+                runtime_root,
+                str(payload["client_request_id"]),
+            )
+            self.assertEqual("nonterminal", nonterminal["status"])
+            self.assertEqual(
+                "nonterminal",
+                continuation_transaction.direct_lookup_operation(
+                    runtime_root,
+                    str(package["operation_id"]),
+                )["status"],
+            )
+
+            receipt = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_running_handoff",
+                published_at="2026-10-08T12:47:00Z",
+            )
+            continuation_transaction.publish_terminal_receipt(runtime_root, receipt)
+            terminal = continuation_transaction.direct_lookup_request(
+                runtime_root,
+                str(payload["client_request_id"]),
+            )
+            self.assertEqual("terminal", terminal["status"])
+            self.assertEqual(
+                receipt["receipt_digest"],
+                terminal["operation_lookup"]["terminal_receipt"]["receipt_digest"],
+            )
+            self.assertEqual(
+                "terminal",
+                continuation_transaction.direct_lookup_operation(
+                    runtime_root,
+                    str(package["operation_id"]),
+                )["status"],
+            )
+
+    def test_protocol_v2_direct_lookup_never_turns_corrupt_receipt_into_not_found(self) -> None:
+        payload = self._protocol_v2_request_payload(expected_head="a" * 40)
+        envelope = continuation_transaction.build_caller_request_envelope(
+            payload,
+            persisted_at="2026-10-08T12:50:00Z",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            continuation_transaction.bind_caller_request_envelope(
+                runtime_root,
+                payload,
+                persisted_at="2026-10-08T12:50:00Z",
+            )
+            receipt_path = runtime_root / continuation_transaction.terminal_receipt_locator(
+                envelope["operation_id"]
+            )
+            receipt_path.parent.mkdir(parents=True)
+            receipt_path.write_bytes(b"{}")
+
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.direct_lookup_operation(
+                    runtime_root,
+                    envelope["operation_id"],
+                )
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.direct_lookup_request(
+                    runtime_root,
+                    str(payload["client_request_id"]),
+                )
+
+    def test_protocol_v2_direct_operation_absence_requires_complete_clean_authority(self) -> None:
+        operation_id_value = "operation-lookup-1"
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.direct_lookup_operation(
+                    runtime_root,
+                    operation_id_value,
+                )
+
+            clean = continuation_transaction.build_initial_lookup_authority(
+                task_instance_id="task-instance-1",
+                updated_at="2026-10-08T12:55:00Z",
+            )
+            publishing = continuation_transaction.advance_lookup_authority_to_publishing_create(
+                clean,
+                operation_id=operation_id_value,
+                namespace="candidate",
+                record_locator=continuation_transaction.candidate_marker_locator(
+                    operation_id_value
+                ),
+                new_record_digest="a" * 64,
+                staged_record_locator=continuation_transaction.candidate_marker_staging_locator(),
+                updated_at="2026-10-08T12:55:01Z",
+            )
+            authority_path = runtime_root / "lookup-authority.json"
+            authority_path.write_bytes(
+                continuation_transaction.canonical_json_bytes(publishing)
+            )
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.direct_lookup_operation(
+                    runtime_root,
+                    operation_id_value,
+                )
+
+            authority_path.write_bytes(continuation_transaction.canonical_json_bytes(clean))
+            absent = continuation_transaction.direct_lookup_operation(
+                runtime_root,
+                operation_id_value,
+            )
+            self.assertEqual("absent", absent["status"])
+
+    def test_protocol_v2_direct_lookup_rejects_non_string_authority_enums(self) -> None:
+        clean = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id="task-instance-1",
+            updated_at="2026-10-08T12:55:00Z",
+        )
+        publishing = continuation_transaction.advance_lookup_authority_to_publishing_create(
+            clean,
+            operation_id="operation-lookup-1",
+            namespace="candidate",
+            record_locator="candidates/operation-lookup-1.json",
+            new_record_digest="a" * 64,
+            staged_record_locator="transactions/operation-lookup-1/candidate.json",
+            updated_at="2026-10-08T12:55:01Z",
+        )
+        cases = (
+            ("state", {**clean, "state": []}),
+            ("namespace", {**publishing, "pending": {**publishing["pending"], "namespace": []}}),
+            ("action", {**publishing, "pending": {**publishing["pending"], "action": {}}}),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            authority_path = runtime_root / "lookup-authority.json"
+            for label, malformed in cases:
+                with self.subTest(field=label):
+                    malformed["record_digest"] = continuation_transaction.lookup_authority_record_digest(
+                        malformed
+                    )
+                    with self.assertRaises(
+                        continuation_transaction.ContinuationCanonicalJsonError
+                    ):
+                        continuation_transaction.validate_lookup_authority(malformed)
+                    authority_path.write_bytes(
+                        continuation_transaction.canonical_json_bytes(malformed)
+                    )
+                    with self.assertRaises(
+                        continuation_transaction.ContinuationLookupIncomplete
+                    ):
+                        continuation_transaction.direct_lookup_operation(
+                            runtime_root, "operation-lookup-1"
+                        )
+
+    def test_protocol_v2_direct_lookup_maps_corrupt_cancellation_chain_to_incomplete(self) -> None:
+        cancellation = self._protocol_v2_guard_cancellation(
+            operation_id="operation-old",
+            authority_epoch=2,
+            source_authority_revision=5,
+            source_record_revision=8,
+        )
+        locator = continuation_transaction.guard_proposal_cancellation_locator(cancellation)
+        valid_pointer = {
+            "record_locator": locator,
+            "record_digest": cancellation["cancellation_digest"],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            audit_path = runtime_root.joinpath(*locator.split("/"))
+            audit_path.parent.mkdir(parents=True)
+            valid_bytes = continuation_transaction.canonical_json_bytes(cancellation)
+            audit_path.write_bytes(valid_bytes)
+            authority_path = runtime_root / "lookup-authority.json"
+            for label, pointer, audit_bytes in (
+                ("valid", valid_pointer, valid_bytes),
+                ("corrupt_audit", valid_pointer, b"{}"),
+                ("wrong_pointer_digest", {**valid_pointer, "record_digest": "f" * 64}, valid_bytes),
+            ):
+                with self.subTest(case=label):
+                    authority = self._protocol_v2_clean_lookup_authority(
+                        cancellation=pointer,
+                        authority_epoch=2,
+                        authority_revision=5,
+                        record_revision=9,
+                    )
+                    audit_path.write_bytes(audit_bytes)
+                    authority_path.write_bytes(
+                        continuation_transaction.canonical_json_bytes(authority)
+                    )
+                    if label == "valid":
+                        self.assertEqual(
+                            "absent",
+                            continuation_transaction.direct_lookup_operation(
+                                runtime_root, "operation-lookup-1"
+                            )["status"],
+                        )
+                    else:
+                        with self.assertRaises(
+                            continuation_transaction.ContinuationCanonicalJsonError
+                        ):
+                            continuation_transaction.verify_lookup_guard_cancellation_chain(
+                                runtime_root, authority
+                            )
+                        with self.assertRaises(
+                            continuation_transaction.ContinuationLookupIncomplete
+                        ) as captured:
+                            continuation_transaction.direct_lookup_operation(
+                                runtime_root, "operation-lookup-1"
+                            )
+                        self.assertIsInstance(
+                            captured.exception.__cause__,
+                            continuation_transaction.ContinuationCanonicalJsonError,
+                        )
+            with patch.object(
+                continuation_transaction,
+                "verify_lookup_guard_cancellation_chain",
+                side_effect=continuation_transaction.ContinuationCasConflict("bad CAS"),
+            ):
+                with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                    continuation_transaction.direct_lookup_operation(
+                        runtime_root, "operation-lookup-1"
+                    )
+
+    def test_protocol_v2_direct_request_converts_cross_bound_receipt_to_lookup_incomplete(
+        self,
+    ) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            continuation_transaction.bind_caller_request_envelope(
+                runtime_root,
+                payload,
+                persisted_at="2026-10-08T12:56:00Z",
+            )
+            mismatched_package = {**package, "request_digest": "f" * 64}
+            mismatched_package["package_digest"] = (
+                continuation_transaction.transaction_package_digest(mismatched_package)
+            )
+            receipt = continuation_transaction.build_terminal_receipt(
+                mismatched_package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_running_handoff",
+                published_at="2026-10-08T12:56:01Z",
+            )
+            continuation_transaction.publish_terminal_receipt(runtime_root, receipt)
+
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.direct_lookup_request(
+                    runtime_root,
+                    str(payload["client_request_id"]),
+                )
 
     def test_protocol_v2_caller_request_envelope_binds_request_id_across_scope_changes(self) -> None:
         payload = {
