@@ -4972,7 +4972,15 @@ def direct_lookup_request(
             "caller-request lookup is unreadable",
             path=request_path,
         ) from exc
-    envelope = _decode_caller_request_envelope(request_bytes, path=request_path)
+    try:
+        envelope = _decode_caller_request_envelope(request_bytes, path=request_path)
+    except ContinuationRequestInvalid as exc:
+        # A caller request already on disk is lookup evidence, not new input.
+        # Damage must not escape as a request-validation error or false absence.
+        raise ContinuationLookupIncomplete(
+            "caller-request lookup evidence is invalid",
+            path=request_path,
+        ) from exc
     if envelope["payload"]["client_request_id"] != client_request_id:
         raise ContinuationLookupIncomplete(
             "caller-request identity does not match its locator",
@@ -5019,6 +5027,70 @@ def direct_lookup_request(
         "request_file_locator": request_locator,
         "operation_id": envelope["operation_id"],
         "operation_lookup": operation_lookup,
+    }
+
+
+def replay_terminal_preparation(
+    runtime_root: Path,
+    request_payload: Mapping[str, Any],
+    package: Mapping[str, Any],
+    *,
+    prepared_at: str,
+) -> dict[str, Any] | None:
+    """Return an immutable terminal result without restarting a formal operation.
+
+    This is a read-only response-loss path, not transaction recovery or a
+    grant of write authority.  Outstanding cleanup/guard responsibility is
+    deliberately *not* advanced by a caller retry.
+    """
+
+    incoming = build_caller_request_envelope(request_payload, persisted_at=prepared_at)
+    receipt_path = _resolve_runtime_locator(
+        runtime_root, terminal_receipt_locator(incoming["operation_id"])
+    )
+    receipt_observation, _ = _observe_optional_canonical_record(
+        receipt_path, validate_terminal_receipt
+    )
+    if receipt_observation == "verified_absent":
+        # In-flight candidate/guard publications are handled by the normal
+        # recovery path.  A direct lookup here would incorrectly reject a
+        # valid pending authority before the terminal receipt exists.
+        return None
+    if receipt_observation == "unknown":
+        raise ContinuationLookupIncomplete(
+            "terminal receipt is unreadable or invalid", path=receipt_path
+        )
+    lookup = direct_lookup_request(runtime_root, incoming["payload"]["client_request_id"])
+    request_path = _resolve_runtime_locator(runtime_root, incoming["request_file_locator"])
+    if lookup["status"] != "terminal":
+        raise ContinuationLookupIncomplete(
+            "terminal receipt exists without its durable caller-request binding",
+            path=request_path,
+        )
+    result = lookup["operation_lookup"]
+    assert isinstance(result, Mapping)
+    receipt = result["terminal_receipt"]
+    assert isinstance(receipt, Mapping)
+    if (
+        lookup["operation_id"] != incoming["operation_id"]
+        or receipt["request_digest"] != incoming["request_digest"]
+    ):
+        raise ContinuationIdempotencyConflict(request_path)
+    try:
+        validate_transaction_package_request_binding(package, incoming)
+        validate_terminal_receipt_package_binding(receipt, package)
+    except ContinuationCanonicalJsonError as exc:
+        raise ContinuationIdempotencyConflict(request_path) from exc
+    return {
+        "status": "terminal_replayed",
+        "call_disposition": "replayed",
+        "operation_id": lookup["operation_id"],
+        "formal_operation_created": False,
+        "write_authority_granted": False,
+        "ordinary_write_authority_frozen": True,
+        "terminal_receipt_locator": result["terminal_receipt_locator"],
+        "terminal_receipt": dict(receipt),
+        "steps": {"request": "replayed", "terminal_receipt": "replayed"},
     }
 
 
@@ -5124,6 +5196,12 @@ def prepare_initial_transaction_guard(
 
     runtime_root = Path(runtime_root)
     _require_timestamp(prepared_at, label="transaction prepare timestamp")
+
+    terminal_replay = replay_terminal_preparation(
+        runtime_root, request_payload, package, prepared_at=prepared_at
+    )
+    if terminal_replay is not None:
+        return terminal_replay
 
     if request_binding is None:
         request_publication, envelope = bind_caller_request_envelope(

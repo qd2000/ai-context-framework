@@ -1804,6 +1804,17 @@ def prepare_runtime_transaction_guard(
     runtime_root = Path(paths["directory"])
     repository_root = Path(root)
     with _initial_guard_recovery_state_lock(core, paths["lock"]):
+        # A lost terminal response is a historical read: do not rebind the
+        # request, resample a changed checkout or recreate an old guard.
+        terminal_replay = continuation_transaction.replay_terminal_preparation(
+            runtime_root,
+            request_payload,
+            package,
+            prepared_at=prepared_at,
+        )
+        if terminal_replay is not None:
+            return terminal_replay
+
         # The task-instance-wide request binding is the first durable action.
         # A blocking workspace preflight may fail afterwards, but the same
         # request id can never be rebound to a different payload on retry.

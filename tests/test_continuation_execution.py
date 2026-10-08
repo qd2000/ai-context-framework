@@ -5361,6 +5361,212 @@ class ContinuationExecutionTests(unittest.TestCase):
                 )
             self.assertEqual(first_bytes, (runtime_root / locator).read_bytes())
 
+    def test_protocol_v2_terminal_response_loss_replay_is_read_only(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            lock_path = runtime_root / "state.lock"
+            continuation_transaction.bind_caller_request_envelope(
+                runtime_root, payload, persisted_at="2026-10-08T13:00:00Z"
+            )
+            receipt = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_running_handoff",
+                published_at="2026-10-08T13:01:00Z",
+            )
+            continuation_transaction.publish_terminal_receipt(runtime_root, receipt)
+
+            def snapshot() -> dict[str, bytes]:
+                return {
+                    str(path.relative_to(runtime_root)): path.read_bytes()
+                    for path in runtime_root.rglob("*")
+                    if path.is_file()
+                }
+
+            before = snapshot()
+
+            @contextmanager
+            def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+                self.assertEqual(lock_path, path)
+                yield
+
+            with (
+                patch.object(
+                    continuation,
+                    "_paths",
+                    return_value={"directory": runtime_root, "lock": lock_path},
+                ),
+                patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+                patch.object(
+                    continuation_recovery_commands,
+                    "sample_runtime_workspace_content_witnesses",
+                    side_effect=AssertionError("terminal replay must not sample workspace"),
+                ),
+                patch.object(
+                    continuation_recovery_commands,
+                    "validate_runtime_prepared_workspace_binding",
+                    side_effect=AssertionError("terminal replay must not revalidate workspace"),
+                ),
+            ):
+                replayed = continuation_recovery_commands.prepare_runtime_transaction_guard(
+                    self.root,
+                    "WS900",
+                    payload,
+                    package,
+                    components,
+                    fingerprint,
+                    prepared_at="2026-10-08T13:02:00Z",
+                )
+                modified_payload = json.loads(json.dumps(payload))
+                modified_payload["checkpoint"]["next_action"] = "different intent"
+                with self.assertRaises(
+                    continuation_transaction.ContinuationIdempotencyConflict
+                ):
+                    continuation_recovery_commands.prepare_runtime_transaction_guard(
+                        self.root,
+                        "WS900",
+                        modified_payload,
+                        package,
+                        components,
+                        fingerprint,
+                        prepared_at="2026-10-08T13:03:00Z",
+                    )
+
+            self.assertEqual("terminal_replayed", replayed["status"])
+            self.assertEqual("replayed", replayed["call_disposition"])
+            self.assertFalse(replayed["formal_operation_created"])
+            self.assertFalse(replayed["write_authority_granted"])
+            self.assertEqual(receipt, replayed["terminal_receipt"])
+            self.assertEqual(before, snapshot())
+
+            # Direct callers of the transaction primitive must also be
+            # unable to revive a terminal operation or resample its checkout.
+            direct = continuation_transaction.prepare_initial_transaction_guard(
+                runtime_root,
+                payload,
+                package,
+                components,
+                fingerprint,
+                content_witnesses=None,
+                prepared_at="2026-10-08T13:04:00Z",
+                refresh_prepared_workspace=lambda _: self.fail(
+                    "terminal replay must not refresh prepared workspace"
+                ),
+            )
+            self.assertEqual("terminal_replayed", direct["status"])
+            self.assertEqual(before, snapshot())
+
+        # A terminal receipt without its request envelope must not cause the
+        # same operation to be prepared again as though it were new.
+        with tempfile.TemporaryDirectory() as directory:
+            orphan_root = Path(directory)
+            continuation_transaction.publish_terminal_receipt(orphan_root, receipt)
+            with self.assertRaises(
+                continuation_transaction.ContinuationLookupIncomplete
+            ):
+                continuation_transaction.replay_terminal_preparation(
+                    orphan_root, payload, package, prepared_at="2026-10-08T13:05:00Z"
+                )
+
+    def test_protocol_v2_aborted_terminal_response_loss_replay_is_read_only(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            continuation_transaction.bind_caller_request_envelope(
+                runtime_root, payload, persisted_at="2026-10-08T13:06:00Z"
+            )
+            receipt = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="aborted",
+                domain_outcome="owner_authorized_abort",
+                published_at="2026-10-08T13:07:00Z",
+            )
+            continuation_transaction.publish_terminal_receipt(runtime_root, receipt)
+            before = {
+                str(path.relative_to(runtime_root)): path.read_bytes()
+                for path in runtime_root.rglob("*")
+                if path.is_file()
+            }
+            replayed = continuation_transaction.prepare_initial_transaction_guard(
+                runtime_root,
+                payload,
+                package,
+                components,
+                fingerprint,
+                content_witnesses=None,
+                prepared_at="2026-10-08T13:08:00Z",
+                refresh_prepared_workspace=lambda _: self.fail(
+                    "an aborted terminal replay must not refresh workspace"
+                ),
+            )
+            self.assertEqual("terminal_replayed", replayed["status"])
+            self.assertFalse(replayed["formal_operation_created"])
+            self.assertFalse(replayed["write_authority_granted"])
+            self.assertEqual("aborted", replayed["terminal_receipt"]["terminal_outcome"])
+            self.assertEqual(
+                before,
+                {
+                    str(path.relative_to(runtime_root)): path.read_bytes()
+                    for path in runtime_root.rglob("*")
+                    if path.is_file()
+                },
+            )
+
+    def test_protocol_v2_corrupt_caller_request_is_lookup_incomplete(self) -> None:
+        payload = self._protocol_v2_request_payload(expected_head="a" * 40)
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        envelope = continuation_transaction.build_caller_request_envelope(
+            payload, persisted_at="2026-10-08T13:09:00Z"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runtime_root = Path(directory)
+            request_path = runtime_root / envelope["request_file_locator"]
+            request_path.parent.mkdir(parents=True)
+            request_path.write_bytes(b"{invalid")
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.direct_lookup_request(
+                    runtime_root, str(payload["client_request_id"])
+                )
+
+            receipt = continuation_transaction.build_terminal_receipt(
+                package,
+                terminal_outcome="committed",
+                domain_outcome="released_to_running_handoff",
+                published_at="2026-10-08T13:10:00Z",
+            )
+            continuation_transaction.publish_terminal_receipt(runtime_root, receipt)
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_transaction.replay_terminal_preparation(
+                    runtime_root,
+                    payload,
+                    package,
+                    prepared_at="2026-10-08T13:11:00Z",
+                )
+
     def test_protocol_v2_direct_request_lookup_reaches_bound_candidate_and_receipt(self) -> None:
         components = self._clean_protocol_v2_workspace_components()
         fingerprint = continuation_transaction.build_workspace_fingerprint(components)
