@@ -24,7 +24,9 @@
 
 长期 Scheduled Writer 采用“一个权威 Supervisor + generated runtime protocol”的两层合同。scheduler wrapper 只保留固定项目入口、访问工具、生命周期边界、项目特有安全约束和最终回执格式；owner、generation、stage、next_action、directive、workspace manifest、effect、checkpoint 与 recovery 分支必须在每次 wake 从 `acf continuation prompt --json` 和 `execution_policy` fresh 恢复，不在 wrapper、聊天摘要或 Task Plan 中复制第二套状态机。
 
-同一个 registered checkout 只能有一个权威 Supervisor 和一个 Writer。read-only Reviewer 可以在 source manifest 固定且平台允许时并行；额外 Writer 只能运行在 authority 批准、write scope 和共享资源均不重叠的独立 worktree 中，最终回到一个 integration owner。另一个 Scheduled Task、日报或清理任务不得同时成为该 checkout 的产品 Writer。
+同一个 registered checkout 只能有一个权威 Supervisor 和一个 Writer。默认由 Scheduled Host 自己作为唯一 integration Writer，直接使用 Host 侧读取、补丁、命令和 Git/ACF 工具完成实现、测试、checkpoint 与 handoff；不得把创建 mutating Codex Writer 当作开始产品开发的前置条件。额外 Writer 只能运行在 authority 批准、write scope 和共享资源均不重叠的独立 worktree 中，最终回到一个 integration owner。另一个 Scheduled Task、日报或清理任务不得同时成为该 checkout 的产品 Writer。
+
+Codex 只作为可选的 read-only source-map 或独立 Reviewer。普通垂直切片允许由 Host 直接实现，并以 focused/full tests、strict check、exact-file guard、diff check 和结构化 Host 自审形成 bounded checkpoint；重大 Phase Gate、合入或 release-candidate 边界仍应在通道可用时取得 fresh independent review。Codex 在 Agent 创建前被 safety check 拒绝、provider 暂不可用或 effective model 不可见时，只记录 `optional_review=NOT_RUN`，不得单独阻止 Host 修改源码、运行测试、提交、checkpoint 或 handoff，也不得仅因此把 wake 标记为 `BLOCKED_RETRY_NEXT_WAKE` 或把 DevSpace receipt 标记为 failed。Agent 已经创建后则必须观察到 terminal，并处理其返回的真实 P0/P1。
 
 正常 wake 优先使用快速恢复路径，只读取足以证明连续性的最小状态：
 
@@ -37,19 +39,23 @@
 
 上述身份和 digest 与上一正式 handoff 一致时，直接继续 authority cursor。不得默认扫描全部历史 work runs、完整 archive、所有旧 receipts、完整计划正文或无关 Workstream；不得重复分析已完成提交，也不得仅为“确认一下”重跑相同 source manifest 的完整门禁。
 
+`continuation prompt --json` 仍是首选 generated protocol 入口；但如果该单一命令在执行前被平台 safety check 拒绝，而 exact worktree/branch/HEAD、continuation doctor、Workstream context、directive revision、effect journal 和持久 next_action 能共同证明无活动 owner/effect 冲突，则这只是控制入口降级，不是产品 blocker。Supervisor 应从这些正式状态入口恢复同一 authority cursor 后继续 Host 开发；不得据此伪造 owner，也不得绕过真实活动 lease。
+
 只有出现以下真实漂移时才进入异常恢复路径：HEAD 或 branch 不符、manifest digest 变化且来源不明、active owner/claim 与物理执行矛盾、directive revision 未消费、checkpoint/handoff 不完整、unknown external effect、workspace ownership 冲突或 staged/unstaged 来源无法闭合。异常恢复只调查造成漂移的具体 identity；恢复完成后立即回到产品 next_action，不扩展为全历史审计。
 
 验证证据必须绑定 source manifest，而不是仅绑定自然语言任务名。source manifest 至少包含 HEAD、staged tree、unstaged/untracked content hashes 以及会影响测试结果的相关配置/fixture 哈希。对完全相同的 source manifest：
 
 - focused tests 可按局部实现需要运行；
 - full continuation suite 原则上只运行一次；
-- fresh independent review 原则上只运行一次；
+- 可选 fresh independent review 原则上只运行一次；重大 Phase Gate、合入或发布候选边界按其正式门禁执行；
 - strict check、exact-file guard 与 diff check 在 checkpoint 前运行；
 - 已有有效 terminal evidence 时直接复用，不把相同门禁机械重跑当作进展。
 
 源码、相关测试、fixture、schema 或运行合同发生变化时，旧证据只对旧 manifest 有效；必须按变化范围重新运行对应门禁。测试数量、`PASS` 文本或旧 Reviewer 自述不能脱离 source manifest 单独证明当前代码通过。
 
-当一个切片已经通过 full suite、exact-file guard 与独立审查并进入 staged 状态，该 staged checkpoint 立即冻结。commit 或正式 handoff 前，不得继续修改同一批文件形成第三层 WIP；如果 commit 被明确安全或权限边界拒绝，保留精确 staged manifest 和拒绝证据，停止该提交动作，只推进不修改冻结文件的独立安全工作。不得通过换命令、换入口、改措辞、脚本包装或扩大权限绕过拒绝。
+当一个普通切片已经通过适用的 focused/full tests、strict check、exact-file guard、diff check 和结构化 Host 自审，或重大 Gate 已通过其要求的独立审查，并进入 staged 状态，该 staged checkpoint 立即冻结。commit 或正式 handoff 前，不得继续修改同一批文件形成第三层 WIP；如果 commit 被明确安全或权限边界拒绝，保留精确 staged manifest 和拒绝证据，停止该提交动作，只推进不修改冻结文件的独立安全工作。不得通过换命令、换入口、改措辞、脚本包装或扩大权限绕过拒绝。
+
+Wake 只有在真实 owner/Writer 冲突、unknown non-idempotent effect、当前源码或测试失败、Host 读取/写入/命令工具不可用，或 write scope/authority 明确不足时，才可报告 `BLOCKED_RETRY_NEXT_WAKE`。可选 Codex 未创建不是 blocker；只要 Host 完成了代码、测试、正式 source-map、checkpoint 或其他实质推进，wake 应报告 `PROGRESSED`。
 
 每个 wake 结束前必须分别闭合 ACF 与 DevSpace 两套记账：更新 ACF checkpoint，执行 graceful handoff/release，保存 source manifest 与适用验证证据，并将当前 DevSpace work run 置为 terminal。DevSpace receipt completed 不自动等于 ACF checkpoint 已更新；历史 work run 显示 running 也不能在没有 claim/execution/process/effect 的情况下冒充活跃工作。
 
