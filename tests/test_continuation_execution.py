@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -5602,6 +5603,370 @@ class ContinuationExecutionTests(unittest.TestCase):
                 corrupted, content_witnesses=witnesses
             )
 
+    def test_runtime_workspace_content_witnesses_bind_staged_unstaged_and_untracked_bytes(self) -> None:
+        staged = b"staged workspace bytes\n"
+        unstaged = b"unstaged workspace bytes\n"
+        untracked = b"\x00new workspace bytes\r\n"
+        (self.root / "README.md").write_bytes(staged)
+        self._git("add", "README.md")
+        (self.root / "README.md").write_bytes(unstaged)
+        (self.root / "new.bin").write_bytes(untracked)
+
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": observation.head,
+            "index_stage": [
+                {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+                for entry in observation.index_stage
+            ],
+            "tracked_dirty": [
+                {
+                    "path": "README.md",
+                    "staged_state": "present",
+                    "staged_digest": continuation_transaction.workspace_content_digest(staged),
+                    "unstaged_state": "present",
+                    "unstaged_digest": continuation_transaction.workspace_content_digest(unstaged),
+                }
+            ],
+            "untracked": [
+                {
+                    "path": "new.bin",
+                    "kind": "file",
+                    "content_digest": continuation_transaction.workspace_content_digest(untracked),
+                    "symlink_target": None,
+                }
+            ],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-07T07:00:00Z",
+        }
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        package = self._protocol_v2_transaction_package()
+        package["expected_head"] = components["head"]
+        package["prepared_workspace_fingerprint"] = fingerprint["fingerprint_digest"]
+        package["prepared_workspace_snapshot_digest"] = (
+            continuation_transaction.prepared_workspace_snapshot_digest(components)
+        )
+        package["package_digest"] = continuation_transaction.transaction_package_digest(package)
+
+        evidence = continuation_recovery_commands.sample_runtime_workspace_content_witnesses(
+            self.root, components
+        )
+        self.assertEqual(
+            {
+                ("tracked_dirty", 0, "staged_digest"): staged,
+                ("tracked_dirty", 0, "unstaged_digest"): unstaged,
+                ("untracked", 0, "content_digest"): untracked,
+            },
+            evidence.witness_mapping(),
+        )
+        binding = continuation_recovery_commands.validate_runtime_prepared_workspace_binding(
+            self.root, package, components, fingerprint
+        )
+        self.assertEqual(fingerprint, binding["fingerprint"])
+
+        operation_root = Path(self._home.name) / "operation"
+        operation_root.mkdir()
+        published = continuation_recovery_commands.publish_runtime_prepared_workspace_binding(
+            self.root, operation_root, package, components, fingerprint
+        )
+        self.assertEqual("created", published["publication"])
+        prepared_path = operation_root / "prepared-workspace-components.json"
+        self.assertEqual(
+            continuation_transaction.canonical_json_bytes(components),
+            prepared_path.read_bytes(),
+        )
+        replayed = continuation_recovery_commands.publish_runtime_prepared_workspace_binding(
+            self.root, operation_root, package, components, fingerprint
+        )
+        self.assertEqual("replayed", replayed["publication"])
+        prepared_path.write_bytes(b"{}")
+        with self.assertRaises(continuation_transaction.ContinuationImmutableConflict):
+            continuation_recovery_commands.publish_runtime_prepared_workspace_binding(
+                self.root, operation_root, package, components, fingerprint
+            )
+
+        # Porcelain status remains the same for ordinary same-status content
+        # drift, so the exact-byte witness must independently reject it.
+        (self.root / "new.bin").write_bytes(b"different untracked bytes\n")
+        with self.assertRaises(continuation_recovery_commands.RuntimeWorkspaceObservationError) as captured:
+            continuation_recovery_commands.validate_runtime_prepared_workspace_binding(
+                self.root, package, components, fingerprint
+            )
+        self.assertEqual("workspace_binding_mismatch", captured.exception.reason)
+
+        (self.root / "new.bin").write_bytes(untracked)
+        (self.root / "README.md").write_bytes(b"different unstaged bytes\n")
+        with self.assertRaises(continuation_recovery_commands.RuntimeWorkspaceObservationError) as captured:
+            continuation_recovery_commands.validate_runtime_prepared_workspace_binding(
+                self.root, package, components, fingerprint
+            )
+        self.assertEqual("workspace_binding_mismatch", captured.exception.reason)
+
+    def test_runtime_workspace_content_witnesses_fail_closed_on_untracked_budget(self) -> None:
+        content = b"12345"
+        (self.root / "new.bin").write_bytes(content)
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": observation.head,
+            "index_stage": [
+                {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+                for entry in observation.index_stage
+            ],
+            "tracked_dirty": [],
+            "untracked": [
+                {
+                    "path": "new.bin",
+                    "kind": "file",
+                    "content_digest": continuation_transaction.workspace_content_digest(content),
+                    "symlink_target": None,
+                }
+            ],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-07T07:00:00Z",
+        }
+        with patch.object(continuation_recovery_commands, "RUNTIME_WORKSPACE_CONTENT_MAX_BYTES", 4):
+            with self.assertRaises(continuation_recovery_commands.RuntimeWorkspaceObservationError) as captured:
+                continuation_recovery_commands.sample_runtime_workspace_content_witnesses(
+                    self.root, components
+                )
+        self.assertEqual("workspace_content_over_budget", captured.exception.reason)
+
+    def test_runtime_workspace_node_rejects_symlink_that_returns_after_deadline(self) -> None:
+        clock = [0.0]
+        symlink_stat = SimpleNamespace(
+            st_mode=stat.S_IFLNK | 0o777,
+            st_dev=1,
+            st_ino=2,
+            st_size=6,
+            st_mtime_ns=3,
+        )
+
+        def delayed_readlink(_path: Path) -> str:
+            clock[0] = 11.0
+            return "target"
+
+        with (
+            patch.object(
+                continuation_recovery_commands.time,
+                "monotonic",
+                side_effect=lambda: clock[0],
+            ),
+            patch.object(
+                continuation_recovery_commands.os,
+                "lstat",
+                return_value=symlink_stat,
+            ),
+            patch.object(
+                continuation_recovery_commands.os,
+                "readlink",
+                side_effect=delayed_readlink,
+            ),
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands._runtime_workspace_node(
+                    Path("."), "link", deadline=10.0
+                )
+
+        self.assertEqual("workspace_content_timeout", captured.exception.reason)
+
+    def test_runtime_workspace_content_witnesses_rejects_pass_completed_after_deadline(self) -> None:
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": observation.head,
+            "index_stage": [
+                {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+                for entry in observation.index_stage
+            ],
+            "tracked_dirty": [],
+            "untracked": [],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-07T07:00:00Z",
+        }
+        clock = [0.0]
+
+        def delayed_collection(*_args, **_kwargs):
+            clock[0] = 11.0
+            return {}, [], []
+
+        with (
+            patch.object(
+                continuation_recovery_commands,
+                "sample_stable_git_head_index",
+                return_value=observation,
+            ),
+            patch.object(
+                continuation_recovery_commands,
+                "_collect_runtime_workspace_content_witnesses",
+                side_effect=delayed_collection,
+            ),
+            patch.object(
+                continuation_recovery_commands.time,
+                "monotonic",
+                side_effect=lambda: clock[0],
+            ),
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_runtime_workspace_content_witnesses(
+                    self.root, components
+                )
+
+        self.assertEqual("workspace_content_timeout", captured.exception.reason)
+
+    def test_runtime_workspace_content_witnesses_enforces_two_pass_total_byte_budget(self) -> None:
+        contents = {
+            "one.bin": b"1111",
+            "two.bin": b"2222",
+            "three.bin": b"3333",
+        }
+        for path, content in contents.items():
+            (self.root / path).write_bytes(content)
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": observation.head,
+            "index_stage": [
+                {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+                for entry in observation.index_stage
+            ],
+            "tracked_dirty": [],
+            "untracked": [
+                {
+                    "path": path,
+                    "kind": "file",
+                    "content_digest": continuation_transaction.workspace_content_digest(content),
+                    "symlink_target": None,
+                }
+                for path, content in sorted(contents.items())
+            ],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-07T07:00:00Z",
+        }
+        with (
+            patch.object(continuation_recovery_commands, "RUNTIME_WORKSPACE_CONTENT_MAX_BYTES", 4),
+            patch.object(
+                continuation_recovery_commands,
+                "RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_BYTES",
+                12,
+            ),
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_runtime_workspace_content_witnesses(
+                    self.root, components
+                )
+
+        self.assertEqual("workspace_content_over_budget", captured.exception.reason)
+
+    def test_runtime_workspace_content_witnesses_enforces_two_pass_total_entry_budget(self) -> None:
+        paths = ("empty-one.bin", "empty-two.bin")
+        for path in paths:
+            (self.root / path).write_bytes(b"")
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": observation.head,
+            "index_stage": [
+                {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+                for entry in observation.index_stage
+            ],
+            "tracked_dirty": [],
+            "untracked": [
+                {
+                    "path": path,
+                    "kind": "file",
+                    "content_digest": continuation_transaction.workspace_content_digest(b""),
+                    "symlink_target": None,
+                }
+                for path in paths
+            ],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-07T07:00:00Z",
+        }
+        with patch.object(
+            continuation_recovery_commands,
+            "RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_ENTRIES",
+            2,
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_runtime_workspace_content_witnesses(
+                    self.root, components
+                )
+
+        self.assertEqual("workspace_content_over_budget", captured.exception.reason)
+
+    def test_runtime_workspace_content_witnesses_preserve_cached_delete_plus_untracked_same_path(self) -> None:
+        content = (self.root / "README.md").read_bytes()
+        self._git("rm", "--cached", "--", "README.md")
+        observation = continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        components = {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": observation.head,
+            "index_stage": [
+                {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+                for entry in observation.index_stage
+            ],
+            "tracked_dirty": [
+                {
+                    "path": "README.md",
+                    "staged_state": "absent",
+                    "staged_digest": None,
+                    "unstaged_state": "absent",
+                    "unstaged_digest": None,
+                }
+            ],
+            "untracked": [
+                {
+                    "path": "README.md",
+                    "kind": "file",
+                    "content_digest": continuation_transaction.workspace_content_digest(content),
+                    "symlink_target": None,
+                }
+            ],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-07T07:00:00Z",
+        }
+        evidence = continuation_recovery_commands.sample_runtime_workspace_content_witnesses(
+            self.root, components
+        )
+        self.assertEqual(
+            {("untracked", 0, "content_digest"): content},
+            evidence.witness_mapping(),
+        )
+
     def test_runtime_git_index_parser_preserves_binary_framed_unicode_path(self) -> None:
         raw_path = "目录 space/文件\t行\n😀.txt".encode("utf-8")
         raw = b"100644 " + (b"b" * 40) + b" 0\t" + raw_path + b"\x00"
@@ -5985,18 +6350,22 @@ class ContinuationExecutionTests(unittest.TestCase):
     def test_stable_git_head_index_sampler_fails_closed_on_index_drift(self) -> None:
         head = ("a" * 40).encode("ascii") + b"\n"
         first_index = b""
+        first_flags = b""
         first_status = b""
         second_index = b"100644 " + (b"b" * 40) + b" 0\tnew.txt\x00"
+        second_flags = b"H new.txt\x00"
         second_status = b"? new.txt\x00"
         tree = b"100644 blob " + (b"c" * 40) + b"\tREADME.md\x00"
         observed = [
             b"\n",
             head,
             first_index,
+            first_flags,
             first_status,
             head,
             tree,
             second_index,
+            second_flags,
             second_status,
             head,
         ]
@@ -6033,6 +6402,7 @@ class ContinuationExecutionTests(unittest.TestCase):
     def test_stable_git_head_index_sampler_fails_closed_on_status_only_drift(self) -> None:
         head = ("a" * 40).encode("ascii") + b"\n"
         stable_index = b""
+        stable_flags = b""
         first_status = b""
         second_status = b"? new.txt\x00"
         tree = b"100644 blob " + (b"c" * 40) + b"\tREADME.md\x00"
@@ -6040,10 +6410,12 @@ class ContinuationExecutionTests(unittest.TestCase):
             b"\n",
             head,
             stable_index,
+            stable_flags,
             first_status,
             head,
             tree,
             stable_index,
+            stable_flags,
             second_status,
             head,
         ]
@@ -6057,6 +6429,83 @@ class ContinuationExecutionTests(unittest.TestCase):
             ) as captured:
                 continuation_recovery_commands.sample_stable_git_head_index(self.root)
         self.assertEqual("changed_during_sample", captured.exception.reason)
+
+    def test_stable_git_head_index_sampler_rejects_hidden_index_flags(self) -> None:
+        for enabled in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(enabled=enabled):
+                original = (self.root / "README.md").read_bytes()
+                self._git("update-index", enabled, "--", "README.md")
+                try:
+                    (self.root / "README.md").write_bytes(b"hidden worktree drift\n")
+                    with self.assertRaises(
+                        continuation_recovery_commands.RuntimeWorkspaceObservationError
+                    ) as captured:
+                        continuation_recovery_commands.sample_stable_git_head_index(self.root)
+                    self.assertEqual("git_index_flags_unsafe", captured.exception.reason)
+                finally:
+                    (self.root / "README.md").write_bytes(original)
+                    disabled = "--no-assume-unchanged" if enabled == "--assume-unchanged" else "--no-skip-worktree"
+                    self._git("update-index", disabled, "--", "README.md")
+
+    def test_stable_git_head_index_sampler_rejects_clean_hidden_index_flag(self) -> None:
+        self._git("update-index", "--skip-worktree", "--", "README.md")
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as captured:
+            continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        self.assertEqual("git_index_flags_unsafe", captured.exception.reason)
+
+    def test_stable_git_head_index_sampler_rejects_combined_index_flags(self) -> None:
+        self._git("update-index", "--assume-unchanged", "--", "README.md")
+        self._git("update-index", "--skip-worktree", "--", "README.md")
+        with self.assertRaises(
+            continuation_recovery_commands.RuntimeWorkspaceObservationError
+        ) as captured:
+            continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        self.assertEqual("git_index_flags_unsafe", captured.exception.reason)
+
+    def test_stable_git_head_index_sampler_detects_index_flag_drift(self) -> None:
+        original_capture = continuation_recovery_commands._run_runtime_git_bytes
+        captures = 0
+
+        def capture(root, args, *, deadline):
+            nonlocal captures
+            raw = original_capture(root, args, deadline=deadline)
+            if args[:2] == ("ls-files", "-v"):
+                captures += 1
+                if captures == 2:
+                    return raw.replace(b"H README.md\x00", b"h README.md\x00")
+            return raw
+
+        with patch.object(
+            continuation_recovery_commands, "_run_runtime_git_bytes", side_effect=capture
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_stable_git_head_index(self.root)
+        self.assertEqual("changed_during_sample", captured.exception.reason)
+        self.assertEqual(2, captures)
+
+    def test_stable_git_head_index_sampler_rejects_incomplete_or_duplicate_flags(self) -> None:
+        original_capture = continuation_recovery_commands._run_runtime_git_bytes
+        for mutated in (b"", b"H README.md\x00H README.md\x00", b"H README.md"):
+            with self.subTest(mutated=mutated):
+                def capture(root, args, *, deadline):
+                    if args[:2] == ("ls-files", "-v"):
+                        return mutated
+                    return original_capture(root, args, deadline=deadline)
+
+                with patch.object(
+                    continuation_recovery_commands, "_run_runtime_git_bytes", side_effect=capture
+                ), patch.object(
+                    continuation_recovery_commands, "RUNTIME_GIT_OBSERVATION_TIMEOUT_SECONDS", 15.0
+                ):
+                    with self.assertRaises(
+                        continuation_recovery_commands.RuntimeWorkspaceObservationError
+                    ) as captured:
+                        continuation_recovery_commands.sample_stable_git_head_index(self.root)
+                self.assertEqual("git_output_invalid", captured.exception.reason)
 
     def test_stable_git_head_index_sampler_rejects_subdirectory_hiding_gitlink(self) -> None:
         (self.root / "src").mkdir()

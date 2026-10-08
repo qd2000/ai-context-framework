@@ -1237,6 +1237,55 @@ def validate_prepared_workspace_binding(
     }
 
 
+def publish_prepared_workspace_components(
+    operation_root: Path,
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+    *,
+    content_witnesses: Mapping[tuple[str, int, str], bytes],
+) -> dict[str, Any]:
+    """Publish and reopen the immutable prepared workspace component record.
+
+    The package fixes the locator to ``prepared-workspace-components.json``.
+    Publication is create-if-absent and exact-byte replay only; an existing
+    mismatch is therefore an immutable conflict rather than an overwrite.
+    The reopened record is parsed and rebound to the package/fingerprint so a
+    successful return proves the durable bytes, not merely the caller object.
+    """
+
+    binding = validate_prepared_workspace_binding(
+        package,
+        components,
+        fingerprint,
+        content_witnesses=content_witnesses,
+    )
+    validated_package = validate_transaction_package(package)
+    locator = validated_package["prepared_workspace_snapshot_locator"]
+    path = _resolve_runtime_locator(Path(operation_root), locator)
+    canonical_components = canonical_json_bytes(binding["components"])
+    publication = publish_immutable_bytes(path, canonical_components)
+    try:
+        reopened_bytes = path.read_bytes()
+        reopened = json.loads(reopened_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ContinuationImmutableConflict(path) from exc
+    if reopened_bytes != canonical_components:
+        raise ContinuationImmutableConflict(path)
+    reopened_binding = validate_prepared_workspace_binding(
+        validated_package,
+        reopened,
+        binding["fingerprint"],
+        content_witnesses=content_witnesses,
+    )
+    return {
+        "publication": publication,
+        "locator": locator,
+        "snapshot_digest": reopened_binding["snapshot_digest"],
+        "fingerprint_digest": reopened_binding["fingerprint"]["fingerprint_digest"],
+    }
+
+
 def _validate_effect_journal_entry(entry: Any, *, index: int) -> dict[str, Any]:
     if not isinstance(entry, Mapping):
         raise ContinuationCanonicalJsonError(f"effect journal entry {index} must be an object")
@@ -4322,6 +4371,7 @@ __all__ = [
     "publish_live_guard_from_lookup_pending",
     "operation_id",
     "publish_immutable_bytes",
+    "publish_prepared_workspace_components",
     "publish_transaction_guard_proposal",
     "read_initial_guard_recovery_snapshot",
     "request_payload_digest",

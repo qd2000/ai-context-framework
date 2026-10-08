@@ -11,6 +11,7 @@ import argparse
 import os
 import queue
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -34,9 +35,16 @@ from ai_context_framework.commands import continuation_coordination as coordinat
 _FULL_GIT_OBJECT_ID_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
 _OPERATION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS = 5.0
-RUNTIME_GIT_OBSERVATION_TIMEOUT_SECONDS = 5.0
+# Eleven bounded Git probes, including the two independent index-flag reads.
+# A five-second aggregate deadline proved insufficient for Windows process
+# startup under the full continuation suite; retain a bounded 15s window.
+RUNTIME_GIT_OBSERVATION_TIMEOUT_SECONDS = 15.0
 RUNTIME_GIT_OBSERVATION_MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 RUNTIME_GIT_OBSERVATION_CLEANUP_TIMEOUT_SECONDS = 2.0
+RUNTIME_WORKSPACE_CONTENT_TIMEOUT_SECONDS = 10.0
+RUNTIME_WORKSPACE_CONTENT_MAX_BYTES = 32 * 1024 * 1024
+RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_BYTES = 128 * 1024 * 1024
+RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_ENTRIES = 4096
 _WINDOWS_CREATE_SUSPENDED = 0x00000004
 _RUNTIME_GIT_ROUTING_ENV = (
     "GIT_DIR",
@@ -145,7 +153,75 @@ class StableGitHeadIndexObservation:
     index_stage: tuple[continuation_transaction.RuntimeGitIndexStageEntry, ...]
     status_candidates: tuple[RuntimeGitStatusCandidate, ...]
     raw_index: bytes
+    raw_flags: bytes
     raw_status: bytes
+
+
+@dataclass(frozen=True)
+class RuntimeWorkspaceContentEvidence:
+    """Exact staged/unstaged/untracked bytes bound to one stable Git window.
+
+    The tuple representation keeps the captured evidence immutable after the
+    sampler returns.  It deliberately does not grant writer authority or prove
+    concurrent-writer exclusion; callers must satisfy those outer protocol
+    gates separately.
+    """
+
+    head: str
+    raw_index: bytes
+    raw_status: bytes
+    content_witnesses: tuple[tuple[tuple[str, int, str], bytes], ...]
+
+    def witness_mapping(self) -> dict[tuple[str, int, str], bytes]:
+        return {key: value for key, value in self.content_witnesses}
+
+
+@dataclass
+class _RuntimeWorkspaceContentBudget:
+    """Shared retained-content ceiling for both exact-byte sampling passes."""
+
+    max_bytes: int
+    max_entries: int
+    retained_bytes: int = 0
+    retained_entries: int = 0
+
+    def reserve(self, size: int, *, label: str) -> None:
+        if size < 0:
+            raise RuntimeWorkspaceObservationError(
+                "git_output_invalid", f"runtime workspace content size is invalid: {label}"
+            )
+        if (
+            self.retained_entries >= self.max_entries
+            or size > self.max_bytes - self.retained_bytes
+        ):
+            raise RuntimeWorkspaceObservationError(
+                "workspace_content_over_budget",
+                "runtime workspace exact-content evidence exceeds the cumulative "
+                f"byte/entry budget while retaining: {label}",
+            )
+        self.retained_entries += 1
+        self.retained_bytes += size
+
+
+def _new_runtime_workspace_content_budget() -> _RuntimeWorkspaceContentBudget:
+    return _RuntimeWorkspaceContentBudget(
+        max_bytes=RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_BYTES,
+        max_entries=RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_ENTRIES,
+    )
+
+
+def _require_runtime_workspace_deadline(deadline: float) -> None:
+    """Reject a successful observation once its absolute deadline has elapsed.
+
+    Synchronous filesystem calls cannot be pre-empted portably.  They are
+    therefore checked on both sides so a call that returns after the deadline
+    can never produce successful evidence.
+    """
+
+    if time.monotonic() >= deadline:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_content_timeout", "runtime workspace content sampling timed out"
+        )
 
 
 def _runtime_git_environment() -> dict[str, str]:
@@ -750,10 +826,45 @@ def parse_runtime_git_status_candidates(
     return tuple(parsed)
 
 
-def sample_stable_git_head_index(root: Path) -> StableGitHeadIndexObservation:
-    """Observe a bounded H1/I1/S1 -> H2/tree/I2/S2 -> H3 Git window.
+def _validate_runtime_git_index_flags(
+    raw: bytes,
+    index_stage: tuple[continuation_transaction.RuntimeGitIndexStageEntry, ...],
+) -> None:
+    """Fail closed on hidden index flags and incomplete tracked-path coverage.
 
-    Equality of the repeated endpoint reads rejects observable HEAD, index,
+    ``ls-files --stage`` does not expose assume-unchanged / skip-worktree.
+    Their ``ls-files -v`` tags can hide changed tracked bytes from porcelain
+    status, so only the ordinary uppercase H tag is accepted.  Compare the
+    complete path multiset with the stage-index entries, not merely a subset.
+    """
+
+    if raw and not raw.endswith(b"\x00"):
+        raise RuntimeWorkspaceObservationError(
+            "git_output_invalid", "runtime Git index flags output is truncated"
+        )
+    observed_paths: list[str] = []
+    for record in raw[:-1].split(b"\x00") if raw else []:
+        if len(record) < 3 or record[1:2] != b" ":
+            raise RuntimeWorkspaceObservationError(
+                "git_output_invalid", "runtime Git index flags record is malformed"
+            )
+        path = _parse_runtime_status_path(record[2:], label="runtime Git index flags")
+        if record[:1] != b"H":
+            raise RuntimeWorkspaceObservationError(
+                "git_index_flags_unsafe",
+                f"runtime Git index flags hide or alter tracked worktree observation: {path}",
+            )
+        observed_paths.append(path)
+    if sorted(observed_paths) != sorted(entry.path for entry in index_stage):
+        raise RuntimeWorkspaceObservationError(
+            "git_output_invalid", "runtime Git index flags do not cover exactly the staged index paths"
+        )
+
+
+def sample_stable_git_head_index(root: Path) -> StableGitHeadIndexObservation:
+    """Observe a bounded H1/I1/V1/S1 -> H2/tree/I2/V2/S2 -> H3 Git window.
+
+    Equality of repeated reads rejects observable HEAD, index, index-flag,
     and status drift during this window.  It does not exclude A -> B -> A ABA
     changes between reads, nor same-status exact-content changes.  The fixed
     HEAD tree is also checked so a staged deletion cannot hide a
@@ -796,6 +907,13 @@ def sample_stable_git_head_index(root: Path) -> StableGitHeadIndexObservation:
             deadline=deadline,
         )
 
+    def read_flags() -> bytes:
+        return _run_runtime_git_bytes(
+            root,
+            ("ls-files", "-v", "-z", "--full-name", "--"),
+            deadline=deadline,
+        )
+
     def read_status() -> bytes:
         return _run_runtime_git_bytes(
             root,
@@ -812,6 +930,7 @@ def sample_stable_git_head_index(root: Path) -> StableGitHeadIndexObservation:
 
     head1 = read_head()
     index1 = read_index()
+    flags1 = read_flags()
     status1 = read_status()
     head2 = read_head()
     head_tree = _run_runtime_git_bytes(
@@ -820,11 +939,18 @@ def sample_stable_git_head_index(root: Path) -> StableGitHeadIndexObservation:
         deadline=deadline,
     )
     index2 = read_index()
+    flags2 = read_flags()
     status2 = read_status()
     head3 = read_head()
-    if head1 != head2 or head1 != head3 or index1 != index2 or status1 != status2:
+    if (
+        head1 != head2
+        or head1 != head3
+        or index1 != index2
+        or flags1 != flags2
+        or status1 != status2
+    ):
         raise RuntimeWorkspaceObservationError(
-            "changed_during_sample", "runtime Git HEAD/index/status changed during observation"
+            "changed_during_sample", "runtime Git HEAD/index/flags/status changed during observation"
         )
     try:
         index_stage = continuation_transaction.parse_runtime_git_index_stage(
@@ -835,13 +961,477 @@ def sample_stable_git_head_index(root: Path) -> StableGitHeadIndexObservation:
         raise RuntimeWorkspaceObservationError(
             "git_output_invalid", str(exc)
         ) from exc
+    _validate_runtime_git_index_flags(flags1, index_stage)
     status_candidates = parse_runtime_git_status_candidates(status1, head=head1)
     return StableGitHeadIndexObservation(
         head=head1,
         index_stage=index_stage,
         status_candidates=status_candidates,
         raw_index=index1,
+        raw_flags=flags1,
         raw_status=status1,
+    )
+
+
+def _runtime_workspace_path(root: Path, path: str) -> Path:
+    """Return one already-validated repository-relative path without resolving links."""
+
+    return root.joinpath(*path.split("/"))
+
+
+def _runtime_workspace_node(
+    root: Path,
+    path: str,
+    *,
+    deadline: float,
+    budget: _RuntimeWorkspaceContentBudget | None = None,
+) -> tuple[str, bytes | None, str | None]:
+    """Read one worktree node exactly and fail closed on replacement/unsupported type."""
+
+    if budget is None:
+        budget = _new_runtime_workspace_content_budget()
+    _require_runtime_workspace_deadline(deadline)
+    node = _runtime_workspace_path(root, path)
+    try:
+        before = os.lstat(node)
+    except FileNotFoundError as exc:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_path_missing", f"runtime workspace path disappeared: {path}"
+        ) from exc
+    _require_runtime_workspace_deadline(deadline)
+
+    if stat.S_ISLNK(before.st_mode):
+        try:
+            _require_runtime_workspace_deadline(deadline)
+            target = os.readlink(node)
+            _require_runtime_workspace_deadline(deadline)
+            after = os.lstat(node)
+            _require_runtime_workspace_deadline(deadline)
+        except OSError as exc:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_path_unreadable", f"runtime workspace symlink could not be read: {path}"
+            ) from exc
+        if (
+            before.st_dev,
+            before.st_ino,
+            before.st_mode,
+            before.st_size,
+            before.st_mtime_ns,
+        ) != (
+            after.st_dev,
+            after.st_ino,
+            after.st_mode,
+            after.st_size,
+            after.st_mtime_ns,
+        ):
+            raise RuntimeWorkspaceObservationError(
+                "changed_during_sample", f"runtime workspace symlink changed while sampled: {path}"
+            )
+        encoded_target = os.fsencode(target)
+        budget.reserve(len(encoded_target), label=f"worktree symlink {path}")
+        _require_runtime_workspace_deadline(deadline)
+        return "symlink", encoded_target, target
+
+    if not stat.S_ISREG(before.st_mode):
+        raise RuntimeWorkspaceObservationError(
+            "workspace_path_unsupported",
+            f"runtime workspace path is neither a regular file nor symlink: {path}",
+        )
+
+    content = bytearray()
+    if before.st_size > RUNTIME_WORKSPACE_CONTENT_MAX_BYTES:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_content_over_budget",
+            f"runtime workspace file exceeds the bounded content budget: {path}",
+        )
+    budget.reserve(before.st_size, label=f"worktree file {path}")
+    try:
+        _require_runtime_workspace_deadline(deadline)
+        with node.open("rb", buffering=0) as stream:
+            opened = os.fstat(stream.fileno())
+            _require_runtime_workspace_deadline(deadline)
+            if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+                raise RuntimeWorkspaceObservationError(
+                    "changed_during_sample", f"runtime workspace file was replaced before read: {path}"
+                )
+            while True:
+                _require_runtime_workspace_deadline(deadline)
+                chunk = stream.read(min(64 * 1024, RUNTIME_WORKSPACE_CONTENT_MAX_BYTES - len(content) + 1))
+                _require_runtime_workspace_deadline(deadline)
+                if not chunk:
+                    break
+                content.extend(chunk)
+                if len(content) > RUNTIME_WORKSPACE_CONTENT_MAX_BYTES:
+                    raise RuntimeWorkspaceObservationError(
+                        "workspace_content_over_budget",
+                        f"runtime workspace file exceeds the bounded content budget: {path}",
+                    )
+            opened_after = os.fstat(stream.fileno())
+            _require_runtime_workspace_deadline(deadline)
+        after = os.lstat(node)
+        _require_runtime_workspace_deadline(deadline)
+    except RuntimeWorkspaceObservationError:
+        raise
+    except OSError as exc:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_path_unreadable", f"runtime workspace file could not be read: {path}"
+        ) from exc
+
+    before_identity = (
+        before.st_dev,
+        before.st_ino,
+        before.st_mode,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+    if before_identity != (
+        opened_after.st_dev,
+        opened_after.st_ino,
+        opened_after.st_mode,
+        opened_after.st_size,
+        opened_after.st_mtime_ns,
+    ) or before_identity != (
+        after.st_dev,
+        after.st_ino,
+        after.st_mode,
+        after.st_size,
+        after.st_mtime_ns,
+    ):
+        raise RuntimeWorkspaceObservationError(
+            "changed_during_sample", f"runtime workspace file changed while sampled: {path}"
+        )
+    if len(content) != before.st_size:
+        raise RuntimeWorkspaceObservationError(
+            "changed_during_sample", f"runtime workspace file size changed while sampled: {path}"
+        )
+    _require_runtime_workspace_deadline(deadline)
+    return "file", bytes(content), None
+
+
+def _runtime_staged_blob(
+    root: Path,
+    oid: str,
+    *,
+    deadline: float,
+    budget: _RuntimeWorkspaceContentBudget | None = None,
+) -> bytes:
+    if budget is None:
+        budget = _new_runtime_workspace_content_budget()
+    _require_runtime_workspace_deadline(deadline)
+    raw_size = _run_runtime_git_bytes(root, ("cat-file", "-s", oid), deadline=deadline)
+    _require_runtime_workspace_deadline(deadline)
+    if re.fullmatch(rb"[0-9]+\r?\n", raw_size) is None:
+        raise RuntimeWorkspaceObservationError(
+            "git_output_invalid", "runtime Git staged blob size is malformed"
+        )
+    size = int(raw_size.strip())
+    if size > RUNTIME_WORKSPACE_CONTENT_MAX_BYTES:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_content_over_budget",
+            f"runtime staged blob exceeds the bounded content budget: {oid}",
+        )
+    budget.reserve(size, label=f"staged blob {oid}")
+    content = _run_runtime_git_bytes(root, ("cat-file", "blob", oid), deadline=deadline)
+    _require_runtime_workspace_deadline(deadline)
+    if len(content) != size:
+        raise RuntimeWorkspaceObservationError(
+            "git_output_invalid", "runtime Git staged blob size does not match cat-file output"
+        )
+    return content
+
+
+def _collect_runtime_workspace_content_witnesses(
+    root: Path,
+    components: Mapping[str, Any],
+    observation: StableGitHeadIndexObservation,
+    *,
+    deadline: float,
+    budget: _RuntimeWorkspaceContentBudget,
+) -> tuple[dict[tuple[str, int, str], bytes], list[dict[str, str]], list[dict[str, str]]]:
+    """Collect exact content leaves for a structurally matching stable observation."""
+
+    _require_runtime_workspace_deadline(deadline)
+    index_stage = [
+        {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+        for entry in observation.index_stage
+    ]
+    _require_runtime_workspace_deadline(deadline)
+    if components["head"] != observation.head or components["index_stage"] != index_stage:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_binding_mismatch", "runtime HEAD/index does not match prepared workspace components"
+        )
+
+    candidates = observation.status_candidates
+    if any(candidate.kind == "unmerged" for candidate in candidates):
+        raise RuntimeWorkspaceObservationError(
+            "workspace_status_unsupported", "runtime workspace contains an unmerged path"
+        )
+    tracked = {candidate.path: candidate for candidate in candidates if candidate.kind == "tracked"}
+    untracked = {candidate.path: candidate for candidate in candidates if candidate.kind == "untracked"}
+    expected_tracked = [entry["path"] for entry in components["tracked_dirty"]]
+    expected_untracked = [entry["path"] for entry in components["untracked"]]
+    if set(expected_tracked) != set(tracked):
+        raise RuntimeWorkspaceObservationError(
+            "workspace_binding_mismatch", "runtime tracked-dirty paths do not match prepared components"
+        )
+    if set(expected_untracked) != set(untracked):
+        raise RuntimeWorkspaceObservationError(
+            "workspace_binding_mismatch", "runtime untracked paths do not match prepared components"
+        )
+    if components["rename_copy"]:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_status_unsupported",
+            "runtime --no-renames observation cannot prove non-empty rename/copy components",
+        )
+
+    stage_zero = {entry.path: entry for entry in observation.index_stage if entry.stage == 0}
+    node_cache: dict[str, tuple[str, bytes | None, str | None]] = {}
+
+    def read_node(path: str) -> tuple[str, bytes | None, str | None]:
+        cached = node_cache.get(path)
+        if cached is None:
+            cached = _runtime_workspace_node(root, path, deadline=deadline, budget=budget)
+            node_cache[path] = cached
+        return cached
+
+    witnesses: dict[tuple[str, int, str], bytes] = {}
+    stat_only_paths: set[str] = set()
+    for index, entry in enumerate(components["tracked_dirty"]):
+        _require_runtime_workspace_deadline(deadline)
+        path = entry["path"]
+        candidate = tracked[path]
+        if candidate.xy is None or len(candidate.modes) != 3 or len(candidate.oids) != 2:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_status_unsupported", f"runtime tracked path lacks ordinary status metadata: {path}"
+            )
+        head_mode, index_mode, worktree_mode = candidate.modes
+        head_oid, index_oid = candidate.oids
+        staged_present = index_mode != "000000"
+        unstaged_present = worktree_mode != "000000"
+        if entry["staged_state"] != ("present" if staged_present else "absent"):
+            raise RuntimeWorkspaceObservationError(
+                "workspace_binding_mismatch", f"runtime staged state does not match prepared component: {path}"
+            )
+        if entry["unstaged_state"] != ("present" if unstaged_present else "absent"):
+            raise RuntimeWorkspaceObservationError(
+                "workspace_binding_mismatch", f"runtime unstaged state does not match prepared component: {path}"
+            )
+
+        staged_bytes: bytes | None = None
+        if staged_present:
+            indexed = stage_zero.get(path)
+            if indexed is None or indexed.mode != index_mode or indexed.oid != index_oid:
+                raise RuntimeWorkspaceObservationError(
+                    "workspace_binding_mismatch", f"runtime index entry disagrees with status metadata: {path}"
+                )
+            staged_bytes = _runtime_staged_blob(
+                root, index_oid, deadline=deadline, budget=budget
+            )
+            witnesses[("tracked_dirty", index, "staged_digest")] = staged_bytes
+
+        unstaged_bytes: bytes | None = None
+        if unstaged_present:
+            node_kind, node_bytes, _ = read_node(path)
+            expected_kind = "symlink" if worktree_mode == "120000" else "file"
+            if node_kind != expected_kind or node_bytes is None:
+                raise RuntimeWorkspaceObservationError(
+                    "workspace_binding_mismatch", f"runtime worktree node type does not match Git status: {path}"
+                )
+            unstaged_bytes = node_bytes
+            witnesses[("tracked_dirty", index, "unstaged_digest")] = unstaged_bytes
+
+        if (
+            head_mode != index_mode
+            and head_mode in {"100644", "100755"}
+            and index_mode in {"100644", "100755"}
+            and head_oid == index_oid
+        ) or (
+            index_mode != worktree_mode
+            and index_mode in {"100644", "100755"}
+            and worktree_mode in {"100644", "100755"}
+            and staged_bytes is not None
+            and staged_bytes == unstaged_bytes
+        ):
+            stat_only_paths.add(path)
+
+    for index, entry in enumerate(components["untracked"]):
+        _require_runtime_workspace_deadline(deadline)
+        path = entry["path"]
+        node_kind, node_bytes, target = read_node(path)
+        if entry["kind"] != node_kind:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_binding_mismatch", f"runtime untracked node type does not match prepared component: {path}"
+            )
+        if node_kind == "file":
+            if node_bytes is None or entry["symlink_target"] is not None:
+                raise RuntimeWorkspaceObservationError(
+                    "workspace_binding_mismatch", f"runtime untracked file evidence is invalid: {path}"
+                )
+            witnesses[("untracked", index, "content_digest")] = node_bytes
+        elif entry["symlink_target"] != target:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_binding_mismatch", f"runtime untracked symlink target does not match: {path}"
+            )
+
+    current_symlinks: dict[str, str] = {}
+    candidate_by_path = {candidate.path: candidate for candidate in candidates if candidate.kind == "tracked"}
+    possible_symlinks = {
+        entry.path for entry in observation.index_stage if entry.stage == 0 and entry.mode == "120000"
+    }
+    possible_symlinks.update(
+        candidate.path
+        for candidate in tracked.values()
+        if len(candidate.modes) == 3 and candidate.modes[2] == "120000"
+    )
+    for path in possible_symlinks:
+        _require_runtime_workspace_deadline(deadline)
+        candidate = candidate_by_path.get(path)
+        if candidate is not None and len(candidate.modes) == 3 and candidate.modes[2] != "120000":
+            continue
+        try:
+            node_kind, _, target = read_node(path)
+        except RuntimeWorkspaceObservationError as exc:
+            if candidate is not None and len(candidate.modes) == 3 and candidate.modes[2] == "000000":
+                continue
+            raise
+        if node_kind != "symlink" or target is None:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_binding_mismatch", f"runtime tracked symlink is not a symlink: {path}"
+            )
+        current_symlinks[path] = target
+
+    symlink_entries = [
+        {"path": path, "target": current_symlinks[path]}
+        for path in sorted(current_symlinks, key=lambda value: value.encode("utf-8"))
+    ]
+    stat_only_entries = [
+        {"path": path} for path in sorted(stat_only_paths, key=lambda value: value.encode("utf-8"))
+    ]
+    _require_runtime_workspace_deadline(deadline)
+    return witnesses, symlink_entries, stat_only_entries
+
+
+def sample_runtime_workspace_content_witnesses(
+    root: Path,
+    components: Mapping[str, Any],
+) -> RuntimeWorkspaceContentEvidence:
+    """Prove exact prepared content leaves against two stable runtime passes.
+
+    This slice binds staged index blobs, unstaged worktree bytes and untracked
+    file bytes.  Git structural state is sampled before/between/after the two
+    byte passes so ordinary same-status content drift is detected.  ABA races
+    and concurrent-writer exclusion remain outer protocol obligations.
+    """
+
+    root = Path(root).resolve(strict=True)
+    try:
+        continuation_transaction.workspace_component_digests(components)
+    except continuation_transaction.ContinuationCanonicalJsonError as exc:
+        raise RuntimeWorkspaceObservationError("workspace_components_invalid", str(exc)) from exc
+
+    budget = _new_runtime_workspace_content_budget()
+    first = sample_stable_git_head_index(root)
+    first_deadline = time.monotonic() + RUNTIME_WORKSPACE_CONTENT_TIMEOUT_SECONDS
+    first_witnesses, first_symlinks, first_stat_only = _collect_runtime_workspace_content_witnesses(
+        root,
+        components,
+        first,
+        deadline=first_deadline,
+        budget=budget,
+    )
+    _require_runtime_workspace_deadline(first_deadline)
+    middle = sample_stable_git_head_index(root)
+    if (
+        first.head != middle.head
+        or first.raw_index != middle.raw_index
+        or first.raw_flags != middle.raw_flags
+        or first.raw_status != middle.raw_status
+    ):
+        raise RuntimeWorkspaceObservationError(
+            "changed_during_sample", "runtime Git state changed between exact-content passes"
+        )
+    second_deadline = time.monotonic() + RUNTIME_WORKSPACE_CONTENT_TIMEOUT_SECONDS
+    second_witnesses, second_symlinks, second_stat_only = _collect_runtime_workspace_content_witnesses(
+        root,
+        components,
+        middle,
+        deadline=second_deadline,
+        budget=budget,
+    )
+    _require_runtime_workspace_deadline(second_deadline)
+    final = sample_stable_git_head_index(root)
+    if (
+        middle.head != final.head
+        or middle.raw_index != final.raw_index
+        or middle.raw_flags != final.raw_flags
+        or middle.raw_status != final.raw_status
+        or first_witnesses != second_witnesses
+        or first_symlinks != second_symlinks
+        or first_stat_only != second_stat_only
+    ):
+        raise RuntimeWorkspaceObservationError(
+            "changed_during_sample", "runtime workspace content changed during exact-content sampling"
+        )
+    if components["symlink"] != first_symlinks or components["stat_only"] != first_stat_only:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_binding_mismatch", "runtime symlink/stat-only state does not match prepared components"
+        )
+    try:
+        continuation_transaction.validate_workspace_components(
+            components, content_witnesses=first_witnesses
+        )
+    except continuation_transaction.ContinuationCanonicalJsonError as exc:
+        raise RuntimeWorkspaceObservationError("workspace_binding_mismatch", str(exc)) from exc
+
+    frozen_witnesses = tuple(
+        sorted(first_witnesses.items(), key=lambda item: (item[0][0], item[0][1], item[0][2]))
+    )
+    return RuntimeWorkspaceContentEvidence(
+        head=final.head,
+        raw_index=final.raw_index,
+        raw_status=final.raw_status,
+        content_witnesses=frozen_witnesses,
+    )
+
+
+def validate_runtime_prepared_workspace_binding(
+    root: Path,
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Bind one immutable prepared workspace record to fresh exact runtime bytes."""
+
+    evidence = sample_runtime_workspace_content_witnesses(root, components)
+    return continuation_transaction.validate_prepared_workspace_binding(
+        package,
+        components,
+        fingerprint,
+        content_witnesses=evidence.witness_mapping(),
+    )
+
+
+def publish_runtime_prepared_workspace_binding(
+    root: Path,
+    operation_root: Path,
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Publish the prepared snapshot only after fresh exact runtime binding.
+
+    This is a durability primitive, not an authorization gate.  Owner/Effect,
+    ACL/path-root preparation and concurrent-writer exclusion remain separate
+    protocol dependencies that the caller must establish before invoking it.
+    """
+
+    evidence = sample_runtime_workspace_content_witnesses(root, components)
+    return continuation_transaction.publish_prepared_workspace_components(
+        operation_root,
+        package,
+        components,
+        fingerprint,
+        content_witnesses=evidence.witness_mapping(),
     )
 
 
@@ -1657,13 +2247,21 @@ __all__ = [
     "InitialGuardRecoveryLockedContext",
     "RUNTIME_GIT_OBSERVATION_MAX_OUTPUT_BYTES",
     "RUNTIME_GIT_OBSERVATION_TIMEOUT_SECONDS",
+    "RUNTIME_WORKSPACE_CONTENT_MAX_BYTES",
+    "RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_BYTES",
+    "RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_ENTRIES",
+    "RUNTIME_WORKSPACE_CONTENT_TIMEOUT_SECONDS",
+    "RuntimeWorkspaceContentEvidence",
     "RuntimeWorkspaceObservationError",
     "StableGitHeadIndexObservation",
     "collect_locked_initial_guard_durable_proofs",
     "continuation_reconcile_command",
     "locked_initial_guard_recovery_context",
+    "publish_runtime_prepared_workspace_binding",
     "refresh_locked_initial_guard_recovery_context",
     "reconcile_observation",
     "register_recovery_parsers",
+    "sample_runtime_workspace_content_witnesses",
     "sample_stable_git_head_index",
+    "validate_runtime_prepared_workspace_binding",
 ]
