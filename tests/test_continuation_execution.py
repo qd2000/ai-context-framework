@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Mapping
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
@@ -192,6 +193,86 @@ class ContinuationExecutionTests(unittest.TestCase):
         }
         package["package_digest"] = continuation_transaction.transaction_package_digest(package)
         return package
+
+    @staticmethod
+    def _protocol_v2_request_payload(*, expected_head: str) -> dict[str, object]:
+        return {
+            "schema_version": "acf.continuation.request-payload.v1",
+            "task_instance_id": "task-instance-1",
+            "task_id": "WS900",
+            "client_request_id": "request-1",
+            "lease_id": "lease-1",
+            "generation": 7,
+            "expected_head": expected_head,
+            "mode": "handoff",
+            "checkpoint": {
+                "schema_version": "acf.continuation.checkpoint-payload.v1",
+                "status": "running",
+                "stage": "Phase B",
+                "next_action": "continue durable finalize",
+                "completed": [],
+                "constraints": [],
+                "supersede_constraints": [],
+                "evidence_refs": [],
+                "open_questions": [],
+                "resolve_open_questions": [],
+                "plan_refs": [],
+                "verification": [],
+            },
+        }
+
+    @staticmethod
+    def _bind_protocol_v2_package_to_request(
+        package: dict[str, object],
+        payload: dict[str, object],
+        components: dict[str, object],
+        fingerprint: dict[str, object],
+    ) -> dict[str, object]:
+        bound = json.loads(json.dumps(package))
+        bound.update(
+            {
+                "operation_id": continuation_transaction.operation_id(
+                    task_instance_id=str(payload["task_instance_id"]),
+                    lease_id=str(payload["lease_id"]),
+                    generation=int(payload["generation"]),
+                    client_request_id=str(payload["client_request_id"]),
+                ),
+                "finalize_scope_id": continuation_transaction.finalize_scope_id(
+                    task_instance_id=str(payload["task_instance_id"]),
+                    lease_id=str(payload["lease_id"]),
+                    generation=int(payload["generation"]),
+                ),
+                "task_instance_id": payload["task_instance_id"],
+                "task_id": payload["task_id"],
+                "client_request_id": payload["client_request_id"],
+                "request_digest": continuation_transaction.request_payload_digest(payload),
+                "lease_id": payload["lease_id"],
+                "generation": payload["generation"],
+                "expected_head": payload["expected_head"],
+                "prepared_workspace_fingerprint": fingerprint["fingerprint_digest"],
+                "prepared_workspace_snapshot_digest": (
+                    continuation_transaction.prepared_workspace_snapshot_digest(components)
+                ),
+            }
+        )
+        bound["package_digest"] = continuation_transaction.transaction_package_digest(bound)
+        return bound
+
+    def _clean_protocol_v2_workspace_components(self) -> dict[str, object]:
+        head = self._git("rev-parse", "HEAD").stdout.strip()
+        return {
+            "schema_version": "acf.continuation.workspace-components.v1",
+            "snapshot_version": 1,
+            "head": head,
+            "index_stage": [],
+            "tracked_dirty": [],
+            "untracked": [],
+            "rename_copy": [],
+            "symlink": [],
+            "stat_only": [],
+            "submodule": [],
+            "sampled_at": "2026-10-08T07:40:00Z",
+        }
 
     @staticmethod
     def _protocol_v2_guard_cancellation(
@@ -5472,6 +5553,1002 @@ class ContinuationExecutionTests(unittest.TestCase):
                     continuation_transaction.publish_immutable_bytes(conflict_path, first)
             self.assertEqual(b"different", conflict_path.read_bytes())
 
+    def test_protocol_v2_formal_prepare_guard_creates_and_replays_one_operation(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        runtime_root = Path(self._home.name) / "formal-prepare-replay"
+        runtime_root.mkdir()
+        lock_path = runtime_root / "state.lock"
+        continuation_transaction.initialize_lookup_authority_record(
+            runtime_root,
+            continuation_transaction.build_initial_lookup_authority(
+                task_instance_id=str(payload["task_instance_id"]),
+                updated_at="2026-10-08T07:40:30Z",
+            ),
+        )
+        evidence = continuation_recovery_commands.RuntimeWorkspaceContentEvidence(
+            head=str(components["head"]),
+            raw_index=b"",
+            raw_status=b"",
+            content_witnesses=(),
+        )
+        binding = continuation_transaction.validate_prepared_workspace_binding(
+            package,
+            components,
+            fingerprint,
+            content_witnesses={},
+        )
+        runtime_binding = {**binding, "content_witnesses": {}}
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "sample_runtime_workspace_content_witnesses",
+                return_value=evidence,
+            ),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                return_value=runtime_binding,
+            ),
+        ):
+            prepared = continuation_recovery_commands.prepare_runtime_transaction_guard(
+                self.root,
+                "WS900",
+                payload,
+                package,
+                components,
+                fingerprint,
+                prepared_at="2026-10-08T07:41:00Z",
+            )
+            later_package = json.loads(json.dumps(package))
+            later_package["published_at"] = "2026-10-08T07:42:00Z"
+            later_package["package_digest"] = (
+                continuation_transaction.transaction_package_digest(later_package)
+            )
+            replayed = continuation_recovery_commands.prepare_runtime_transaction_guard(
+                self.root,
+                "WS900",
+                payload,
+                later_package,
+                components,
+                fingerprint,
+                prepared_at="2026-10-08T07:42:00Z",
+            )
+
+        operation_id = str(package["operation_id"])
+        operation_root = runtime_root / "transactions" / operation_id
+        self.assertEqual("prepared", prepared["status"])
+        self.assertEqual("replayed", replayed["status"])
+        self.assertTrue(prepared["formal_operation_created"])
+        self.assertFalse(replayed["formal_operation_created"])
+        self.assertTrue(prepared["ordinary_write_authority_frozen"])
+        self.assertFalse(prepared["write_authority_granted"])
+        self.assertEqual("prepared", prepared["guard_state"])
+        self.assertEqual("published", prepared["guard_publication_state"])
+        self.assertEqual("clean", prepared["lookup_authority_state"])
+        self.assertEqual("replayed", replayed["steps"]["request"])
+        self.assertEqual("replayed", replayed["steps"]["package"])
+        self.assertEqual(
+            package["published_at"],
+            replayed["package"]["published_at"],
+        )
+        self.assertTrue((operation_root / "package.json").is_file())
+        self.assertTrue((operation_root / "prepared-workspace-components.json").is_file())
+        self.assertTrue((operation_root / "guard-publication.json").is_file())
+        self.assertTrue((runtime_root / "transaction-guard.json").is_file())
+        self.assertTrue((runtime_root / "lookup-authority.json").is_file())
+        self.assertEqual(
+            [f"{operation_id}.json"],
+            sorted(path.name for path in (runtime_root / "candidates").iterdir()),
+        )
+
+    def test_protocol_v2_formal_prepare_guard_recovers_pending_response_loss(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        runtime_root = Path(self._home.name) / "formal-prepare-response-loss"
+        runtime_root.mkdir()
+        lock_path = runtime_root / "state.lock"
+        continuation_transaction.initialize_lookup_authority_record(
+            runtime_root,
+            continuation_transaction.build_initial_lookup_authority(
+                task_instance_id=str(payload["task_instance_id"]),
+                updated_at="2026-10-08T07:42:30Z",
+            ),
+        )
+        evidence = continuation_recovery_commands.RuntimeWorkspaceContentEvidence(
+            head=str(components["head"]),
+            raw_index=b"",
+            raw_status=b"",
+            content_witnesses=(),
+        )
+        binding = continuation_transaction.validate_prepared_workspace_binding(
+            package,
+            components,
+            fingerprint,
+            content_witnesses={},
+        )
+        runtime_binding = {**binding, "content_witnesses": {}}
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        common_patches = (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "sample_runtime_workspace_content_witnesses",
+                return_value=evidence,
+            ),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                return_value=runtime_binding,
+            ),
+        )
+        with common_patches[0], common_patches[1], common_patches[2], common_patches[3]:
+            with patch.object(
+                continuation_transaction,
+                "resume_initial_guard_lookup_publication",
+                side_effect=RuntimeError("simulated response loss before live guard create"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "simulated response loss"):
+                    continuation_recovery_commands.prepare_runtime_transaction_guard(
+                        self.root,
+                        "WS900",
+                        payload,
+                        package,
+                        components,
+                        fingerprint,
+                        prepared_at="2026-10-08T07:43:00Z",
+                    )
+
+        lookup_after_loss = json.loads((runtime_root / "lookup-authority.json").read_text("utf-8"))
+        publication_after_loss = json.loads(
+            (
+                runtime_root
+                / "transactions"
+                / str(package["operation_id"])
+                / "guard-publication.json"
+            ).read_text("utf-8")
+        )
+        self.assertEqual("publishing", lookup_after_loss["state"])
+        self.assertEqual("publish_intent", publication_after_loss["state"])
+        self.assertFalse((runtime_root / "transaction-guard.json").exists())
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "sample_runtime_workspace_content_witnesses",
+                return_value=evidence,
+            ),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                return_value=runtime_binding,
+            ),
+        ):
+            recovered = continuation_recovery_commands.prepare_runtime_transaction_guard(
+                self.root,
+                "WS900",
+                payload,
+                package,
+                components,
+                fingerprint,
+                prepared_at="2026-10-08T07:44:00Z",
+            )
+
+        self.assertEqual("recovered", recovered["status"])
+        self.assertFalse(recovered["formal_operation_created"])
+        self.assertEqual("created", recovered["steps"]["live_guard"])
+        self.assertEqual("updated", recovered["steps"]["lookup_completion"])
+        self.assertEqual("updated", recovered["steps"]["guard_publication_completion"])
+        self.assertEqual("prepared", recovered["guard_state"])
+        self.assertEqual("published", recovered["guard_publication_state"])
+        self.assertEqual("clean", recovered["lookup_authority_state"])
+
+    def test_protocol_v2_formal_prepare_requires_migration_lookup_authority(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        runtime_root = Path(self._home.name) / "formal-prepare-missing-lookup"
+        runtime_root.mkdir()
+        lock_path = runtime_root / "state.lock"
+        evidence = continuation_recovery_commands.RuntimeWorkspaceContentEvidence(
+            head=str(components["head"]),
+            raw_index=b"",
+            raw_status=b"",
+            content_witnesses=(),
+        )
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "sample_runtime_workspace_content_witnesses",
+                return_value=evidence,
+            ),
+        ):
+            with self.assertRaisesRegex(
+                continuation_transaction.ContinuationLookupIncomplete,
+                "Protocol v2 migration completeness",
+            ):
+                continuation_recovery_commands.prepare_runtime_transaction_guard(
+                    self.root,
+                    "WS900",
+                    payload,
+                    package,
+                    components,
+                    fingerprint,
+                    prepared_at="2026-10-08T07:45:00Z",
+                )
+
+        self.assertTrue(
+            (runtime_root / "continuation" / "requests" / "request-1.json").is_file()
+        )
+        self.assertFalse((runtime_root / "transactions").exists())
+        self.assertFalse((runtime_root / "candidates").exists())
+
+    def test_protocol_v2_formal_prepare_rejects_target_drift_before_candidate_marker(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        runtime_root = Path(self._home.name) / "formal-prepare-target-drift"
+        runtime_root.mkdir()
+        lock_path = runtime_root / "state.lock"
+        continuation_transaction.initialize_lookup_authority_record(
+            runtime_root,
+            continuation_transaction.build_initial_lookup_authority(
+                task_instance_id=str(payload["task_instance_id"]),
+                updated_at="2026-10-08T07:45:30Z",
+            ),
+        )
+        # The package freezes every canonical target as absent.  A business
+        # target appearing before the marker must prevent the formal operation
+        # from being created, even though request/package staging may persist.
+        (runtime_root / "state.json").write_text("drift\n", encoding="utf-8")
+        evidence = continuation_recovery_commands.RuntimeWorkspaceContentEvidence(
+            head=str(components["head"]),
+            raw_index=b"",
+            raw_status=b"",
+            content_witnesses=(),
+        )
+        binding = continuation_transaction.validate_prepared_workspace_binding(
+            package,
+            components,
+            fingerprint,
+            content_witnesses={},
+        )
+        runtime_binding = {**binding, "content_witnesses": {}}
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "sample_runtime_workspace_content_witnesses",
+                return_value=evidence,
+            ),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                return_value=runtime_binding,
+            ),
+        ):
+            with self.assertRaises(
+                continuation_transaction.ContinuationTargetBeforeImageDrift
+            ):
+                continuation_recovery_commands.prepare_runtime_transaction_guard(
+                    self.root,
+                    "WS900",
+                    payload,
+                    package,
+                    components,
+                    fingerprint,
+                    prepared_at="2026-10-08T07:46:00Z",
+                )
+
+        operation_root = runtime_root / "transactions" / str(package["operation_id"])
+        self.assertTrue((operation_root / "package.json").is_file())
+        self.assertTrue((operation_root / "guard-publication.json").is_file())
+        self.assertFalse((runtime_root / "candidates").exists())
+        self.assertFalse((runtime_root / "transaction-guard.json").exists())
+
+    def test_protocol_v2_formal_prepare_persists_request_before_workspace_preflight(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        runtime_root = Path(self._home.name) / "formal-prepare-request-first"
+        runtime_root.mkdir()
+        lock_path = runtime_root / "state.lock"
+        continuation_transaction.initialize_lookup_authority_record(
+            runtime_root,
+            continuation_transaction.build_initial_lookup_authority(
+                task_instance_id=str(payload["task_instance_id"]),
+                updated_at="2026-10-08T08:00:00Z",
+            ),
+        )
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                side_effect=continuation_recovery_commands.RuntimeWorkspaceObservationError(
+                    "workspace_unstable",
+                    "simulated blocking workspace preflight failure",
+                ),
+            ),
+        ):
+            with self.assertRaisesRegex(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError,
+                "simulated blocking workspace preflight failure",
+            ):
+                continuation_recovery_commands.prepare_runtime_transaction_guard(
+                    self.root,
+                    "WS900",
+                    payload,
+                    package,
+                    components,
+                    fingerprint,
+                    prepared_at="2026-10-08T08:01:00Z",
+                )
+
+        request_path = runtime_root / "continuation" / "requests" / "request-1.json"
+        request_bytes = request_path.read_bytes()
+        changed_payload = json.loads(json.dumps(payload))
+        changed_payload["checkpoint"]["next_action"] = "different durable finalize request"
+        changed_package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            changed_payload,
+            components,
+            fingerprint,
+        )
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                side_effect=AssertionError("conflicting request must fail before preflight"),
+            ),
+        ):
+            with self.assertRaises(continuation_transaction.ContinuationIdempotencyConflict):
+                continuation_recovery_commands.prepare_runtime_transaction_guard(
+                    self.root,
+                    "WS900",
+                    changed_payload,
+                    changed_package,
+                    components,
+                    fingerprint,
+                    prepared_at="2026-10-08T08:02:00Z",
+                )
+
+        self.assertEqual(request_bytes, request_path.read_bytes())
+        self.assertFalse((runtime_root / "transactions").exists())
+        self.assertFalse((runtime_root / "candidates").exists())
+        self.assertFalse((runtime_root / "state.json").exists())
+
+    def test_protocol_v2_formal_prepare_recovers_candidate_publication_prefixes(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        binding = continuation_transaction.validate_prepared_workspace_binding(
+            package,
+            components,
+            fingerprint,
+            content_witnesses={},
+        )
+        runtime_binding = {**binding, "content_witnesses": {}}
+        original_lookup_cas = continuation_transaction.persist_lookup_authority_cas
+
+        for failure_point in ("after_pending", "after_marker"):
+            with self.subTest(failure_point=failure_point):
+                runtime_root = Path(self._home.name) / f"candidate-prefix-{failure_point}"
+                runtime_root.mkdir()
+                lock_path = runtime_root / "state.lock"
+                continuation_transaction.initialize_lookup_authority_record(
+                    runtime_root,
+                    continuation_transaction.build_initial_lookup_authority(
+                        task_instance_id=str(payload["task_instance_id"]),
+                        updated_at="2026-10-08T08:10:00Z",
+                    ),
+                )
+
+                @contextmanager
+                def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+                    self.assertEqual(lock_path, path)
+                    self.assertEqual(5.0, timeout_seconds)
+                    yield
+
+                def interrupt_candidate_completion(
+                    root: Path,
+                    expected: Mapping[str, object],
+                    replacement: Mapping[str, object],
+                    **kwargs: object,
+                ) -> str:
+                    before = continuation_transaction.validate_lookup_authority(expected)
+                    after = continuation_transaction.validate_lookup_authority(replacement)
+                    pending = before.get("pending")
+                    if (
+                        before["state"] == "publishing"
+                        and after["state"] == "clean"
+                        and isinstance(pending, Mapping)
+                        and pending.get("namespace") == "candidate"
+                    ):
+                        raise RuntimeError("simulated response loss after candidate marker")
+                    return original_lookup_cas(root, expected, replacement, **kwargs)
+
+                failure_patch = (
+                    patch.object(
+                        continuation_transaction,
+                        "publish_candidate_marker_from_lookup_pending",
+                        side_effect=RuntimeError(
+                            "simulated interruption after candidate lookup pending"
+                        ),
+                    )
+                    if failure_point == "after_pending"
+                    else patch.object(
+                        continuation_transaction,
+                        "persist_lookup_authority_cas",
+                        side_effect=interrupt_candidate_completion,
+                    )
+                )
+                with (
+                    patch.object(
+                        continuation,
+                        "_paths",
+                        return_value={"directory": runtime_root, "lock": lock_path},
+                    ),
+                    patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+                    patch.object(
+                        continuation_recovery_commands,
+                        "validate_runtime_prepared_workspace_binding",
+                        return_value=runtime_binding,
+                    ),
+                    failure_patch,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "simulated"):
+                        continuation_recovery_commands.prepare_runtime_transaction_guard(
+                            self.root,
+                            "WS900",
+                            payload,
+                            package,
+                            components,
+                            fingerprint,
+                            prepared_at="2026-10-08T08:11:00Z",
+                        )
+
+                operation_id = str(package["operation_id"])
+                operation_root = runtime_root / "transactions" / operation_id
+                marker_path = runtime_root / "candidates" / f"{operation_id}.json"
+                authority = json.loads(
+                    (runtime_root / "lookup-authority.json").read_text("utf-8")
+                )
+                self.assertEqual("publishing", authority["state"])
+                self.assertEqual("candidate", authority["pending"]["namespace"])
+                self.assertEqual(1, authority["authority_revision"])
+                self.assertTrue((operation_root / "candidate-marker.json").is_file())
+                self.assertEqual(failure_point == "after_marker", marker_path.is_file())
+                marker_bytes = marker_path.read_bytes() if marker_path.is_file() else None
+
+                if failure_point == "after_pending":
+                    authority_path = runtime_root / "lookup-authority.json"
+                    original_authority_bytes = authority_path.read_bytes()
+                    cancellation_locator = (
+                        "transactions/historical-operation/guard-cancellations/"
+                        f"{'a' * 64}.json"
+                    )
+                    cancellation_path = runtime_root.joinpath(
+                        *cancellation_locator.split("/")
+                    )
+                    for cancellation_case in ("missing", "corrupt"):
+                        with self.subTest(cancellation_case=cancellation_case):
+                            bad_authority = json.loads(original_authority_bytes)
+                            bad_authority["last_guard_cancellation"] = {
+                                "record_locator": cancellation_locator,
+                                "record_digest": "b" * 64,
+                            }
+                            bad_authority["record_digest"] = (
+                                continuation_transaction.lookup_authority_record_digest(
+                                    bad_authority
+                                )
+                            )
+                            authority_path.write_bytes(
+                                continuation_transaction.canonical_json_bytes(
+                                    continuation_transaction.validate_lookup_authority(
+                                        bad_authority
+                                    )
+                                )
+                            )
+                            if cancellation_case == "corrupt":
+                                cancellation_path.parent.mkdir(parents=True, exist_ok=True)
+                                cancellation_path.write_bytes(b"{}")
+                            before_rejected_recovery = {
+                                path.relative_to(runtime_root).as_posix(): path.read_bytes()
+                                for path in runtime_root.rglob("*")
+                                if path.is_file()
+                            }
+                            expected_error = (
+                                continuation_transaction.ContinuationLookupIncomplete
+                                if cancellation_case == "missing"
+                                else continuation_transaction.ContinuationCanonicalJsonError
+                            )
+                            with (
+                                patch.object(
+                                    continuation,
+                                    "_paths",
+                                    return_value={
+                                        "directory": runtime_root,
+                                        "lock": lock_path,
+                                    },
+                                ),
+                                patch.object(
+                                    continuation,
+                                    "_state_lock",
+                                    side_effect=fake_state_lock,
+                                ),
+                                patch.object(
+                                    continuation_recovery_commands,
+                                    "validate_runtime_prepared_workspace_binding",
+                                    return_value=runtime_binding,
+                                ),
+                            ):
+                                with self.assertRaises(expected_error):
+                                    continuation_recovery_commands.prepare_runtime_transaction_guard(
+                                        self.root,
+                                        "WS900",
+                                        payload,
+                                        package,
+                                        components,
+                                        fingerprint,
+                                        prepared_at="2026-10-08T08:11:30Z",
+                                    )
+                            after_rejected_recovery = {
+                                path.relative_to(runtime_root).as_posix(): path.read_bytes()
+                                for path in runtime_root.rglob("*")
+                                if path.is_file()
+                            }
+                            self.assertEqual(
+                                before_rejected_recovery,
+                                after_rejected_recovery,
+                            )
+                            self.assertFalse(marker_path.exists())
+                            self.assertFalse(
+                                (runtime_root / "transaction-guard.json").exists()
+                            )
+                            authority_path.write_bytes(original_authority_bytes)
+                            cancellation_path.unlink(missing_ok=True)
+
+                with (
+                    patch.object(
+                        continuation,
+                        "_paths",
+                        return_value={"directory": runtime_root, "lock": lock_path},
+                    ),
+                    patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+                    patch.object(
+                        continuation_recovery_commands,
+                        "validate_runtime_prepared_workspace_binding",
+                        return_value=runtime_binding,
+                    ),
+                ):
+                    recovered = continuation_recovery_commands.prepare_runtime_transaction_guard(
+                        self.root,
+                        "WS900",
+                        payload,
+                        package,
+                        components,
+                        fingerprint,
+                        prepared_at="2026-10-08T08:12:00Z",
+                    )
+
+                self.assertEqual(failure_point == "after_pending", recovered["formal_operation_created"])
+                if failure_point == "after_marker":
+                    self.assertEqual("replayed", recovered["steps"]["candidate_marker"])
+                    self.assertEqual(marker_bytes, marker_path.read_bytes())
+                self.assertEqual(
+                    [f"{operation_id}.json"],
+                    sorted(path.name for path in (runtime_root / "candidates").iterdir()),
+                )
+                final_authority = json.loads(
+                    (runtime_root / "lookup-authority.json").read_text("utf-8")
+                )
+                self.assertEqual("clean", final_authority["state"])
+                self.assertIsNone(final_authority["pending"])
+                self.assertEqual(2, final_authority["authority_revision"])
+
+    def test_protocol_v2_formal_prepare_completes_consumed_guard_after_workspace_drift(self) -> None:
+        components = self._clean_protocol_v2_workspace_components()
+        fingerprint = continuation_transaction.build_workspace_fingerprint(components)
+        payload = self._protocol_v2_request_payload(expected_head=str(components["head"]))
+        package = self._bind_protocol_v2_package_to_request(
+            self._protocol_v2_transaction_package(),
+            payload,
+            components,
+            fingerprint,
+        )
+        runtime_root = Path(self._home.name) / "formal-prepare-consumed-guard-drift"
+        runtime_root.mkdir()
+        lock_path = runtime_root / "state.lock"
+        continuation_transaction.initialize_lookup_authority_record(
+            runtime_root,
+            continuation_transaction.build_initial_lookup_authority(
+                task_instance_id=str(payload["task_instance_id"]),
+                updated_at="2026-10-08T08:20:00Z",
+            ),
+        )
+        binding = continuation_transaction.validate_prepared_workspace_binding(
+            package,
+            components,
+            fingerprint,
+            content_witnesses={},
+        )
+        runtime_binding = {**binding, "content_witnesses": {}}
+
+        @contextmanager
+        def fake_state_lock(path: Path, *, timeout_seconds: float = 10.0):
+            self.assertEqual(lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            yield
+
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                return_value=runtime_binding,
+            ),
+            patch.object(
+                continuation_transaction,
+                "complete_initial_guard_publication_after_fresh_proof",
+                side_effect=RuntimeError(
+                    "simulated response loss after live guard and lookup completion"
+                ),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "simulated response loss"):
+                continuation_recovery_commands.prepare_runtime_transaction_guard(
+                    self.root,
+                    "WS900",
+                    payload,
+                    package,
+                    components,
+                    fingerprint,
+                    prepared_at="2026-10-08T08:21:00Z",
+                )
+
+        operation_id = str(package["operation_id"])
+        operation_root = runtime_root / "transactions" / operation_id
+        candidate_path = runtime_root / "candidates" / f"{operation_id}.json"
+        live_guard_path = runtime_root / "transaction-guard.json"
+        publication_path = operation_root / "guard-publication.json"
+        self.assertTrue(candidate_path.is_file())
+        self.assertTrue(live_guard_path.is_file())
+        self.assertEqual(
+            "publish_intent",
+            json.loads(publication_path.read_text("utf-8"))["state"],
+        )
+        self.assertEqual(
+            "clean",
+            json.loads((runtime_root / "lookup-authority.json").read_text("utf-8"))["state"],
+        )
+        candidate_bytes = candidate_path.read_bytes()
+        live_guard_bytes = live_guard_path.read_bytes()
+        publication_bytes = publication_path.read_bytes()
+        authority_path = runtime_root / "lookup-authority.json"
+        authority_bytes = authority_path.read_bytes()
+        user_wip = self.root / "user-note-after-guard.txt"
+        user_wip.write_text("preserve me\n", encoding="utf-8")
+        real_lstat = continuation_recovery_commands.os.lstat
+
+        def deny_user_wip_lstat(path: Path) -> os.stat_result:
+            if Path(path) == user_wip:
+                raise PermissionError("simulated current-workspace access denial")
+            return real_lstat(path)
+
+        for reason in (
+            "workspace_content_over_budget",
+            "workspace_path_unreadable",
+            "changed_during_sample",
+        ):
+            with self.subTest(current_workspace_failure=reason):
+                with (
+                    patch.object(
+                        continuation,
+                        "_paths",
+                        return_value={"directory": runtime_root, "lock": lock_path},
+                    ),
+                    patch.object(
+                        continuation,
+                        "_state_lock",
+                        side_effect=fake_state_lock,
+                    ),
+                    patch.object(
+                        continuation_recovery_commands,
+                        "validate_runtime_prepared_workspace_binding",
+                        side_effect=AssertionError(
+                            "consumed guard completion must not require prepared equality"
+                        ),
+                    ),
+                    patch.object(
+                        continuation_recovery_commands,
+                        "sample_current_runtime_workspace_evidence",
+                        side_effect=(
+                            continuation_recovery_commands.RuntimeWorkspaceObservationError(
+                                reason,
+                                "current workspace evidence is unavailable",
+                            )
+                        ),
+                    ),
+                ):
+                    with self.assertRaises(
+                        continuation_transaction.ContinuationLookupIncomplete
+                    ):
+                        continuation_recovery_commands.prepare_runtime_transaction_guard(
+                            self.root,
+                            "WS900",
+                            payload,
+                            package,
+                            components,
+                            fingerprint,
+                            prepared_at="2026-10-08T08:21:30Z",
+                        )
+                self.assertEqual(publication_bytes, publication_path.read_bytes())
+                self.assertEqual(authority_bytes, authority_path.read_bytes())
+                self.assertEqual(candidate_bytes, candidate_path.read_bytes())
+                self.assertEqual(live_guard_bytes, live_guard_path.read_bytes())
+
+        before_permission_denial = {
+            path.relative_to(runtime_root).as_posix(): path.read_bytes()
+            for path in runtime_root.rglob("*")
+            if path.is_file()
+        }
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                side_effect=AssertionError(
+                    "consumed guard completion must not require prepared equality"
+                ),
+            ),
+            patch.object(
+                continuation_recovery_commands.os,
+                "lstat",
+                side_effect=deny_user_wip_lstat,
+            ),
+        ):
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                continuation_recovery_commands.prepare_runtime_transaction_guard(
+                    self.root,
+                    "WS900",
+                    payload,
+                    package,
+                    components,
+                    fingerprint,
+                    prepared_at="2026-10-08T08:21:45Z",
+                )
+        after_permission_denial = {
+            path.relative_to(runtime_root).as_posix(): path.read_bytes()
+            for path in runtime_root.rglob("*")
+            if path.is_file()
+        }
+        self.assertEqual(before_permission_denial, after_permission_denial)
+        self.assertEqual("preserve me\n", user_wip.read_text("utf-8"))
+
+        strict_preflight = patch.object(
+            continuation_recovery_commands,
+            "validate_runtime_prepared_workspace_binding",
+            side_effect=AssertionError(
+                "consumed guard completion must not require prepared workspace equality"
+            ),
+        )
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            strict_preflight,
+        ):
+            recovered = continuation_recovery_commands.prepare_runtime_transaction_guard(
+                self.root,
+                "WS900",
+                payload,
+                package,
+                components,
+                fingerprint,
+                prepared_at="2026-10-08T08:22:00Z",
+            )
+
+        self.assertEqual("recovered", recovered["status"])
+        self.assertFalse(recovered["formal_operation_created"])
+        self.assertEqual("published", recovered["guard_publication_state"])
+        self.assertEqual("consumed_guard_observation_only", recovered["prepared_workspace_revalidation"])
+        self.assertTrue(recovered["current_workspace_observation"]["review_required"])
+        self.assertGreaterEqual(
+            recovered["current_workspace_observation"]["status_candidate_count"],
+            1,
+        )
+        self.assertRegex(
+            recovered["current_workspace_observation"]["current_workspace_fingerprint"],
+            r"^[0-9a-f]{64}$",
+        )
+        self.assertRegex(
+            recovered["current_workspace_observation"]["current_workspace_snapshot_digest"],
+            r"^[0-9a-f]{64}$",
+        )
+        self.assertGreaterEqual(
+            recovered["current_workspace_observation"]["content_witness_count"],
+            1,
+        )
+        self.assertFalse(recovered["write_authority_granted"])
+        self.assertEqual(candidate_bytes, candidate_path.read_bytes())
+        self.assertEqual(live_guard_bytes, live_guard_path.read_bytes())
+        self.assertEqual("preserve me\n", user_wip.read_text("utf-8"))
+
+        before_replay = {
+            path.relative_to(runtime_root).as_posix(): path.read_bytes()
+            for path in runtime_root.rglob("*")
+            if path.is_file()
+        }
+        with (
+            patch.object(
+                continuation,
+                "_paths",
+                return_value={"directory": runtime_root, "lock": lock_path},
+            ),
+            patch.object(continuation, "_state_lock", side_effect=fake_state_lock),
+            patch.object(
+                continuation_recovery_commands,
+                "validate_runtime_prepared_workspace_binding",
+                side_effect=AssertionError(
+                    "published replay must not require prepared workspace equality"
+                ),
+            ),
+            patch.object(
+                continuation_recovery_commands.os,
+                "lstat",
+                side_effect=deny_user_wip_lstat,
+            ),
+        ):
+            replayed = continuation_recovery_commands.prepare_runtime_transaction_guard(
+                self.root,
+                "WS900",
+                payload,
+                package,
+                components,
+                fingerprint,
+                prepared_at="2026-10-08T08:23:00Z",
+            )
+        after_replay = {
+            path.relative_to(runtime_root).as_posix(): path.read_bytes()
+            for path in runtime_root.rglob("*")
+            if path.is_file()
+        }
+        self.assertEqual("replayed", replayed["status"])
+        self.assertFalse(replayed["formal_operation_created"])
+        self.assertEqual(
+            "consumed_guard_observation_unknown",
+            replayed["prepared_workspace_revalidation"],
+        )
+        self.assertEqual("unknown", replayed["current_workspace_observation"]["status"])
+        self.assertTrue(replayed["current_workspace_observation"]["review_required"])
+        self.assertEqual(before_replay, after_replay)
+        self.assertEqual("preserve me\n", user_wip.read_text("utf-8"))
+
     def test_protocol_v2_workspace_evidence_primitives_bind_exact_content(self) -> None:
         content = b"workspace evidence\n"
         content_digest = continuation_transaction.workspace_content_digest(content)
@@ -5740,6 +6817,74 @@ class ContinuationExecutionTests(unittest.TestCase):
                     self.root, components
                 )
         self.assertEqual("workspace_content_over_budget", captured.exception.reason)
+
+    def test_runtime_current_workspace_evidence_builds_independent_exact_snapshot(self) -> None:
+        content = b"current untracked bytes\n"
+        (self.root / "new.bin").write_bytes(content)
+
+        evidence = continuation_recovery_commands.sample_current_runtime_workspace_evidence(
+            self.root,
+            sampled_at="2026-10-08T08:30:00Z",
+        )
+
+        self.assertEqual(self._git("rev-parse", "HEAD").stdout.strip(), evidence.head)
+        self.assertEqual(1, evidence.status_candidate_count)
+        self.assertEqual(1, evidence.content_witness_count)
+        self.assertRegex(evidence.raw_index_digest, r"^[0-9a-f]{64}$")
+        self.assertRegex(evidence.raw_flags_digest, r"^[0-9a-f]{64}$")
+        self.assertRegex(evidence.raw_status_digest, r"^[0-9a-f]{64}$")
+        self.assertRegex(evidence.workspace_fingerprint, r"^[0-9a-f]{64}$")
+        self.assertRegex(evidence.workspace_snapshot_digest, r"^[0-9a-f]{64}$")
+
+    def test_runtime_current_workspace_evidence_enforces_untracked_budget(self) -> None:
+        (self.root / "new.bin").write_bytes(b"12345")
+
+        with patch.object(
+            continuation_recovery_commands,
+            "RUNTIME_WORKSPACE_CONTENT_MAX_BYTES",
+            4,
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_current_runtime_workspace_evidence(
+                    self.root,
+                    sampled_at="2026-10-08T08:31:00Z",
+                )
+
+        self.assertEqual("workspace_content_over_budget", captured.exception.reason)
+
+    def test_runtime_current_workspace_evidence_rejects_same_status_content_instability(
+        self,
+    ) -> None:
+        path = self.root / "new.bin"
+        path.write_bytes(b"first")
+        original_node = continuation_recovery_commands._runtime_workspace_node
+        calls = 0
+
+        def mutate_after_first_read(*args, **kwargs):
+            nonlocal calls
+            result = original_node(*args, **kwargs)
+            if args[1] == "new.bin":
+                calls += 1
+                if calls == 1:
+                    path.write_bytes(b"other")
+            return result
+
+        with patch.object(
+            continuation_recovery_commands,
+            "_runtime_workspace_node",
+            side_effect=mutate_after_first_read,
+        ):
+            with self.assertRaises(
+                continuation_recovery_commands.RuntimeWorkspaceObservationError
+            ) as captured:
+                continuation_recovery_commands.sample_current_runtime_workspace_evidence(
+                    self.root,
+                    sampled_at="2026-10-08T08:32:00Z",
+                )
+
+        self.assertEqual("changed_during_sample", captured.exception.reason)
 
     def test_runtime_workspace_node_rejects_symlink_that_returns_after_deadline(self) -> None:
         clock = [0.0]

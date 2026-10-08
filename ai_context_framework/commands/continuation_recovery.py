@@ -8,6 +8,7 @@ in the controller because it owns the lease/workspace/round state transition.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import queue
 import re
@@ -174,6 +175,27 @@ class RuntimeWorkspaceContentEvidence:
 
     def witness_mapping(self) -> dict[tuple[str, int, str], bytes]:
         return {key: value for key, value in self.content_witnesses}
+
+
+@dataclass(frozen=True)
+class RuntimeCurrentWorkspaceEvidence:
+    """Complete bounded evidence for the current review-only workspace state.
+
+    Unlike ``RuntimeWorkspaceContentEvidence``, this record is constructed
+    independently of the prepared snapshot.  It is used after the initial
+    guard has already been consumed, where ordinary user drift is permitted
+    but incomplete, unstable, unreadable or over-budget evidence must still
+    block any metadata publication.
+    """
+
+    head: str
+    raw_index_digest: str
+    raw_flags_digest: str
+    raw_status_digest: str
+    workspace_fingerprint: str
+    workspace_snapshot_digest: str
+    status_candidate_count: int
+    content_witness_count: int
 
 
 @dataclass
@@ -998,6 +1020,11 @@ def _runtime_workspace_node(
         raise RuntimeWorkspaceObservationError(
             "workspace_path_missing", f"runtime workspace path disappeared: {path}"
         ) from exc
+    except OSError as exc:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_path_unreadable",
+            f"runtime workspace path could not be inspected: {path}",
+        ) from exc
     _require_runtime_workspace_deadline(deadline)
 
     if stat.S_ISLNK(before.st_mode):
@@ -1311,6 +1338,320 @@ def _collect_runtime_workspace_content_witnesses(
     return witnesses, symlink_entries, stat_only_entries
 
 
+def _build_current_runtime_workspace_components(
+    root: Path,
+    observation: StableGitHeadIndexObservation,
+    *,
+    sampled_at: str,
+    deadline: float,
+    budget: _RuntimeWorkspaceContentBudget,
+) -> tuple[dict[str, Any], dict[tuple[str, int, str], bytes]]:
+    """Build typed exact-content evidence from the current stable Git view."""
+
+    _require_runtime_workspace_deadline(deadline)
+    candidates = observation.status_candidates
+    if any(candidate.kind == "unmerged" for candidate in candidates):
+        raise RuntimeWorkspaceObservationError(
+            "workspace_status_unsupported", "runtime workspace contains an unmerged path"
+        )
+
+    stage_zero = {entry.path: entry for entry in observation.index_stage if entry.stage == 0}
+    node_cache: dict[str, tuple[str, bytes | None, str | None]] = {}
+
+    def read_node(path: str) -> tuple[str, bytes | None, str | None]:
+        cached = node_cache.get(path)
+        if cached is None:
+            cached = _runtime_workspace_node(root, path, deadline=deadline, budget=budget)
+            node_cache[path] = cached
+        return cached
+
+    tracked_records: list[dict[str, Any]] = []
+    stat_only_paths: set[str] = set()
+    tracked_candidates = sorted(
+        (candidate for candidate in candidates if candidate.kind == "tracked"),
+        key=lambda candidate: candidate.path.encode("utf-8"),
+    )
+    for candidate in tracked_candidates:
+        _require_runtime_workspace_deadline(deadline)
+        path = candidate.path
+        if candidate.xy is None or len(candidate.modes) != 3 or len(candidate.oids) != 2:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_status_unsupported",
+                f"runtime tracked path lacks ordinary status metadata: {path}",
+            )
+        head_mode, index_mode, worktree_mode = candidate.modes
+        head_oid, index_oid = candidate.oids
+        staged_bytes: bytes | None = None
+        if index_mode != "000000":
+            indexed = stage_zero.get(path)
+            if indexed is None or indexed.mode != index_mode or indexed.oid != index_oid:
+                raise RuntimeWorkspaceObservationError(
+                    "workspace_binding_mismatch",
+                    f"runtime index entry disagrees with status metadata: {path}",
+                )
+            staged_bytes = _runtime_staged_blob(
+                root,
+                index_oid,
+                deadline=deadline,
+                budget=budget,
+            )
+
+        unstaged_bytes: bytes | None = None
+        if worktree_mode != "000000":
+            node_kind, node_bytes, _ = read_node(path)
+            expected_kind = "symlink" if worktree_mode == "120000" else "file"
+            if node_kind != expected_kind or node_bytes is None:
+                raise RuntimeWorkspaceObservationError(
+                    "workspace_binding_mismatch",
+                    f"runtime worktree node type does not match Git status: {path}",
+                )
+            unstaged_bytes = node_bytes
+
+        if (
+            head_mode != index_mode
+            and head_mode in {"100644", "100755"}
+            and index_mode in {"100644", "100755"}
+            and head_oid == index_oid
+        ) or (
+            index_mode != worktree_mode
+            and index_mode in {"100644", "100755"}
+            and worktree_mode in {"100644", "100755"}
+            and staged_bytes is not None
+            and staged_bytes == unstaged_bytes
+        ):
+            stat_only_paths.add(path)
+
+        tracked_records.append(
+            {
+                "path": path,
+                "staged_bytes": staged_bytes,
+                "unstaged_bytes": unstaged_bytes,
+            }
+        )
+
+    untracked_records: list[dict[str, Any]] = []
+    untracked_candidates = sorted(
+        (candidate for candidate in candidates if candidate.kind == "untracked"),
+        key=lambda candidate: candidate.path.encode("utf-8"),
+    )
+    for candidate in untracked_candidates:
+        _require_runtime_workspace_deadline(deadline)
+        node_kind, node_bytes, target = read_node(candidate.path)
+        if node_kind == "file":
+            if node_bytes is None or target is not None:
+                raise RuntimeWorkspaceObservationError(
+                    "workspace_binding_mismatch",
+                    f"runtime untracked file evidence is invalid: {candidate.path}",
+                )
+        elif node_kind == "symlink":
+            if node_bytes is None or target is None:
+                raise RuntimeWorkspaceObservationError(
+                    "workspace_binding_mismatch",
+                    f"runtime untracked symlink evidence is invalid: {candidate.path}",
+                )
+        else:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_path_unsupported",
+                f"runtime untracked node type is unsupported: {candidate.path}",
+            )
+        untracked_records.append(
+            {
+                "path": candidate.path,
+                "kind": node_kind,
+                "content": node_bytes,
+                "target": target,
+            }
+        )
+
+    tracked_by_path = {candidate.path: candidate for candidate in tracked_candidates}
+    possible_symlinks = {
+        entry.path for entry in observation.index_stage if entry.stage == 0 and entry.mode == "120000"
+    }
+    possible_symlinks.update(
+        candidate.path
+        for candidate in tracked_candidates
+        if len(candidate.modes) == 3 and candidate.modes[2] == "120000"
+    )
+    current_symlinks: dict[str, str] = {}
+    for path in sorted(possible_symlinks, key=lambda value: value.encode("utf-8")):
+        _require_runtime_workspace_deadline(deadline)
+        candidate = tracked_by_path.get(path)
+        if candidate is not None and len(candidate.modes) == 3 and candidate.modes[2] != "120000":
+            continue
+        try:
+            node_kind, _, target = read_node(path)
+        except RuntimeWorkspaceObservationError:
+            if candidate is not None and len(candidate.modes) == 3 and candidate.modes[2] == "000000":
+                continue
+            raise
+        if node_kind != "symlink" or target is None:
+            raise RuntimeWorkspaceObservationError(
+                "workspace_binding_mismatch",
+                f"runtime tracked symlink is not a symlink: {path}",
+            )
+        current_symlinks[path] = target
+
+    tracked_dirty: list[dict[str, Any]] = []
+    untracked: list[dict[str, Any]] = []
+    witnesses: dict[tuple[str, int, str], bytes] = {}
+    for index, record in enumerate(tracked_records):
+        staged_bytes = record["staged_bytes"]
+        unstaged_bytes = record["unstaged_bytes"]
+        tracked_dirty.append(
+            {
+                "path": record["path"],
+                "staged_state": "present" if staged_bytes is not None else "absent",
+                "staged_digest": (
+                    continuation_transaction.workspace_content_digest(staged_bytes)
+                    if staged_bytes is not None
+                    else None
+                ),
+                "unstaged_state": "present" if unstaged_bytes is not None else "absent",
+                "unstaged_digest": (
+                    continuation_transaction.workspace_content_digest(unstaged_bytes)
+                    if unstaged_bytes is not None
+                    else None
+                ),
+            }
+        )
+        if staged_bytes is not None:
+            witnesses[("tracked_dirty", index, "staged_digest")] = staged_bytes
+        if unstaged_bytes is not None:
+            witnesses[("tracked_dirty", index, "unstaged_digest")] = unstaged_bytes
+
+    for index, record in enumerate(untracked_records):
+        content = record["content"]
+        kind = record["kind"]
+        untracked.append(
+            {
+                "path": record["path"],
+                "kind": kind,
+                "content_digest": (
+                    continuation_transaction.workspace_content_digest(content)
+                    if kind == "file" and content is not None
+                    else None
+                ),
+                "symlink_target": record["target"] if kind == "symlink" else None,
+            }
+        )
+        if kind == "file":
+            assert isinstance(content, bytes)
+            witnesses[("untracked", index, "content_digest")] = content
+
+    components = {
+        "schema_version": "acf.continuation.workspace-components.v1",
+        "snapshot_version": 1,
+        "head": observation.head,
+        "index_stage": [
+            {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
+            for entry in observation.index_stage
+        ],
+        "tracked_dirty": tracked_dirty,
+        "untracked": untracked,
+        "rename_copy": [],
+        "symlink": [
+            {"path": path, "target": current_symlinks[path]}
+            for path in sorted(current_symlinks, key=lambda value: value.encode("utf-8"))
+        ],
+        "stat_only": [
+            {"path": path}
+            for path in sorted(stat_only_paths, key=lambda value: value.encode("utf-8"))
+        ],
+        "submodule": [],
+        "sampled_at": sampled_at,
+    }
+    try:
+        validated = continuation_transaction.validate_workspace_components(
+            components,
+            content_witnesses=witnesses,
+        )
+    except continuation_transaction.ContinuationCanonicalJsonError as exc:
+        raise RuntimeWorkspaceObservationError(
+            "workspace_binding_mismatch",
+            str(exc),
+        ) from exc
+    _require_runtime_workspace_deadline(deadline)
+    return validated, witnesses
+
+
+def sample_current_runtime_workspace_evidence(
+    root: Path,
+    *,
+    sampled_at: str,
+) -> RuntimeCurrentWorkspaceEvidence:
+    """Capture complete current workspace evidence without prepared equality.
+
+    Two independent exact-content passes share one retained-content budget.
+    Repeated Git observations bracket both passes, so same-status content
+    instability, unreadable nodes and over-budget content fail closed before a
+    caller can use the result to advance transaction metadata.
+    """
+
+    root = Path(root).resolve(strict=True)
+    budget = _new_runtime_workspace_content_budget()
+    first = sample_stable_git_head_index(root)
+    first_deadline = time.monotonic() + RUNTIME_WORKSPACE_CONTENT_TIMEOUT_SECONDS
+    first_components, first_witnesses = _build_current_runtime_workspace_components(
+        root,
+        first,
+        sampled_at=sampled_at,
+        deadline=first_deadline,
+        budget=budget,
+    )
+    _require_runtime_workspace_deadline(first_deadline)
+
+    middle = sample_stable_git_head_index(root)
+    if (
+        first.head != middle.head
+        or first.raw_index != middle.raw_index
+        or first.raw_flags != middle.raw_flags
+        or first.raw_status != middle.raw_status
+    ):
+        raise RuntimeWorkspaceObservationError(
+            "changed_during_sample",
+            "runtime Git state changed between current-workspace evidence passes",
+        )
+
+    second_deadline = time.monotonic() + RUNTIME_WORKSPACE_CONTENT_TIMEOUT_SECONDS
+    second_components, second_witnesses = _build_current_runtime_workspace_components(
+        root,
+        middle,
+        sampled_at=sampled_at,
+        deadline=second_deadline,
+        budget=budget,
+    )
+    _require_runtime_workspace_deadline(second_deadline)
+    final = sample_stable_git_head_index(root)
+    if (
+        middle.head != final.head
+        or middle.raw_index != final.raw_index
+        or middle.raw_flags != final.raw_flags
+        or middle.raw_status != final.raw_status
+        or continuation_transaction.canonical_json_bytes(first_components)
+        != continuation_transaction.canonical_json_bytes(second_components)
+        or first_witnesses != second_witnesses
+    ):
+        raise RuntimeWorkspaceObservationError(
+            "changed_during_sample",
+            "runtime workspace changed during current exact-content evidence sampling",
+        )
+
+    fingerprint = continuation_transaction.build_workspace_fingerprint(first_components)
+    snapshot_digest = continuation_transaction.prepared_workspace_snapshot_digest(
+        first_components
+    )
+    return RuntimeCurrentWorkspaceEvidence(
+        head=final.head,
+        raw_index_digest=hashlib.sha256(final.raw_index).hexdigest(),
+        raw_flags_digest=hashlib.sha256(final.raw_flags).hexdigest(),
+        raw_status_digest=hashlib.sha256(final.raw_status).hexdigest(),
+        workspace_fingerprint=fingerprint["fingerprint_digest"],
+        workspace_snapshot_digest=snapshot_digest,
+        status_candidate_count=len(final.status_candidates),
+        content_witness_count=len(first_witnesses),
+    )
+
+
 def sample_runtime_workspace_content_witnesses(
     root: Path,
     components: Mapping[str, Any],
@@ -1403,12 +1744,16 @@ def validate_runtime_prepared_workspace_binding(
     """Bind one immutable prepared workspace record to fresh exact runtime bytes."""
 
     evidence = sample_runtime_workspace_content_witnesses(root, components)
-    return continuation_transaction.validate_prepared_workspace_binding(
+    binding = continuation_transaction.validate_prepared_workspace_binding(
         package,
         components,
         fingerprint,
         content_witnesses=evidence.witness_mapping(),
     )
+    return {
+        **binding,
+        "content_witnesses": evidence.witness_mapping(),
+    }
 
 
 def publish_runtime_prepared_workspace_binding(
@@ -1433,6 +1778,96 @@ def publish_runtime_prepared_workspace_binding(
         fingerprint,
         content_witnesses=evidence.witness_mapping(),
     )
+
+
+def prepare_runtime_transaction_guard(
+    root: Path,
+    task_id: str | None,
+    request_payload: Mapping[str, Any],
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+    *,
+    prepared_at: str,
+) -> dict[str, Any]:
+    """Run the formal prepare/initial-guard sequence under the task lock.
+
+    The surrounding command remains responsible for authenticating the owner
+    capability and proving Effect, storage, ACL/path-root and concurrent-writer
+    gates.  This adapter contributes the canonical task lock plus fresh exact
+    workspace samples before the formal marker and guard writes; it never
+    converts a stale structural observation into write authority.
+    """
+
+    core = _continuation()
+    paths = core._paths(root, task_id)
+    runtime_root = Path(paths["directory"])
+    repository_root = Path(root)
+    with _initial_guard_recovery_state_lock(core, paths["lock"]):
+        # The task-instance-wide request binding is the first durable action.
+        # A blocking workspace preflight may fail afterwards, but the same
+        # request id can never be rebound to a different payload on retry.
+        request_binding = continuation_transaction.bind_caller_request_envelope(
+            runtime_root,
+            request_payload,
+            persisted_at=prepared_at,
+        )
+
+        def refresh(durable_package: Mapping[str, Any]) -> dict[str, Any]:
+            return validate_runtime_prepared_workspace_binding(
+                repository_root,
+                durable_package,
+                components,
+                fingerprint,
+            )
+
+        def observe_current_workspace() -> dict[str, Any]:
+            try:
+                observation = sample_current_runtime_workspace_evidence(
+                    repository_root,
+                    sampled_at=prepared_at,
+                )
+            except RuntimeWorkspaceObservationError as exc:
+                return {
+                    "status": "unknown",
+                    "error_code": exc.reason,
+                    "error_message": str(exc),
+                    "review_required": True,
+                    "write_authority_granted": False,
+                }
+            return {
+                "status": "observed",
+                "head": observation.head,
+                "expected_head": package["expected_head"],
+                "raw_index_digest": observation.raw_index_digest,
+                "raw_flags_digest": observation.raw_flags_digest,
+                "raw_status_digest": observation.raw_status_digest,
+                "current_workspace_fingerprint": observation.workspace_fingerprint,
+                "current_workspace_snapshot_digest": observation.workspace_snapshot_digest,
+                "status_candidate_count": observation.status_candidate_count,
+                "content_witness_count": observation.content_witness_count,
+                "review_required": (
+                    observation.head != package["expected_head"]
+                    or observation.workspace_fingerprint
+                    != package["prepared_workspace_fingerprint"]
+                    or observation.workspace_snapshot_digest
+                    != package["prepared_workspace_snapshot_digest"]
+                ),
+                "write_authority_granted": False,
+            }
+
+        return continuation_transaction.prepare_initial_transaction_guard(
+            runtime_root,
+            request_payload,
+            package,
+            components,
+            fingerprint,
+            content_witnesses=None,
+            prepared_at=prepared_at,
+            refresh_prepared_workspace=refresh,
+            request_binding=request_binding,
+            observe_current_workspace=observe_current_workspace,
+        )
 
 
 def _validate_operation_id(value: Any, core) -> str:
@@ -2251,16 +2686,19 @@ __all__ = [
     "RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_BYTES",
     "RUNTIME_WORKSPACE_CONTENT_MAX_TOTAL_ENTRIES",
     "RUNTIME_WORKSPACE_CONTENT_TIMEOUT_SECONDS",
+    "RuntimeCurrentWorkspaceEvidence",
     "RuntimeWorkspaceContentEvidence",
     "RuntimeWorkspaceObservationError",
     "StableGitHeadIndexObservation",
     "collect_locked_initial_guard_durable_proofs",
     "continuation_reconcile_command",
     "locked_initial_guard_recovery_context",
+    "prepare_runtime_transaction_guard",
     "publish_runtime_prepared_workspace_binding",
     "refresh_locked_initial_guard_recovery_context",
     "reconcile_observation",
     "register_recovery_parsers",
+    "sample_current_runtime_workspace_evidence",
     "sample_runtime_workspace_content_witnesses",
     "sample_stable_git_head_index",
     "validate_runtime_prepared_workspace_binding",

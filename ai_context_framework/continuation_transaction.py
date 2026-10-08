@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 
 class ContinuationTransactionError(RuntimeError):
@@ -1209,10 +1209,42 @@ def validate_prepared_workspace_binding(
     *,
     content_witnesses: Mapping[tuple[str, int, str], bytes],
 ) -> dict[str, Any]:
-    validated_package = validate_transaction_package(package)
+    metadata_binding = validate_prepared_workspace_metadata_binding(
+        package,
+        components,
+        fingerprint,
+    )
     validated_components = validate_workspace_components(
         components, content_witnesses=content_witnesses
     )
+    if canonical_json_bytes(validated_components) != canonical_json_bytes(
+        metadata_binding["components"]
+    ):
+        raise ContinuationCanonicalJsonError(
+            "prepared workspace content validation changed component bytes"
+        )
+    return {
+        **metadata_binding,
+        "components": validated_components,
+    }
+
+
+def validate_prepared_workspace_metadata_binding(
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate frozen prepared-workspace metadata without rereading workspace bytes.
+
+    Initial prepare still requires ``validate_prepared_workspace_binding`` with
+    exact content witnesses.  This narrower validator exists for response-loss
+    replay after the initial guard has already been durably consumed: immutable
+    prepared bytes must remain self-consistent, while current user workspace
+    drift is review evidence rather than a reason to block metadata completion.
+    """
+
+    validated_package = validate_transaction_package(package)
+    validated_components, _ = _validate_workspace_components_structure(components)
     validated_fingerprint = validate_workspace_fingerprint(fingerprint)
     expected_fingerprint = build_workspace_fingerprint(validated_components)
     if canonical_json_bytes(validated_fingerprint) != canonical_json_bytes(expected_fingerprint):
@@ -1234,6 +1266,38 @@ def validate_prepared_workspace_binding(
         "components": validated_components,
         "fingerprint": validated_fingerprint,
         "snapshot_digest": snapshot_digest,
+    }
+
+
+def verify_prepared_workspace_components(
+    operation_root: Path,
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Reopen an existing immutable prepared-workspace record for replay.
+
+    This performs no publication and does not assert that the *current*
+    checkout still equals the prepare snapshot.  It is therefore suitable only
+    after durable guard consumption, or as a precursor to a separate fresh
+    strict workspace gate.
+    """
+
+    binding = validate_prepared_workspace_metadata_binding(
+        package,
+        components,
+        fingerprint,
+    )
+    validated_package = validate_transaction_package(package)
+    locator = validated_package["prepared_workspace_snapshot_locator"]
+    path = _resolve_runtime_locator(Path(operation_root), locator)
+    expected = canonical_json_bytes(binding["components"])
+    _require_exact_artifact_bytes(path, expected)
+    return {
+        "publication": "replayed",
+        "locator": locator,
+        "snapshot_digest": binding["snapshot_digest"],
+        "fingerprint_digest": binding["fingerprint"]["fingerprint_digest"],
     }
 
 
@@ -1813,6 +1877,86 @@ def validate_transaction_package(record: Mapping[str, Any]) -> dict[str, Any]:
     return dict(record)
 
 
+def validate_transaction_package_request_binding(
+    package: Mapping[str, Any],
+    envelope: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Bind one immutable package to the exact durable caller request.
+
+    The caller request is task-instance-wide idempotency authority.  A package
+    must therefore inherit every request/scope/owner identity from the durable
+    envelope instead of merely carrying a self-consistent package digest.
+    """
+
+    validated_package = validate_transaction_package(package)
+    validated_envelope = validate_caller_request_envelope(envelope)
+    payload = validated_envelope["payload"]
+    expected = {
+        "operation_id": validated_envelope["operation_id"],
+        "finalize_scope_id": validated_envelope["finalize_scope_id"],
+        "task_instance_id": payload["task_instance_id"],
+        "task_id": payload["task_id"],
+        "client_request_id": payload["client_request_id"],
+        "request_digest": validated_envelope["request_digest"],
+        "lease_id": payload["lease_id"],
+        "generation": payload["generation"],
+        "expected_head": payload["expected_head"],
+    }
+    for field, value in expected.items():
+        if validated_package[field] != value:
+            raise ContinuationCanonicalJsonError(
+                f"transaction package {field} does not match caller request"
+            )
+    return validated_package
+
+
+def publish_transaction_package(
+    operation_root: Path,
+    record: Mapping[str, Any],
+    *,
+    locator: str = "package.json",
+) -> tuple[str, dict[str, Any]]:
+    """Create or replay one immutable transaction package.
+
+    Package identity excludes ``published_at``.  A retry with the same frozen
+    semantic package therefore reopens and preserves the first durable
+    timestamp instead of treating timestamp-only reconstruction as conflict.
+    """
+
+    package = validate_transaction_package(record)
+    path = _resolve_runtime_locator(Path(operation_root), locator)
+    package_bytes = canonical_json_bytes(package)
+
+    def replay_existing() -> dict[str, Any]:
+        try:
+            existing_record, existing_bytes = _read_canonical_record(path)
+            existing = validate_transaction_package(existing_record)
+        except (ContinuationCasConflict, ContinuationCanonicalJsonError) as exc:
+            raise ContinuationImmutableConflict(path) from exc
+        expected_existing = dict(package)
+        expected_existing["published_at"] = existing["published_at"]
+        expected_existing["package_digest"] = transaction_package_digest(
+            expected_existing
+        )
+        if canonical_json_bytes(expected_existing) != existing_bytes:
+            raise ContinuationImmutableConflict(path)
+        return existing
+
+    try:
+        path.read_bytes()
+    except FileNotFoundError:
+        try:
+            publication = publish_immutable_bytes(path, package_bytes)
+        except ContinuationImmutableConflict:
+            return "replayed", replay_existing()
+        if publication == "created":
+            return "created", package
+        return "replayed", replay_existing()
+    except OSError as exc:
+        raise ContinuationImmutableConflict(path) from exc
+    return "replayed", replay_existing()
+
+
 def build_initial_guard_publication(
     *,
     task_instance_id: str,
@@ -2024,6 +2168,19 @@ def build_candidate_marker(
     return marker
 
 
+def candidate_marker_locator(operation_id: str) -> str:
+    """Return the stable task-runtime locator for one formal candidate marker."""
+
+    _require_safe_identity(operation_id, label="operation_id")
+    return f"candidates/{operation_id}.json"
+
+
+def candidate_marker_staging_locator() -> str:
+    """Return the operation-local immutable staging locator for a candidate."""
+
+    return "candidate-marker.json"
+
+
 def validate_candidate_marker(record: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(record, Mapping):
         raise ContinuationCanonicalJsonError("candidate marker must be an object")
@@ -2040,6 +2197,71 @@ def validate_candidate_marker(record: Mapping[str, Any]) -> dict[str, Any]:
     if record["marker_digest"] != candidate_marker_digest(record):
         raise ContinuationCanonicalJsonError("candidate marker marker_digest does not match content")
     return dict(record)
+
+
+def publish_candidate_marker(
+    runtime_root: Path,
+    record: Mapping[str, Any],
+) -> tuple[str, str, dict[str, Any]]:
+    """Create or replay the formal-operation publication marker.
+
+    ``published_at`` is deliberately outside the marker digest.  A retry may
+    therefore reconstruct the same semantic marker at a later time; the first
+    durable canonical bytes remain authoritative and are returned unchanged.
+    """
+
+    marker = validate_candidate_marker(record)
+    locator = candidate_marker_locator(marker["operation_id"])
+    path = _resolve_runtime_locator(Path(runtime_root), locator)
+    marker_bytes = canonical_json_bytes(marker)
+
+    def replay_existing() -> dict[str, Any]:
+        try:
+            existing_record, existing_bytes = _read_canonical_record(path)
+            existing = validate_candidate_marker(existing_record)
+        except (ContinuationCasConflict, ContinuationCanonicalJsonError) as exc:
+            raise ContinuationImmutableConflict(path) from exc
+        expected_existing = dict(marker)
+        expected_existing["published_at"] = existing["published_at"]
+        expected_existing["marker_digest"] = candidate_marker_digest(expected_existing)
+        if canonical_json_bytes(expected_existing) != existing_bytes:
+            raise ContinuationImmutableConflict(path)
+        return existing
+
+    try:
+        path.read_bytes()
+    except FileNotFoundError:
+        try:
+            publication = publish_immutable_bytes(path, marker_bytes)
+        except ContinuationImmutableConflict:
+            return "replayed", locator, replay_existing()
+        if publication == "created":
+            return "created", locator, marker
+        return "replayed", locator, replay_existing()
+    except OSError as exc:
+        raise ContinuationImmutableConflict(path) from exc
+    return "replayed", locator, replay_existing()
+
+
+def stage_candidate_marker(
+    operation_root: Path,
+    record: Mapping[str, Any],
+) -> tuple[str, str, dict[str, Any]]:
+    """Create or replay exact candidate bytes before lookup pending is durable."""
+
+    marker = validate_candidate_marker(record)
+    locator = candidate_marker_staging_locator()
+    path = _resolve_runtime_locator(Path(operation_root), locator)
+    marker_bytes = canonical_json_bytes(marker)
+    publication = publish_immutable_bytes(path, marker_bytes)
+    try:
+        reopened_record, reopened_bytes = _read_canonical_record(path)
+        reopened = validate_candidate_marker(reopened_record)
+    except (ContinuationCasConflict, ContinuationCanonicalJsonError) as exc:
+        raise ContinuationImmutableConflict(path) from exc
+    if reopened_bytes != marker_bytes:
+        raise ContinuationImmutableConflict(path)
+    return publication, locator, reopened
 
 
 def validate_candidate_publication_lineage(
@@ -2738,6 +2960,85 @@ def advance_lookup_authority_to_publishing_create(
     }
     advanced["record_digest"] = lookup_authority_record_digest(advanced)
     return validate_lookup_authority(advanced)
+
+
+def build_candidate_lookup_pending(
+    authority: Mapping[str, Any],
+    package: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    *,
+    staged_record_locator: str,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Bind one candidate/create publication into durable lookup authority."""
+
+    package = validate_transaction_package(package)
+    marker = validate_candidate_marker(marker)
+    for field in ("task_instance_id", "operation_id", "transaction_epoch", "package_digest"):
+        if marker[field] != package[field]:
+            raise ContinuationCanonicalJsonError(
+                f"candidate marker {field} does not match transaction package"
+            )
+    if staged_record_locator != candidate_marker_staging_locator():
+        raise ContinuationCanonicalJsonError(
+            "candidate staged_record_locator is not the canonical operation-local locator"
+        )
+    authority = validate_lookup_authority(authority)
+    if authority["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority task_instance_id does not match transaction package"
+        )
+    return advance_lookup_authority_to_publishing_create(
+        authority,
+        operation_id=package["operation_id"],
+        namespace="candidate",
+        record_locator=candidate_marker_locator(package["operation_id"]),
+        new_record_digest=marker["marker_digest"],
+        staged_record_locator=staged_record_locator,
+        updated_at=updated_at,
+    )
+
+
+def publish_candidate_marker_from_lookup_pending(
+    runtime_root: Path,
+    operation_root: Path,
+    authority: Mapping[str, Any],
+    marker: Mapping[str, Any],
+) -> tuple[str, str, dict[str, Any]]:
+    """Consume exact candidate/create pending into the formal marker path."""
+
+    authority = validate_lookup_authority(authority)
+    if authority["state"] != "publishing" or authority["pending"] is None:
+        raise ContinuationCanonicalJsonError(
+            "candidate publication requires publishing lookup authority"
+        )
+    pending = _validate_lookup_pending(authority["pending"])
+    marker = validate_candidate_marker(marker)
+    expected_pending = {
+        "operation_id": marker["operation_id"],
+        "namespace": "candidate",
+        "action": "create",
+        "record_locator": candidate_marker_locator(marker["operation_id"]),
+        "expected_record_digest": None,
+        "new_record_digest": marker["marker_digest"],
+        "staged_record_locator": candidate_marker_staging_locator(),
+    }
+    if pending != expected_pending:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority pending does not match the candidate marker"
+        )
+    # Candidate publication is the formal-operation linearization point.  A
+    # non-null cancellation head is therefore authority input, not optional
+    # historical decoration: prove the complete bounded chain before either a
+    # create or response-loss replay can make the marker authoritative.
+    verify_lookup_guard_cancellation_chain(runtime_root, authority)
+    staged_path = _resolve_runtime_locator(
+        Path(operation_root),
+        pending["staged_record_locator"],
+    )
+    expected_bytes = canonical_json_bytes(marker)
+    _require_exact_artifact_bytes(staged_path, expected_bytes)
+    return publish_candidate_marker(runtime_root, marker)
 
 
 def complete_lookup_authority_publication(
@@ -4227,6 +4528,754 @@ def publish_immutable_bytes(path: Path, content: bytes) -> str:
             pass
 
 
+def prepare_initial_transaction_guard(
+    runtime_root: Path,
+    request_payload: Mapping[str, Any],
+    package: Mapping[str, Any],
+    components: Mapping[str, Any],
+    fingerprint: Mapping[str, Any],
+    *,
+    content_witnesses: Mapping[tuple[str, int, str], bytes] | None,
+    prepared_at: str,
+    refresh_prepared_workspace: Callable[[Mapping[str, Any]], Mapping[str, Any]],
+    request_binding: tuple[str, Mapping[str, Any]] | None = None,
+    observe_current_workspace: Callable[[], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Durably prepare one formal transaction and publish its initial guard.
+
+    The caller must hold the canonical task state lock and must already have
+    established owner/capability, Effect, storage, path/ACL and exclusive
+    writer gates.  This function does not accept synthetic authorization
+    booleans.  Instead it binds the caller request, immutable package and exact
+    workspace evidence, publishes the candidate marker (the formal-operation
+    linearization point), and drives the existing response-loss-safe initial
+    guard state machine to ``published/2``.
+
+    ``refresh_prepared_workspace`` is invoked immediately before a new formal
+    marker and before guard publication/recovery.  It must perform a fresh
+    exact runtime observation and return the ordinary
+    ``validate_prepared_workspace_binding`` result for the supplied durable
+    package.  Any drift therefore fails before the next protocol write.
+    """
+
+    runtime_root = Path(runtime_root)
+    _require_timestamp(prepared_at, label="transaction prepare timestamp")
+
+    if request_binding is None:
+        request_publication, envelope = bind_caller_request_envelope(
+            runtime_root,
+            request_payload,
+            persisted_at=prepared_at,
+        )
+    else:
+        request_publication, raw_envelope = request_binding
+        if request_publication not in {"created", "replayed"}:
+            raise ContinuationCanonicalJsonError(
+                "prebound caller-request publication state is invalid"
+            )
+        envelope = validate_caller_request_envelope(raw_envelope)
+        incoming = build_caller_request_envelope(
+            request_payload,
+            persisted_at=prepared_at,
+        )
+        for field in (
+            "request_digest",
+            "canonical_request_bytes_b64",
+            "finalize_scope_id",
+            "operation_id",
+            "request_file_locator",
+        ):
+            if envelope[field] != incoming[field]:
+                path = _resolve_runtime_locator(
+                    runtime_root,
+                    incoming["request_file_locator"],
+                )
+                raise ContinuationIdempotencyConflict(path)
+    validated_package = validate_transaction_package_request_binding(
+        package,
+        envelope,
+    )
+    frozen_binding = validate_prepared_workspace_metadata_binding(
+        validated_package,
+        components,
+        fingerprint,
+    )
+    operation_id_value = validated_package["operation_id"]
+    lookup_path = _resolve_runtime_locator(runtime_root, "lookup-authority.json")
+    authority_observation, durable_authority = _observe_optional_canonical_record(
+        lookup_path,
+        validate_lookup_authority,
+    )
+    if authority_observation == "unknown":
+        raise ContinuationCasConflict(lookup_path)
+    if authority_observation == "verified_absent":
+        raise ContinuationLookupIncomplete(
+            "lookup authority is missing; Protocol v2 migration completeness must "
+            "initialize it only after proving the namespace empty",
+            path=lookup_path,
+        )
+    assert durable_authority is not None
+    durable_authority = validate_lookup_authority(durable_authority)
+    if durable_authority["task_instance_id"] != validated_package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "lookup authority task_instance_id does not match transaction package"
+        )
+    operation_root = _resolve_runtime_locator(
+        runtime_root,
+        f"transactions/{operation_id_value}",
+    )
+
+    marker_locator = candidate_marker_locator(operation_id_value)
+    marker_path = _resolve_runtime_locator(runtime_root, marker_locator)
+    marker_observation, durable_marker = _observe_optional_canonical_record(
+        marker_path,
+        validate_candidate_marker,
+    )
+    if marker_observation == "unknown":
+        raise ContinuationImmutableConflict(marker_path)
+
+    def validate_refreshed_workspace(
+        package_record: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        refreshed = refresh_prepared_workspace(package_record)
+        if not isinstance(refreshed, Mapping):
+            raise ContinuationCanonicalJsonError(
+                "fresh prepared workspace binding must be an object"
+            )
+        witnesses = refreshed.get("content_witnesses", content_witnesses)
+        if not isinstance(witnesses, Mapping):
+            raise ContinuationCanonicalJsonError(
+                "fresh prepared workspace binding must include exact content witnesses"
+            )
+        validated = validate_prepared_workspace_binding(
+            package_record,
+            refreshed.get("components"),
+            refreshed.get("fingerprint"),
+            content_witnesses=witnesses,
+        )
+        if validated["snapshot_digest"] != frozen_binding["snapshot_digest"]:
+            raise ContinuationCanonicalJsonError(
+                "fresh prepared workspace snapshot does not match frozen binding"
+            )
+        if canonical_json_bytes(validated["fingerprint"]) != canonical_json_bytes(
+            frozen_binding["fingerprint"]
+        ):
+            raise ContinuationCanonicalJsonError(
+                "fresh prepared workspace fingerprint does not match frozen binding"
+            )
+        if canonical_json_bytes(validated["components"]) != canonical_json_bytes(
+            frozen_binding["components"]
+        ):
+            raise ContinuationCanonicalJsonError(
+                "fresh prepared workspace components do not match frozen binding"
+            )
+        return {
+            **validated,
+            "content_witnesses": dict(witnesses),
+        }
+
+    # The caller request is already durable.  For a not-yet-formal operation,
+    # finish the blocking exact workspace preflight before package or candidate
+    # bytes are published.  A consumed candidate instead reopens its immutable
+    # prepared evidence without requiring the current checkout to roll back.
+    initial_strict_workspace: dict[str, Any] | None = None
+    if marker_observation == "verified_absent":
+        if content_witnesses is not None:
+            direct_binding = validate_prepared_workspace_binding(
+                validated_package,
+                components,
+                fingerprint,
+                content_witnesses=content_witnesses,
+            )
+            initial_strict_workspace = {
+                **direct_binding,
+                "content_witnesses": dict(content_witnesses),
+            }
+        else:
+            initial_strict_workspace = validate_refreshed_workspace(validated_package)
+
+    try:
+        operation_root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ContinuationRequestInvalid(
+            "transaction operation root cannot be created",
+            path=operation_root,
+        ) from exc
+    operation_root = _resolve_runtime_locator(
+        runtime_root,
+        f"transactions/{operation_id_value}",
+    )
+    package_publication, durable_package = publish_transaction_package(
+        operation_root,
+        validated_package,
+    )
+    durable_package = validate_transaction_package_request_binding(
+        durable_package,
+        envelope,
+    )
+
+    prepared_binding = frozen_binding
+    strict_workspace_verified = initial_strict_workspace is not None
+    if initial_strict_workspace is not None:
+        prepared_binding = {
+            key: initial_strict_workspace[key]
+            for key in ("components", "fingerprint", "snapshot_digest")
+        }
+        workspace_publication = publish_prepared_workspace_components(
+            operation_root,
+            durable_package,
+            prepared_binding["components"],
+            prepared_binding["fingerprint"],
+            content_witnesses=initial_strict_workspace["content_witnesses"],
+        )
+    else:
+        workspace_publication = verify_prepared_workspace_components(
+            operation_root,
+            durable_package,
+            frozen_binding["components"],
+            frozen_binding["fingerprint"],
+        )
+
+    initial_publication = build_initial_guard_publication(
+        task_instance_id=durable_package["task_instance_id"],
+        operation_id=operation_id_value,
+        transaction_epoch=durable_package["transaction_epoch"],
+        package_digest=durable_package["package_digest"],
+        updated_at=durable_package["published_at"],
+    )
+    publication_path = _resolve_runtime_locator(
+        operation_root,
+        durable_package["guard_publication_locator"],
+    )
+    publication_observation, current_publication = _observe_optional_canonical_record(
+        publication_path,
+        validate_guard_publication_progress_record,
+    )
+    if publication_observation == "unknown":
+        raise ContinuationCasConflict(publication_path)
+    if publication_observation == "verified_absent":
+        if marker_observation != "verified_absent":
+            raise ContinuationImmutableConflict(publication_path)
+        publication_initialization = initialize_guard_publication_record(
+            operation_root,
+            initial_publication,
+            locator=durable_package["guard_publication_locator"],
+        )
+        current_publication = initial_publication
+    else:
+        publication_initialization = "replayed"
+    assert current_publication is not None
+    if (
+        initial_guard_publication_digest(current_publication)
+        != initial_publication["record_digest"]
+    ):
+        raise ContinuationCanonicalJsonError(
+            "durable guard publication does not match transaction package lineage"
+        )
+
+    marker_seed = build_candidate_marker(
+        durable_package,
+        initial_publication,
+        published_at=durable_package["published_at"],
+    )
+
+    guard_seed = build_initial_transaction_guard(
+        durable_package,
+        updated_at=durable_package["published_at"],
+    )
+    proposal_locator = guard_history_locator(guard_seed)
+    proposal_path = _resolve_runtime_locator(operation_root, proposal_locator)
+    proposal_observation, _ = _observe_optional_canonical_record(
+        proposal_path,
+        validate_transaction_guard,
+    )
+    if proposal_observation == "unknown":
+        raise ContinuationImmutableConflict(proposal_path)
+
+    live_guard_path = _resolve_runtime_locator(runtime_root, TRANSACTION_GUARD_LOCATOR)
+    live_guard_observation, _ = _observe_optional_canonical_record(
+        live_guard_path,
+        validate_transaction_guard,
+    )
+    receipt_path = _resolve_runtime_locator(
+        runtime_root,
+        f"receipts/{operation_id_value}.json",
+    )
+    try:
+        receipt_path.read_bytes()
+    except FileNotFoundError:
+        receipt_observation = "verified_absent"
+    except OSError:
+        receipt_observation = "unknown"
+    else:
+        receipt_observation = "present"
+
+    authority_initialization = "existing"
+    current_workspace_observation: dict[str, Any] | None = None
+
+    def refresh_workspace() -> dict[str, Any]:
+        return validate_refreshed_workspace(durable_package)
+
+    def ensure_strict_prepared_workspace() -> None:
+        nonlocal prepared_binding, workspace_publication, strict_workspace_verified
+        refreshed = refresh_workspace()
+        prepared_binding = {
+            key: refreshed[key]
+            for key in ("components", "fingerprint", "snapshot_digest")
+        }
+        workspace_publication = publish_prepared_workspace_components(
+            operation_root,
+            durable_package,
+            prepared_binding["components"],
+            prepared_binding["fingerprint"],
+            content_witnesses=refreshed["content_witnesses"],
+        )
+        strict_workspace_verified = True
+
+    def ensure_frozen_workspace_artifact() -> None:
+        nonlocal workspace_publication
+        workspace_publication = verify_prepared_workspace_components(
+            operation_root,
+            durable_package,
+            frozen_binding["components"],
+            frozen_binding["fingerprint"],
+        )
+
+    def observe_consumed_workspace(*, require_complete: bool) -> None:
+        nonlocal current_workspace_observation
+        if observe_current_workspace is None:
+            current_workspace_observation = {"status": "not_observed"}
+            if require_complete:
+                raise ContinuationLookupIncomplete(
+                    "complete current workspace evidence is unavailable before metadata publication"
+                )
+            return
+        observed = observe_current_workspace()
+        if not isinstance(observed, Mapping):
+            raise ContinuationCanonicalJsonError(
+                "current workspace observation must be an object"
+            )
+        current = dict(observed)
+        status = current.get("status")
+        if status not in {"observed", "unknown"}:
+            raise ContinuationCanonicalJsonError(
+                "current workspace observation status is invalid"
+            )
+        if type(current.get("review_required")) is not bool:
+            raise ContinuationCanonicalJsonError(
+                "current workspace observation review_required must be a boolean"
+            )
+        if current.get("write_authority_granted") is not False:
+            raise ContinuationCanonicalJsonError(
+                "current workspace observation cannot grant write authority"
+            )
+        if status == "observed":
+            head = current.get("head")
+            if not isinstance(head, str) or _EXPECTED_HEAD_RE.fullmatch(head) is None:
+                raise ContinuationCanonicalJsonError(
+                    "current workspace observation head is invalid"
+                )
+            for field in (
+                "raw_index_digest",
+                "raw_flags_digest",
+                "raw_status_digest",
+                "current_workspace_fingerprint",
+                "current_workspace_snapshot_digest",
+            ):
+                _require_digest(current.get(field), label=field)
+            for field in ("status_candidate_count", "content_witness_count"):
+                _require_non_negative_integer(current.get(field), label=field)
+        elif require_complete:
+            reason = current.get("error_code")
+            detail = f": {reason}" if isinstance(reason, str) and reason else ""
+            current_workspace_observation = current
+            raise ContinuationLookupIncomplete(
+                "complete current workspace evidence is unavailable before metadata publication"
+                + detail
+            )
+        current_workspace_observation = current
+
+    marker_publication = "replayed"
+    candidate_staging_publication = "not_needed"
+    candidate_lookup_pending = "not_needed"
+    candidate_lookup_completion = "not_needed"
+    formal_operation_created = False
+
+    if marker_observation == "verified_absent":
+        if (
+            current_publication["state"] != "not_attempted"
+            or proposal_observation != "verified_absent"
+            or live_guard_observation != "verified_absent"
+            or receipt_observation != "verified_absent"
+        ):
+            raise ContinuationImmutableConflict(marker_path)
+        if durable_authority["state"] == "publishing":
+            pending = _validate_lookup_pending(durable_authority["pending"])
+            expected_pending = {
+                "operation_id": operation_id_value,
+                "namespace": "candidate",
+                "action": "create",
+                "record_locator": marker_locator,
+                "expected_record_digest": None,
+                "new_record_digest": marker_seed["marker_digest"],
+                "staged_record_locator": candidate_marker_staging_locator(),
+            }
+            if pending != expected_pending:
+                raise ContinuationLookupIncomplete(
+                    "lookup authority carries another pending publication before candidate marker"
+                )
+            ensure_strict_prepared_workspace()
+            verify_transaction_targets_all_before(
+                runtime_root,
+                operation_root,
+                durable_package,
+            )
+            marker_publication, marker_locator, durable_marker = (
+                publish_candidate_marker_from_lookup_pending(
+                    runtime_root,
+                    operation_root,
+                    durable_authority,
+                    marker_seed,
+                )
+            )
+            formal_operation_created = marker_publication == "created"
+            clean_authority = complete_lookup_authority_publication(
+                durable_authority,
+                updated_at=prepared_at,
+            )
+            candidate_lookup_completion = persist_lookup_authority_cas(
+                runtime_root,
+                durable_authority,
+                clean_authority,
+            )
+            durable_authority = clean_authority
+        elif durable_authority["state"] == "clean" and durable_authority["pending"] is None:
+            ensure_strict_prepared_workspace()
+            # The candidate marker is the formal-operation linearization point.
+            # Revalidate the complete business write-set immediately before the
+            # authority intent and final marker publication.
+            verify_transaction_targets_all_before(
+                runtime_root,
+                operation_root,
+                durable_package,
+            )
+            (
+                candidate_staging_publication,
+                staged_marker_locator,
+                staged_marker,
+            ) = stage_candidate_marker(operation_root, marker_seed)
+            publishing_authority = build_candidate_lookup_pending(
+                durable_authority,
+                durable_package,
+                staged_marker,
+                staged_record_locator=staged_marker_locator,
+                updated_at=prepared_at,
+            )
+            candidate_lookup_pending = persist_lookup_authority_cas(
+                runtime_root,
+                durable_authority,
+                publishing_authority,
+            )
+            marker_publication, marker_locator, durable_marker = (
+                publish_candidate_marker_from_lookup_pending(
+                    runtime_root,
+                    operation_root,
+                    publishing_authority,
+                    staged_marker,
+                )
+            )
+            formal_operation_created = marker_publication == "created"
+            clean_authority = complete_lookup_authority_publication(
+                publishing_authority,
+                updated_at=prepared_at,
+            )
+            candidate_lookup_completion = persist_lookup_authority_cas(
+                runtime_root,
+                publishing_authority,
+                clean_authority,
+            )
+            durable_authority = clean_authority
+        else:
+            raise ContinuationLookupIncomplete(
+                "lookup authority is not eligible for candidate publication"
+            )
+    else:
+        ensure_frozen_workspace_artifact()
+        if durable_authority["state"] == "publishing":
+            pending = _validate_lookup_pending(durable_authority["pending"])
+            if pending["namespace"] == "candidate":
+                marker_publication, marker_locator, durable_marker = (
+                    publish_candidate_marker_from_lookup_pending(
+                        runtime_root,
+                        operation_root,
+                        durable_authority,
+                        marker_seed,
+                    )
+                )
+                clean_authority = complete_lookup_authority_publication(
+                    durable_authority,
+                    updated_at=prepared_at,
+                )
+                candidate_lookup_completion = persist_lookup_authority_cas(
+                    runtime_root,
+                    durable_authority,
+                    clean_authority,
+                )
+                durable_authority = clean_authority
+            elif pending["namespace"] != "guard":
+                raise ContinuationLookupIncomplete(
+                    "candidate marker exists while another namespace publication is pending"
+                )
+        elif durable_authority["state"] == "clean":
+            if durable_authority["authority_revision"] < 1:
+                raise ContinuationLookupIncomplete(
+                    "candidate marker exists without lookup-authority publication history"
+                )
+        else:
+            raise ContinuationLookupIncomplete(
+                "candidate marker cannot proceed while lookup authority needs review"
+            )
+    assert durable_marker is not None
+    validate_candidate_publication_lineage(
+        durable_package,
+        durable_marker,
+        current_publication,
+    )
+
+    if proposal_observation == "verified_absent" and current_publication["state"] != "not_attempted":
+        raise ContinuationImmutableConflict(proposal_path)
+    proposal_publication, proposal_locator, durable_guard = publish_transaction_guard_proposal(
+        operation_root,
+        guard_seed,
+    )
+
+    snapshot = read_initial_guard_recovery_snapshot(
+        runtime_root,
+        operation_root,
+        package_locator="package.json",
+        candidate_marker_locator=marker_locator,
+        live_guard_locator=TRANSACTION_GUARD_LOCATOR,
+    )
+    decision = classify_initial_guard_recovery_prefix(
+        snapshot.package,
+        snapshot.marker,
+        snapshot.publication,
+        snapshot.proposal,
+        snapshot.authority,
+        live_guard_locator=snapshot.live_guard_locator,
+        live_guard_observation=snapshot.live_guard_observation,
+        live_guard=snapshot.live_guard,
+        receipt_observation=snapshot.receipt_observation,
+    )
+    assert workspace_publication is not None
+    steps = {
+        "request": request_publication,
+        "package": package_publication,
+        "prepared_workspace": workspace_publication["publication"],
+        "guard_publication_initialization": publication_initialization,
+        "lookup_authority_initialization": authority_initialization,
+        "candidate_staging": candidate_staging_publication,
+        "candidate_lookup_pending": candidate_lookup_pending,
+        "candidate_marker": marker_publication,
+        "candidate_lookup_completion": candidate_lookup_completion,
+        "guard_proposal": proposal_publication,
+        "guard_publication_intent": "not_needed",
+        "lookup_pending": "not_needed",
+        "live_guard": "not_needed",
+        "lookup_completion": "not_needed",
+        "guard_publication_completion": "not_needed",
+    }
+    initial_decision = decision.kind
+
+    def persist_pending(
+        publication: Mapping[str, Any],
+        authority: Mapping[str, Any],
+        *,
+        advance_intent: bool,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        ensure_strict_prepared_workspace()
+        active_publication = dict(publication)
+        if advance_intent:
+            intent = advance_guard_publication_to_publish_intent(
+                active_publication,
+                updated_at=prepared_at,
+            )
+            steps["guard_publication_intent"] = persist_guard_publication_cas(
+                operation_root,
+                active_publication,
+                intent,
+            )
+            active_publication = intent
+        publishing_authority = build_initial_guard_lookup_pending(
+            authority,
+            snapshot.package,
+            snapshot.marker,
+            active_publication,
+            durable_guard,
+            live_guard_locator=TRANSACTION_GUARD_LOCATOR,
+            updated_at=prepared_at,
+        )
+        steps["lookup_pending"] = persist_initial_guard_pending_after_fresh_gates(
+            runtime_root,
+            operation_root,
+            snapshot.package,
+            snapshot.marker,
+            active_publication,
+            durable_guard,
+            authority,
+            publishing_authority,
+            live_guard_locator=TRANSACTION_GUARD_LOCATOR,
+        )
+        return active_publication, publishing_authority
+
+    def resume_pending(
+        publication: Mapping[str, Any],
+        publishing_authority: Mapping[str, Any],
+    ) -> None:
+        if snapshot.live_guard_observation == "verified_absent":
+            ensure_strict_prepared_workspace()
+        else:
+            observe_consumed_workspace(require_complete=True)
+        live_result, lookup_result, clean_authority = resume_initial_guard_lookup_publication(
+            runtime_root,
+            operation_root,
+            snapshot.package,
+            snapshot.marker,
+            publication,
+            durable_guard,
+            publishing_authority,
+            live_guard_locator=TRANSACTION_GUARD_LOCATOR,
+            completed_at=prepared_at,
+        )
+        steps["live_guard"] = live_result
+        steps["lookup_completion"] = lookup_result
+        completion_result, _ = complete_initial_guard_publication_after_fresh_proof(
+            runtime_root,
+            operation_root,
+            snapshot.package,
+            snapshot.marker,
+            publication,
+            durable_guard,
+            clean_authority,
+            live_guard_locator=TRANSACTION_GUARD_LOCATOR,
+            updated_at=prepared_at,
+        )
+        steps["guard_publication_completion"] = completion_result
+
+    if decision.kind == "outside_initial_recovery_lane":
+        active_publication, publishing_authority = persist_pending(
+            snapshot.publication,
+            snapshot.authority,
+            advance_intent=True,
+        )
+        resume_pending(active_publication, publishing_authority)
+    elif decision.kind == "branch1_needs_fresh_gates":
+        active_publication, publishing_authority = persist_pending(
+            snapshot.publication,
+            snapshot.authority,
+            advance_intent=False,
+        )
+        resume_pending(active_publication, publishing_authority)
+    elif decision.kind == "branch2_resume_pending":
+        resume_pending(
+            snapshot.publication,
+            snapshot.authority,
+        )
+    elif decision.kind == "branch3_complete_metadata":
+        observe_consumed_workspace(require_complete=True)
+        completion_result, _ = complete_initial_guard_publication_after_fresh_proof(
+            runtime_root,
+            operation_root,
+            snapshot.package,
+            snapshot.marker,
+            snapshot.publication,
+            durable_guard,
+            snapshot.authority,
+            live_guard_locator=TRANSACTION_GUARD_LOCATOR,
+            updated_at=prepared_at,
+        )
+        steps["guard_publication_completion"] = completion_result
+    elif decision.kind == "published_replay":
+        observe_consumed_workspace(require_complete=False)
+    else:
+        raise ContinuationLookupIncomplete(
+            f"initial transaction prepare requires another recovery lane: "
+            f"{decision.kind}: {decision.reason}"
+        )
+
+    final_snapshot = read_initial_guard_recovery_snapshot(
+        runtime_root,
+        operation_root,
+        package_locator="package.json",
+        candidate_marker_locator=marker_locator,
+        live_guard_locator=TRANSACTION_GUARD_LOCATOR,
+    )
+    final_decision = classify_initial_guard_recovery_prefix(
+        final_snapshot.package,
+        final_snapshot.marker,
+        final_snapshot.publication,
+        final_snapshot.proposal,
+        final_snapshot.authority,
+        live_guard_locator=final_snapshot.live_guard_locator,
+        live_guard_observation=final_snapshot.live_guard_observation,
+        live_guard=final_snapshot.live_guard,
+        receipt_observation=final_snapshot.receipt_observation,
+    )
+    if final_decision.kind != "published_replay" or final_snapshot.live_guard is None:
+        raise ContinuationLookupIncomplete(
+            "initial transaction prepare did not reach the durable prepared guard state"
+        )
+    if current_workspace_observation is None:
+        if strict_workspace_verified:
+            current_workspace_observation = {
+                "status": "matches_prepared",
+                "review_required": False,
+                "prepared_snapshot_digest": prepared_binding["snapshot_digest"],
+            }
+        else:
+            observe_consumed_workspace(require_complete=False)
+    status = (
+        "replayed"
+        if initial_decision == "published_replay"
+        else "prepared"
+        if formal_operation_created
+        else "recovered"
+        if initial_decision.startswith("branch")
+        or marker_observation == "present"
+        or candidate_lookup_completion != "not_needed"
+        else "prepared"
+    )
+    return {
+        "status": status,
+        "operation_id": operation_id_value,
+        "formal_operation_created": formal_operation_created,
+        "write_authority_granted": False,
+        "ordinary_write_authority_frozen": True,
+        "operation_root": str(operation_root),
+        "candidate_marker_locator": marker_locator,
+        "package_digest": final_snapshot.package["package_digest"],
+        "prepared_workspace_snapshot_digest": prepared_binding["snapshot_digest"],
+        "guard_digest": final_snapshot.live_guard["guard_digest"],
+        "guard_state": final_snapshot.live_guard["state"],
+        "guard_publication_state": final_snapshot.publication["state"],
+        "lookup_authority_state": final_snapshot.authority["state"],
+        "prepared_workspace_revalidation": (
+            "exact_match"
+            if strict_workspace_verified
+            else "consumed_guard_observation_only"
+            if current_workspace_observation.get("status") == "observed"
+            else "consumed_guard_observation_unknown"
+        ),
+        "current_workspace_observation": current_workspace_observation,
+        "steps": steps,
+        "package": final_snapshot.package,
+        "marker": final_snapshot.marker,
+        "guard": final_snapshot.live_guard,
+        "guard_publication": final_snapshot.publication,
+        "lookup_authority": final_snapshot.authority,
+    }
+
+
 def snapshot_paths(paths: Iterable[Path]) -> list[FileSnapshot]:
     snapshots: list[FileSnapshot] = []
     seen: set[Path] = set()
@@ -4346,6 +5395,7 @@ __all__ = [
     "build_initial_lookup_authority",
     "build_initial_transaction_guard",
     "candidate_marker_digest",
+    "candidate_marker_locator",
     "caller_request_locator",
     "canonical_domain_digest",
     "canonical_excluding_digest",
@@ -4370,8 +5420,11 @@ __all__ = [
     "persist_lookup_authority_cas",
     "publish_live_guard_from_lookup_pending",
     "operation_id",
+    "prepare_initial_transaction_guard",
+    "publish_candidate_marker",
     "publish_immutable_bytes",
     "publish_prepared_workspace_components",
+    "publish_transaction_package",
     "publish_transaction_guard_proposal",
     "read_initial_guard_recovery_snapshot",
     "request_payload_digest",
@@ -4384,6 +5437,7 @@ __all__ = [
     "advance_lookup_authority_to_publishing_create",
     "complete_lookup_authority_publication",
     "validate_transaction_package",
+    "validate_transaction_package_request_binding",
     "validate_candidate_marker",
     "validate_candidate_publication_lineage",
     "validate_caller_request_envelope",
