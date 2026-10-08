@@ -24,9 +24,9 @@
 
 长期 Scheduled Writer 采用“一个权威 Supervisor + generated runtime protocol”的两层合同。scheduler wrapper 只保留固定项目入口、访问工具、生命周期边界、项目特有安全约束和最终回执格式；owner、generation、stage、next_action、directive、workspace manifest、effect、checkpoint 与 recovery 分支必须在每次 wake 从 `acf continuation prompt --json` 和 `execution_policy` fresh 恢复，不在 wrapper、聊天摘要或 Task Plan 中复制第二套状态机。
 
-同一个 registered checkout 只能有一个权威 Supervisor 和一个 Writer。默认由 Scheduled Host 自己作为唯一 integration Writer，直接使用 Host 侧读取、补丁、命令和 Git/ACF 工具完成实现、测试、checkpoint 与 handoff；不得把创建 mutating Codex Writer 当作开始产品开发的前置条件。额外 Writer 只能运行在 authority 批准、write scope 和共享资源均不重叠的独立 worktree 中，最终回到一个 integration owner。另一个 Scheduled Task、日报或清理任务不得同时成为该 checkout 的产品 Writer。
+同一个 registered checkout 只能有一个权威 Supervisor 和一个 Writer。Scheduled Host 始终是 integration owner；对边界明确的非平凡任务，可优先把当前唯一 Writer 槽交给 native Codex，或在 Codex 创建前不可用时由 Host 自己直接执行。Codex Writer 存活期间 Host 不得并行写同一 checkout；只有 Agent terminal、Writer 槽释放且真实 Git/file/effect 已核对后，Host 才能接管现有 WIP。额外 Writer 只能运行在 authority 批准、write scope 和共享资源均不重叠的独立 worktree 中，最终回到一个 integration owner。另一个 Scheduled Task、日报或清理任务不得同时成为该 checkout 的产品 Writer。
 
-Codex 只作为可选的 read-only source-map 或独立 Reviewer。普通垂直切片允许由 Host 直接实现，并以 focused/full tests、strict check、exact-file guard、diff check 和结构化 Host 自审形成 bounded checkpoint；重大 Phase Gate、合入或 release-candidate 边界仍应在通道可用时取得 fresh independent review。Codex 在 Agent 创建前被 safety check 拒绝、provider 暂不可用或 effective model 不可见时，只记录 `optional_review=NOT_RUN`，不得单独阻止 Host 修改源码、运行测试、提交、checkpoint 或 handoff，也不得仅因此把 wake 标记为 `BLOCKED_RETRY_NEXT_WAKE` 或把 DevSpace receipt 标记为 failed。Agent 已经创建后则必须观察到 terminal，并处理其返回的真实 P0/P1。
+Codex 可以承担 mutating Writer，也可以承担 read-only source-map 或独立 Reviewer。Writer 任务必须绑定 exact checkout、authority cursor、允许写集、输入版本和验收命令；Host summary 只用于导航，Codex 必须直接读取真实权威文件、源码和测试，不得把压缩摘要当作实现事实源。若 Agent 在 inference/thread/turn/claim/write 前创建失败，并可证明无 agent、usage、claim、进程、文件修改或外部 effect，Host 应在同一 wake 立即直接执行同一安全且已授权的任务，不得仅因此标记 `BLOCKED_RETRY_NEXT_WAKE` 或 failed receipt。若 start 已 accepted、存在部分 WIP 或 effect 不确定，必须先 observe/reconcile 原 identity，禁止启动重复 Host/Codex Writer。明确针对底层操作本身的安全、权限、scope 或用户授权拒绝仍然有效，不得借 Host fallback 绕过。read-only Codex 主要用于真正独立的分析和阶段验收，不应成为普通源码读取的默认中转层。
 
 正常 wake 优先使用快速恢复路径，只读取足以证明连续性的最小状态：
 
@@ -47,15 +47,15 @@ Codex 只作为可选的 read-only source-map 或独立 Reviewer。普通垂直�
 
 - focused tests 可按局部实现需要运行；
 - full continuation suite 原则上只运行一次；
-- 可选 fresh independent review 原则上只运行一次；重大 Phase Gate、合入或发布候选边界按其正式门禁执行；
+- fresh independent review 原则上对同一 source manifest 只运行一次；普通切片按当前验收合同决定是否需要，重大 Phase Gate、合入或发布候选边界按其正式门禁执行；
 - strict check、exact-file guard 与 diff check 在 checkpoint 前运行；
 - 已有有效 terminal evidence 时直接复用，不把相同门禁机械重跑当作进展。
 
 源码、相关测试、fixture、schema 或运行合同发生变化时，旧证据只对旧 manifest 有效；必须按变化范围重新运行对应门禁。测试数量、`PASS` 文本或旧 Reviewer 自述不能脱离 source manifest 单独证明当前代码通过。
 
-当一个普通切片已经通过适用的 focused/full tests、strict check、exact-file guard、diff check 和结构化 Host 自审，或重大 Gate 已通过其要求的独立审查，并进入 staged 状态，该 staged checkpoint 立即冻结。commit 或正式 handoff 前，不得继续修改同一批文件形成第三层 WIP；如果 commit 被明确安全或权限边界拒绝，保留精确 staged manifest 和拒绝证据，停止该提交动作，只推进不修改冻结文件的独立安全工作。不得通过换命令、换入口、改措辞、脚本包装或扩大权限绕过拒绝。
+当一个普通切片已经由 Codex Writer 完成并经 Host 核验，或由 Host fallback 直接完成，并通过适用的 focused/full tests、strict check、exact-file guard、diff check 和最终 diff 审查；或者重大 Gate 已通过其要求的独立审查，且进入 staged 状态，该 staged checkpoint 立即冻结。commit 或正式 handoff 前，不得继续修改同一批文件形成第三层 WIP；如果 commit 被明确安全或权限边界拒绝，保留精确 staged manifest 和拒绝证据，停止该提交动作，只推进不修改冻结文件的独立安全工作。不得通过换命令、换入口、改措辞、脚本包装或扩大权限绕过拒绝。
 
-Wake 只有在真实 owner/Writer 冲突、unknown non-idempotent effect、当前源码或测试失败、Host 读取/写入/命令工具不可用，或 write scope/authority 明确不足时，才可报告 `BLOCKED_RETRY_NEXT_WAKE`。可选 Codex 未创建不是 blocker；只要 Host 完成了代码、测试、正式 source-map、checkpoint 或其他实质推进，wake 应报告 `PROGRESSED`。
+Wake 只有在真实 owner/Writer 冲突、unknown non-idempotent effect、当前源码或测试失败、Host 读取/写入/命令工具不可用，或 write scope/authority 明确不足时，才可报告 `BLOCKED_RETRY_NEXT_WAKE`。Codex 创建前的 provider/transport 暂时失败不是 blocker；证明 zero-effect 后由 Host 直接回退。只要 Codex 或 Host 完成了代码、测试、正式诊断、checkpoint 或其他实质推进，wake 应报告 `PROGRESSED`。
 
 每个 wake 结束前必须分别闭合 ACF 与 DevSpace 两套记账：更新 ACF checkpoint，执行 graceful handoff/release，保存 source manifest 与适用验证证据，并将当前 DevSpace work run 置为 terminal。DevSpace receipt completed 不自动等于 ACF checkpoint 已更新；历史 work run 显示 running 也不能在没有 claim/execution/process/effect 的情况下冒充活跃工作。
 
