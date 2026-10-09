@@ -8694,5 +8694,490 @@ class ContinuationExecutionTests(unittest.TestCase):
         self.assertEqual(257, consumed)
 
 
+class TerminalOwnGuardCleanupTests(unittest.TestCase):
+    """M2 terminal recovery against durable files and the real task lock."""
+
+    timestamp = "2026-10-09T01:00:00Z"
+    retry_timestamp = "2026-10-09T01:01:00Z"
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(cleanup_temporary_directory, self.directory)
+        self.runtime = Path(self.directory.name).resolve()
+        self.operation_id = "a" * 64
+        self.operation_root = self.runtime / "transactions" / self.operation_id
+        self.cleanup_path = self.operation_root / "cleanup.json"
+        self.guard_path = self.runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+        self.authority_path = self.runtime / "lookup-authority.json"
+        self.lock_path = self.runtime / "state.lock"
+        self.lock_path.write_bytes(b"\0")
+
+    def write(self, path: Path, record: Mapping) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(continuation_transaction.canonical_json_bytes(record))
+
+    def snapshot(self) -> dict[str, bytes]:
+        return {str(path.relative_to(self.runtime)): path.read_bytes()
+                for path in self.runtime.rglob("*") if path.is_file() and path != self.lock_path}
+
+    def prepare(self, *, aborted: bool = False, handoff: bool = False) -> None:
+        self.operation_root.mkdir(parents=True, exist_ok=True)
+        self.package = ContinuationExecutionTests._protocol_v2_transaction_package(operation_id=self.operation_id)
+        source = self.package["cleanup_intent_source"]
+        source.update(owner_context_id="old-context", owner_context_digest="c" * 64, runner_id="old-runner")
+        if handoff:
+            source.update(handoff_obligation_id="old-obligation", handoff_payload_digest="d" * 64,
+                          handoff_payload_locator="handoffs/old-payload.json")
+        projection = {field: self.package[field] for field in continuation_transaction.CLEANUP_INTENT_FIELDS[:5]}
+        projection.update(source)
+        # Independent frozen domain/flat projection oracle; no receipt or progress.
+        projection.pop("cleanup_intent_digest")
+        source["cleanup_intent_digest"] = hashlib.sha256(
+            b"acf.finalize.cleanup-intent.v1\0" + json.dumps(
+                projection, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+        ).hexdigest()
+        self.package["package_digest"] = continuation_transaction.transaction_package_digest(self.package)
+        continuation_transaction.publish_transaction_package(self.operation_root, self.package)
+        self.guard = continuation_transaction.build_initial_transaction_guard(self.package, updated_at=self.timestamp)
+        if not aborted:
+            self.guard.update(state="committing", commit_started=True, commit_started_at=self.timestamp)
+            self.guard["guard_digest"] = continuation_transaction.transaction_guard_digest(self.guard)
+        continuation_transaction.publish_transaction_guard_proposal(self.operation_root, self.guard)
+        self.write(self.guard_path, self.guard)
+        self.receipt = continuation_transaction.build_terminal_receipt(
+            self.package, terminal_outcome="aborted" if aborted else "committed",
+            domain_outcome="owner_authorized_abort" if aborted else "released_to_reconciling" if handoff else "released_to_running_handoff",
+            published_at=self.timestamp,
+        )
+        continuation_transaction.publish_terminal_receipt(self.runtime, self.receipt)
+        authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=self.package["task_instance_id"], updated_at=self.timestamp
+        )
+        continuation_transaction.initialize_lookup_authority_record(self.runtime, authority)
+        # These exact old/successor records and all six business files must survive.
+        for name in ("state.json", "rounds.json", "workspace.json", "last_run.json", "coordination.json", "lease.json"):
+            (self.runtime / name).write_bytes(b"successor business bytes")
+        self.write(self.runtime / "owners" / "old-context.json", {"owner": "old-context"})
+        self.write(self.runtime / "owners" / "successor.json", {"owner": "successor"})
+        self.reservation_pair()
+
+    def recover(self, *, guard: Mapping | None = None) -> dict:
+        with patch.object(continuation, "_paths", return_value={"directory": self.runtime, "lock": self.lock_path}):
+            return continuation_recovery_commands.recover_runtime_terminal_own_guard(
+                self.runtime, "WS900", self.operation_id, self.guard if guard is None else guard,
+                updated_at=self.retry_timestamp,
+            )
+
+    def assert_only_metadata_changed(self, before: dict[str, bytes]) -> None:
+        for path, content in before.items():
+            if path not in {"lookup-authority.json", continuation_transaction.TRANSACTION_GUARD_LOCATOR}:
+                self.assertEqual(content, (self.runtime / path).read_bytes(), path)
+
+    def test_committed_cleanup_is_durable_before_exact_guard_delete_and_replay(self) -> None:
+        self.prepare(handoff=True)
+        before = self.snapshot()
+        original_unlink = Path.unlink
+
+        def verify_before_delete(path: Path, *args, **kwargs):
+            if path == self.guard_path:
+                cleanup = continuation_transaction.validate_terminal_cleanup(json.loads(self.cleanup_path.read_bytes()))
+                self.assertEqual(self.package["cleanup_intent_source"]["cleanup_intent_digest"], cleanup["cleanup_intent_digest"])
+                self.assertEqual(self.receipt["receipt_digest"], cleanup["terminal_receipt_digest"])
+                self.assertEqual("old-context", cleanup["owner_context_id"])
+                self.assertEqual("old-runner", cleanup["runner_id"])
+                self.assertEqual("old-obligation", cleanup["handoff_obligation_id"])
+                self.assertEqual("pending", cleanup["handoff_state"])
+                self.assertEqual("delete", json.loads(self.authority_path.read_bytes())["pending"]["action"])
+            return original_unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", new=verify_before_delete):
+            result = self.recover()
+        self.assertEqual("own_guard_cleared", result["status"])
+        self.assertFalse(self.guard_path.exists())
+        self.assertEqual(0, result["business_write_count"])
+        self.assertFalse(result["write_authority_granted"])
+        self.assert_only_metadata_changed(before)
+        completed = self.snapshot()
+        retried = self.recover()
+        self.assertEqual("own_guard_absent", retried["status"])
+        self.assertEqual([], retried["runtime_changed_files"])
+        self.assertEqual(completed, self.snapshot())
+        authority = json.loads(self.authority_path.read_bytes())
+        self.assertEqual((1, 3, "clean", None), (authority["authority_revision"], authority["record_revision"], authority["state"], authority["pending"]))
+
+    def test_aborted_cleanup_retains_owner_and_records_not_required(self) -> None:
+        self.prepare(aborted=True, handoff=True)
+        before = self.snapshot()
+        result = self.recover()
+        for field in ("state", "index_state", "handoff_state"):
+            self.assertEqual("not_required", result["cleanup"][field])
+        self.assertEqual("aborted", result["terminal_receipt"]["terminal_outcome"])
+        self.assert_only_metadata_changed(before)
+        terminal = self.snapshot()
+        self.recover()
+        self.assertEqual(terminal, self.snapshot())
+
+    def test_delayed_old_cleanup_is_zero_write_with_successor_guard(self) -> None:
+        self.prepare()
+        for cleanup_present in (False, True):
+            with self.subTest(cleanup_present=cleanup_present):
+                if cleanup_present:
+                    self.write(self.cleanup_path, continuation_transaction.build_terminal_cleanup(self.package, self.receipt, updated_at=self.timestamp))
+                successor = dict(self.guard, operation_id="b" * 64, lease_id="successor-lease", generation=8)
+                successor["guard_digest"] = continuation_transaction.transaction_guard_digest(successor)
+                self.write(self.guard_path, successor)
+                before = self.snapshot()
+                result = self.recover()
+                self.assertEqual("successor_preserved", result["status"])
+                self.assertEqual([], result["runtime_changed_files"])
+                self.assertEqual(not cleanup_present, result["requires_recovery"])
+                self.assertEqual(before, self.snapshot())
+
+    def test_full_guard_cas_rejects_revision_identity_and_timestamp_drift(self) -> None:
+        self.prepare()
+        for fields in ({"lease_id": "other-lease"}, {"generation": 8}, {"transaction_epoch": "other-epoch"},
+                       {"guard_revision": 2, "previous_guard_digest": self.guard["guard_digest"]},
+                       {"updated_at": self.retry_timestamp}):
+            with self.subTest(fields=fields):
+                changed = dict(self.guard, **fields)
+                changed["guard_digest"] = continuation_transaction.transaction_guard_digest(changed)
+                self.write(self.guard_path, changed)
+                before = self.snapshot()
+                with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                    self.recover()
+                self.assertEqual(before, self.snapshot())
+
+    def test_guard_is_compared_again_at_delete_boundary(self) -> None:
+        self.prepare()
+        original_cas = continuation_transaction.persist_lookup_authority_cas
+        successor = dict(self.guard, operation_id="b" * 64)
+        successor["guard_digest"] = continuation_transaction.transaction_guard_digest(successor)
+
+        def inject_after_pending(*args, **kwargs):
+            result = original_cas(*args, **kwargs)
+            if args[2]["state"] == "publishing":
+                self.write(self.guard_path, successor)
+            return result
+
+        with patch.object(continuation_transaction, "persist_lookup_authority_cas", side_effect=inject_after_pending):
+            with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+                self.recover()
+        self.assertEqual(successor, json.loads(self.guard_path.read_bytes()))
+        before = self.snapshot()
+        self.assertEqual("successor_preserved", self.recover()["status"])
+        self.assertEqual(before, self.snapshot())
+
+    def test_missing_or_invalid_receipt_never_persists_responsibility_or_clears_guard(self) -> None:
+        self.prepare()
+        path = self.runtime / continuation_transaction.terminal_receipt_locator(self.operation_id)
+        receipt_bytes = path.read_bytes()
+        for invalid in (None, b"{invalid", b"{}"):
+            with self.subTest(invalid=invalid):
+                if invalid is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(invalid)
+                before = self.snapshot()
+                with self.assertRaises((continuation_transaction.ContinuationCasConflict, continuation_transaction.ContinuationCanonicalJsonError)):
+                    self.recover()
+                self.assertEqual(before, self.snapshot())
+                path.write_bytes(receipt_bytes)
+
+    def test_cleanup_failure_and_wrong_intent_leave_guard_unchanged(self) -> None:
+        self.prepare()
+        before = self.snapshot()
+        with patch.object(continuation_transaction, "publish_immutable_bytes", side_effect=OSError("cleanup write failed")):
+            with self.assertRaises(OSError):
+                self.recover()
+        self.assertEqual(before, self.snapshot())
+        for change in ({"terminal_receipt_digest": "f" * 64}, {"owner_context_id": "successor"}, {"generation": 8}):
+            with self.subTest(change=change):
+                invalid = continuation_transaction.build_terminal_cleanup(self.package, self.receipt, updated_at=self.timestamp)
+                invalid.update(change)
+                invalid["cleanup_intent_digest"] = continuation_transaction.cleanup_intent_digest(invalid)
+                self.write(self.cleanup_path, invalid)
+                before = self.snapshot()
+                with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+                    self.recover()
+                self.assertEqual(before, self.snapshot())
+
+    def test_completed_cleanup_is_not_regressed_on_response_loss(self) -> None:
+        self.prepare()
+        completed = continuation_transaction.build_terminal_cleanup(self.package, self.receipt, updated_at=self.timestamp)
+        completed.update(state="completed", index_state="completed", cleanup_revision=3)
+        self.write(self.cleanup_path, completed)
+        self.recover()
+        self.assertEqual(completed, json.loads(self.cleanup_path.read_bytes()))
+        before = self.snapshot()
+        self.recover()
+        self.assertEqual(before, self.snapshot())
+
+    def test_aborted_exact_terminal_responsibility_is_preserved(self) -> None:
+        self.prepare(aborted=True)
+        terminal = continuation_transaction.build_terminal_cleanup(self.package, self.receipt, updated_at=self.timestamp)
+        terminal.update(state="completed", index_state="completed", cleanup_revision=2)
+        self.write(self.cleanup_path, terminal)
+        before = self.snapshot()
+        self.assertEqual(terminal, self.recover()["cleanup"])
+        self.assert_only_metadata_changed(before)
+
+    def test_unlink_failure_retains_delete_pending_and_retries_same_prefix(self) -> None:
+        self.prepare()
+        original_unlink = Path.unlink
+
+        def deny_unlink(path: Path, *args, **kwargs):
+            if path == self.guard_path:
+                raise PermissionError("own guard delete denied")
+            return original_unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", new=deny_unlink):
+            with self.assertRaises(PermissionError):
+                self.recover()
+        self.assertEqual(self.guard, json.loads(self.guard_path.read_bytes()))
+        self.assertEqual("publishing", json.loads(self.authority_path.read_bytes())["state"])
+        responsibility_bytes = self.cleanup_path.read_bytes()
+        self.recover()
+        self.assertEqual(responsibility_bytes, self.cleanup_path.read_bytes())
+        self.assertEqual(1, json.loads(self.authority_path.read_bytes())["authority_revision"])
+
+    def test_response_loss_after_clean_cas_is_read_only_on_retry(self) -> None:
+        self.prepare()
+        original_cas = continuation_transaction.persist_lookup_authority_cas
+
+        def lose_response(*args, **kwargs):
+            result = original_cas(*args, **kwargs)
+            if args[2]["state"] == "clean":
+                raise OSError("terminal cleanup response lost")
+            return result
+
+        with patch.object(continuation_transaction, "persist_lookup_authority_cas", side_effect=lose_response):
+            with self.assertRaises(OSError):
+                self.recover()
+        before = self.snapshot()
+        self.assertEqual([], self.recover()["runtime_changed_files"])
+        self.assertEqual(before, self.snapshot())
+
+    def test_pending_delete_without_responsibility_and_unrelated_pending_are_zero_write(self) -> None:
+        self.prepare()
+        before = json.loads(self.authority_path.read_bytes())
+        pending = {"operation_id": self.operation_id, "namespace": "guard", "action": "delete",
+                   "record_locator": continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                   "expected_record_digest": self.guard["guard_digest"], "new_record_digest": None, "staged_record_locator": None}
+        for change in ({}, {"operation_id": "b" * 64}, {"expected_record_digest": "f" * 64}):
+            with self.subTest(change=change):
+                authority = dict(before, state="publishing", authority_revision=1, record_revision=2, pending=dict(pending, **change))
+                authority["record_digest"] = continuation_transaction.lookup_authority_record_digest(authority)
+                self.write(self.authority_path, authority)
+                snapshot = self.snapshot()
+                with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                    self.recover()
+                self.assertEqual(snapshot, self.snapshot())
+
+    def test_process_kill_restart_at_responsibility_pending_and_guard_delete(self) -> None:
+        child_code = '''
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+from ai_context_framework import continuation_transaction as t
+from ai_context_framework.commands import continuation as c
+from ai_context_framework.commands import continuation_recovery as r
+runtime, operation, stop = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+import json
+guard = json.loads((runtime / t.TRANSACTION_GUARD_LOCATOR).read_bytes())
+publish, cas, unlink = t.publish_immutable_bytes, t.persist_lookup_authority_cas, Path.unlink
+def killed_publish(path, content):
+    result = publish(path, content)
+    if stop == "responsibility" and path.name == "cleanup.json": os._exit(91)
+    return result
+def killed_cas(*args, **kwargs):
+    result = cas(*args, **kwargs)
+    if stop == "pending" and args[2]["state"] == "publishing": os._exit(91)
+    return result
+def killed_unlink(path, *args, **kwargs):
+    result = unlink(path, *args, **kwargs)
+    if stop == "delete" and path.name == t.TRANSACTION_GUARD_LOCATOR: os._exit(91)
+    return result
+with patch.object(t, "publish_immutable_bytes", side_effect=killed_publish), patch.object(t, "persist_lookup_authority_cas", side_effect=killed_cas), patch.object(Path, "unlink", new=killed_unlink):
+    with r._initial_guard_recovery_state_lock(c, runtime / "state.lock"):
+        t.recover_terminal_own_guard(runtime, operation, guard, updated_at="2026-10-09T01:00:00Z")
+'''
+        for stop in ("responsibility", "pending", "delete"):
+            with self.subTest(stop=stop):
+                self.prepare(aborted=True)
+                # Reuse the bounded fixture namespace only after the prior round finished.
+                self.cleanup_path.unlink(missing_ok=True)
+                before = self.snapshot()
+                process = subprocess.run([sys.executable, "-c", child_code, str(self.runtime), self.operation_id, stop],
+                                         capture_output=True, text=True, timeout=20)
+                self.assertEqual(91, process.returncode, process.stderr)
+                cleanup_bytes = self.cleanup_path.read_bytes()
+                authority = json.loads(self.authority_path.read_bytes())
+                self.assertEqual("clean" if stop == "responsibility" else "publishing", authority["state"])
+                self.assertEqual(stop != "delete", self.guard_path.exists())
+                self.recover()
+                self.assertEqual(cleanup_bytes, self.cleanup_path.read_bytes())
+                self.assertFalse(self.guard_path.exists())
+                self.assertEqual("clean", json.loads(self.authority_path.read_bytes())["state"])
+                self.assert_only_metadata_changed(before)
+                completed = self.snapshot()
+                self.recover()
+                self.assertEqual(completed, self.snapshot())
+                # A new fixture uses the original lookup epoch/revision, not runtime recovery reset.
+                self.authority_path.unlink()
+
+    def reservation_pair(self) -> tuple[Path, dict, dict]:
+        reservation = {
+            "schema_version": "acf.continuation.reservation.v1",
+            **{field: self.package[field] for field in ("reservation_id", "task_instance_id", "client_request_id", "operation_id", "lease_id", "generation")},
+            "revision": 1, "state": "operation_owned",
+            "reserved_bytes": self.package["storage_reservation_bytes"], "resolution_extra_bytes": 512,
+            "created_at": self.timestamp, "updated_at": self.timestamp,
+            "gc_state": "none", "gc_manifest": [], "gc_manifest_digest": None,
+        }
+        reservation["reservation_digest"] = continuation_transaction.canonical_excluding_digest(
+            "acf.finalize.reservation.v1", reservation, ("updated_at", "reservation_digest")
+        )
+        entry = {field: reservation[field] for field in ("reservation_id", "state", "reserved_bytes", "resolution_extra_bytes", "reservation_digest", "operation_id", "client_request_id", "lease_id", "generation")}
+        entry["reservation_revision"] = reservation["revision"]
+        ledger = {
+            "schema_version": "acf.continuation.reservation-ledger.v1",
+            "task_instance_id": self.package["task_instance_id"], "ledger_revision": 2,
+            "measured_free_bytes": 100000, "measurement_digest": "1" * 64,
+            "held_total_bytes": 4608, "entries": [entry], "updated_at": self.timestamp,
+            "accounting_state": "clean", "pending_transition": None,
+            "measurement_locator": "storage-measurements/measurement-1.json",
+        }
+        ledger["ledger_digest"] = continuation_transaction.canonical_excluding_digest(
+            "acf.finalize.reservation-ledger.v1", ledger, ("updated_at", "ledger_digest")
+        )
+        reservation_path = self.runtime / "reservations" / "reservation-1.json"
+        self.write(reservation_path, reservation)
+        self.write(self.runtime / "reservation-ledger.json", ledger)
+        return reservation_path, reservation, ledger
+
+    def test_terminal_owned_reservation_stays_fully_charged_after_guard_clear(self) -> None:
+        self.prepare(aborted=True)
+        reservation_path, reservation, ledger = self.reservation_pair()
+        before = self.snapshot()
+        self.recover()
+        self.assert_only_metadata_changed(before)
+        self.assertEqual(reservation, json.loads(reservation_path.read_bytes()))
+        self.assertEqual(ledger, json.loads((self.runtime / "reservation-ledger.json").read_bytes()))
+        self.assertEqual("operation_owned", reservation["state"])
+        self.assertEqual(4608, ledger["held_total_bytes"])
+
+    def test_invalid_future_gc_pair_is_zero_write(self) -> None:
+        self.prepare(aborted=True)
+        reservation_path, reservation, ledger = self.reservation_pair()
+        ledger_path = self.runtime / "reservation-ledger.json"
+        for name in ("missing_both", "missing_reservation", "missing_ledger", "undercharged", "wrong_entry_digest", "wrong_owner", "pending_ledger", "early_release"):
+            with self.subTest(name=name):
+                altered_reservation = json.loads(json.dumps(reservation))
+                altered_ledger = json.loads(json.dumps(ledger))
+                if name == "undercharged":
+                    altered_ledger["held_total_bytes"] -= 1
+                elif name == "wrong_entry_digest":
+                    altered_ledger["entries"][0]["reservation_digest"] = "f" * 64
+                elif name == "wrong_owner":
+                    altered_reservation["generation"] = 8
+                elif name == "pending_ledger":
+                    altered_ledger["accounting_state"] = "publishing"
+                elif name == "early_release":
+                    altered_reservation["state"] = "released"
+                    altered_reservation["gc_state"] = "complete"
+                altered_reservation["reservation_digest"] = continuation_transaction.canonical_excluding_digest(
+                    "acf.finalize.reservation.v1", altered_reservation, ("updated_at", "reservation_digest")
+                )
+                altered_ledger["ledger_digest"] = continuation_transaction.canonical_excluding_digest(
+                    "acf.finalize.reservation-ledger.v1", altered_ledger, ("updated_at", "ledger_digest")
+                )
+                self.write(reservation_path, altered_reservation)
+                self.write(ledger_path, altered_ledger)
+                if name in {"missing_both", "missing_reservation"}:
+                    reservation_path.unlink()
+                if name in {"missing_both", "missing_ledger"}:
+                    ledger_path.unlink()
+                before = self.snapshot()
+                with self.assertRaises((continuation_transaction.ContinuationLookupIncomplete, continuation_transaction.ContinuationCanonicalJsonError)):
+                    self.recover()
+                self.assertEqual(before, self.snapshot())
+
+    def test_unreadable_guard_and_incomplete_authority_do_not_mean_absent(self) -> None:
+        self.prepare()
+        original_read = Path.read_bytes
+
+        def deny_guard(path: Path):
+            if path == self.guard_path:
+                raise PermissionError("guard read denied")
+            return original_read(path)
+
+        before = self.snapshot()
+        with patch.object(Path, "read_bytes", new=deny_guard):
+            with self.assertRaises(continuation_transaction.ContinuationLookupIncomplete):
+                self.recover()
+        self.assertEqual(before, self.snapshot())
+        self.authority_path.unlink()
+        before = self.snapshot()
+        with self.assertRaises(continuation_transaction.ContinuationCasConflict):
+            self.recover()
+        self.assertEqual(before, self.snapshot())
+
+    def test_reconciling_receipt_requires_exact_handoff_identity_before_any_write(self) -> None:
+        self.prepare()
+        receipt_path = self.runtime / continuation_transaction.terminal_receipt_locator(self.operation_id)
+        receipt = dict(self.receipt, domain_outcome="released_to_reconciling")
+        receipt["canonical_result_digest"] = continuation_transaction.canonical_result_digest(receipt)
+        receipt["receipt_digest"] = continuation_transaction.terminal_receipt_digest(receipt)
+        self.write(receipt_path, receipt)
+        before = self.snapshot()
+        with self.assertRaises(continuation_transaction.ContinuationCanonicalJsonError):
+            self.recover()
+        self.assertEqual(before, self.snapshot())
+
+    def test_task_lock_timeout_is_state_busy_and_zero_write(self) -> None:
+        self.prepare()
+        before = self.snapshot()
+        @contextmanager
+        def busy_lock(path: Path, *, timeout_seconds: float):
+            self.assertEqual(self.lock_path, path)
+            self.assertEqual(5.0, timeout_seconds)
+            raise continuation.ContinuationBusy("held task lock")
+            yield
+
+        with patch.object(continuation, "_state_lock", side_effect=busy_lock):
+            with self.assertRaises(continuation.ContinuationError) as captured:
+                self.recover()
+        self.assertEqual("state_busy", captured.exception.code)
+        self.assertEqual(before, self.snapshot())
+
+    def test_two_same_receipt_retries_are_serialized_by_one_real_task_lock(self) -> None:
+        self.prepare()
+        results = []
+        failures = []
+        barrier = threading.Barrier(2)
+
+        def retry():
+            try:
+                barrier.wait(timeout=5)
+                # The command adapter does exactly this same single lock.
+                with continuation_recovery_commands._initial_guard_recovery_state_lock(continuation, self.lock_path):
+                    results.append(continuation_transaction.recover_terminal_own_guard(
+                        self.runtime, self.operation_id, self.guard, updated_at=self.retry_timestamp
+                    ))
+            except BaseException as exc:
+                failures.append(exc)
+
+        threads = [threading.Thread(target=retry) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual([], failures)
+        self.assertEqual(["own_guard_absent", "own_guard_cleared"], sorted(result["status"] for result in results))
+        self.assertEqual(1, json.loads(self.authority_path.read_bytes())["authority_revision"])
+
+
 if __name__ == "__main__":
     unittest.main()

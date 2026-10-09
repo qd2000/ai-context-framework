@@ -464,6 +464,16 @@ CLEANUP_INTENT_SOURCE_FIELDS = (
     "handoff_payload_locator",
     "cleanup_intent_digest",
 )
+CLEANUP_INTENT_FIELDS = (
+    "task_instance_id", "operation_id", "lease_id", "generation",
+    "transaction_epoch", "owner_context_id", "owner_context_digest", "runner_id",
+    "handoff_obligation_id", "handoff_payload_digest", "handoff_payload_locator",
+)
+CLEANUP_RECORD_FIELDS = (
+    "schema_version", *CLEANUP_INTENT_FIELDS, "terminal_receipt_digest",
+    "cleanup_intent_digest", "handoff_ack_digest", "cleanup_revision", "state",
+    "index_state", "handoff_state", "warning", "updated_at",
+)
 TRANSACTION_TARGET_LAYOUT = (
     ("state.json", frozenset({"write_after"})),
     ("rounds.json", frozenset({"write_after", "preserve_current"})),
@@ -4852,6 +4862,352 @@ def publish_terminal_receipt(
     return "replayed", locator, replay_existing()
 
 
+def cleanup_intent_digest(record: Mapping[str, Any]) -> str:
+    """Hash the frozen flat responsibility projection, without receipt/progress."""
+
+    return canonical_projection_digest(
+        "acf.finalize.cleanup-intent.v1", record, CLEANUP_INTENT_FIELDS
+    )
+
+
+def validate_terminal_cleanup(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the exact cleanup observation without granting cleanup authority."""
+
+    if not isinstance(record, Mapping):
+        raise ContinuationCanonicalJsonError("cleanup must be an object")
+    _require_exact_fields(record, CLEANUP_RECORD_FIELDS, label="cleanup")
+    if record["schema_version"] != "acf.continuation.cleanup.v1":
+        raise ContinuationCanonicalJsonError("cleanup schema_version is invalid")
+    for field in ("task_instance_id", "operation_id", "lease_id", "transaction_epoch"):
+        _require_safe_identity(record[field], label=field)
+    for field in ("generation", "cleanup_revision"):
+        _require_non_negative_integer(record[field], label=field)
+    _validate_cleanup_intent_source({
+        field: record[field] for field in CLEANUP_INTENT_SOURCE_FIELDS
+    })
+    _require_digest(record["terminal_receipt_digest"], label="terminal_receipt_digest")
+    _validate_nullable_digest(record["handoff_ack_digest"], label="handoff_ack_digest")
+    _require_timestamp(record["updated_at"], label="cleanup updated_at")
+    if (record["owner_context_id"] is None) != (record["owner_context_digest"] is None):
+        raise ContinuationCanonicalJsonError("cleanup owner context identity is incomplete")
+    handoff = [record[field] for field in (
+        "handoff_obligation_id", "handoff_payload_digest", "handoff_payload_locator"
+    )]
+    if any(value is not None for value in handoff) and any(value is None for value in handoff):
+        raise ContinuationCanonicalJsonError("cleanup handoff identity is incomplete")
+    for field, allowed in (
+        ("state", {"not_started", "pending", "completed", "warning", "not_required"}),
+        ("index_state", {"not_started", "pending", "completed", "warning", "not_required"}),
+        ("handoff_state", {"not_started", "pending", "acknowledged", "warning", "not_required"}),
+    ):
+        if not isinstance(record[field], str) or record[field] not in allowed:
+            raise ContinuationCanonicalJsonError(f"cleanup {field} is invalid")
+    if record["handoff_state"] in {"pending", "acknowledged"} and handoff[0] is None:
+        raise ContinuationCanonicalJsonError("cleanup handoff responsibility is missing")
+    if record["handoff_state"] == "acknowledged" and record["handoff_ack_digest"] is None:
+        raise ContinuationCanonicalJsonError("cleanup handoff acknowledgement is missing")
+    terminal_states = {
+        "completed": ({"completed", "not_required"}, {"acknowledged", "not_required"}),
+        "warning": ({"completed", "warning", "not_required"}, {"acknowledged", "warning", "not_required"}),
+        "not_required": ({"not_required"}, {"not_required"}),
+    }
+    if record["state"] in terminal_states:
+        index_states, handoff_states = terminal_states[record["state"]]
+        if record["index_state"] not in index_states or record["handoff_state"] not in handoff_states:
+            raise ContinuationCanonicalJsonError("cleanup obligations are not terminal")
+    warning = record["warning"]
+    if warning is not None and (
+        not isinstance(warning, str)
+        or re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", warning) is None
+    ):
+        raise ContinuationCanonicalJsonError("cleanup warning is invalid")
+    if cleanup_intent_digest(record) != record["cleanup_intent_digest"]:
+        raise ContinuationCanonicalJsonError("cleanup intent digest does not match responsibility")
+    return dict(record)
+
+
+def build_terminal_cleanup(
+    package: Mapping[str, Any],
+    receipt: Mapping[str, Any],
+    *,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Freeze exact old responsibility; execution/ack/index repair remain separate."""
+
+    package = validate_transaction_package(package)
+    receipt = validate_terminal_receipt_package_binding(receipt, package)
+    aborted = receipt["terminal_outcome"] == "aborted"
+    if (
+        receipt["domain_outcome"] == "released_to_reconciling"
+        and package["cleanup_intent_source"]["handoff_obligation_id"] is None
+    ):
+        raise ContinuationCanonicalJsonError("reconciling receipt lacks exact handoff responsibility")
+    record = {
+        "schema_version": "acf.continuation.cleanup.v1",
+        **{field: package[field] for field in CLEANUP_INTENT_FIELDS[:5]},
+        **package["cleanup_intent_source"],
+        "terminal_receipt_digest": receipt["receipt_digest"],
+        "handoff_ack_digest": None,
+        "cleanup_revision": 0,
+        "state": "not_required" if aborted else "pending",
+        "index_state": "not_required" if aborted else "pending",
+        "handoff_state": (
+            "not_required" if aborted or package["cleanup_intent_source"]["handoff_obligation_id"] is None
+            else "pending"
+        ),
+        "warning": None,
+        "updated_at": updated_at,
+    }
+    return validate_terminal_cleanup(record)
+
+
+def _validate_terminal_reservation_responsibility(
+    runtime_root: Path, package: Mapping[str, Any]
+) -> None:
+    """Verify an existing exact future-GC pair, without reclaiming any bytes.
+
+    Reservation publication/admission is outside this slice.  An own guard
+    requires both sides to prove fully charged operation-owned responsibility;
+    missing accounting is never inferred to mean that no reservation exists.
+    """
+
+    _require_safe_identity(package["reservation_id"], label="reservation_id")
+    reservation_path = _resolve_runtime_locator(
+        runtime_root, f"reservations/{package['reservation_id']}.json"
+    )
+    ledger_path = _resolve_runtime_locator(runtime_root, "reservation-ledger.json")
+    try:
+        reservation_bytes = reservation_path.read_bytes()
+    except FileNotFoundError:
+        reservation_bytes = None
+    try:
+        ledger_bytes = ledger_path.read_bytes()
+    except FileNotFoundError:
+        ledger_bytes = None
+    if reservation_bytes is None or ledger_bytes is None:
+        raise ContinuationLookupIncomplete("terminal reservation responsibility pair is incomplete")
+    reservation, _ = _decode_canonical_record(reservation_path, reservation_bytes)
+    ledger, _ = _decode_canonical_record(ledger_path, ledger_bytes)
+    reservation_fields = (
+        "schema_version", "reservation_id", "task_instance_id", "client_request_id",
+        "operation_id", "lease_id", "generation", "revision", "state", "reserved_bytes",
+        "resolution_extra_bytes", "created_at", "gc_state", "gc_manifest", "gc_manifest_digest",
+    )
+    ledger_fields = (
+        "schema_version", "task_instance_id", "ledger_revision", "measured_free_bytes",
+        "measurement_digest", "held_total_bytes", "entries", "accounting_state",
+        "pending_transition", "measurement_locator",
+    )
+    _require_exact_fields(reservation, (*reservation_fields, "reservation_digest", "updated_at"), label="reservation")
+    _require_exact_fields(ledger, (*ledger_fields, "ledger_digest", "updated_at"), label="reservation ledger")
+    if (
+        reservation["schema_version"] != "acf.continuation.reservation.v1"
+        or ledger["schema_version"] != "acf.continuation.reservation-ledger.v1"
+        or reservation["state"] != "operation_owned"
+        or reservation["gc_state"] != "none"
+        or reservation["gc_manifest"] != []
+        or reservation["gc_manifest_digest"] is not None
+        or ledger["accounting_state"] != "clean"
+        or ledger["pending_transition"] is not None
+    ):
+        raise ContinuationCanonicalJsonError("terminal future-GC responsibility is not clean/owned")
+    for field in ("reservation_id", "task_instance_id", "client_request_id", "operation_id", "lease_id", "generation"):
+        if reservation[field] != package[field]:
+            raise ContinuationCanonicalJsonError(f"terminal reservation {field} does not match package")
+    if ledger["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError("terminal reservation ledger task identity conflicts")
+    for field in ("generation", "revision", "reserved_bytes", "resolution_extra_bytes"):
+        _require_non_negative_integer(reservation[field], label=field)
+    if reservation["revision"] < 1 or reservation["reserved_bytes"] != package["storage_reservation_bytes"]:
+        raise ContinuationCanonicalJsonError("terminal reservation revision/charge conflicts")
+    for field in ("created_at", "updated_at"):
+        _require_timestamp(reservation[field], label=field)
+    _require_timestamp(ledger["updated_at"], label="ledger updated_at")
+    _require_digest(ledger["measurement_digest"], label="measurement_digest")
+    if not isinstance(ledger["measurement_locator"], str) or re.fullmatch(
+        r"storage-measurements/[A-Za-z0-9_-]+\.json", ledger["measurement_locator"]
+    ) is None:
+        raise ContinuationCanonicalJsonError("ledger measurement locator is invalid")
+    for field in ("ledger_revision", "measured_free_bytes", "held_total_bytes"):
+        _require_non_negative_integer(ledger[field], label=field)
+    for record, domain, fields, digest_field in (
+        (reservation, "acf.finalize.reservation.v1", reservation_fields, "reservation_digest"),
+        (ledger, "acf.finalize.reservation-ledger.v1", ledger_fields, "ledger_digest"),
+    ):
+        _require_digest(record[digest_field], label=digest_field)
+        if canonical_projection_digest(domain, record, fields) != record[digest_field]:
+            raise ContinuationCanonicalJsonError(f"terminal {digest_field} conflicts")
+    entries = ledger["entries"]
+    if not isinstance(entries, list):
+        raise ContinuationCanonicalJsonError("reservation ledger entries must be an array")
+    entry_fields = (
+        "reservation_id", "reservation_revision", "state", "reserved_bytes", "resolution_extra_bytes",
+        "reservation_digest", "operation_id", "client_request_id", "lease_id", "generation",
+    )
+    seen: set[str] = set()
+    own_entry = None
+    total = 0
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ContinuationCanonicalJsonError("reservation ledger entry must be an object")
+        _require_exact_fields(entry, entry_fields, label="reservation ledger entry")
+        for field in ("reservation_id", "client_request_id", "lease_id"):
+            _require_safe_identity(entry[field], label=field)
+        _validate_nullable_safe_identity(entry["operation_id"], label="operation_id")
+        _require_digest(entry["reservation_digest"], label="reservation_digest")
+        for field in ("reservation_revision", "generation", "reserved_bytes", "resolution_extra_bytes"):
+            _require_non_negative_integer(entry[field], label=field)
+        if entry["reservation_revision"] < 1 or not isinstance(entry["state"], str) or entry["state"] not in {"held", "operation_owned", "reclaimable"}:
+            raise ContinuationCanonicalJsonError("reservation ledger entry revision/state is invalid")
+        if entry["reservation_id"] in seen:
+            raise ContinuationCanonicalJsonError("reservation ledger repeats an identity")
+        seen.add(entry["reservation_id"])
+        total += entry["reserved_bytes"] + entry["resolution_extra_bytes"]
+        if entry["reservation_id"] == reservation["reservation_id"]:
+            own_entry = entry
+    expected_entry = {
+        field: reservation["revision" if field == "reservation_revision" else field]
+        for field in entry_fields
+    }
+    if own_entry != expected_entry or total != ledger["held_total_bytes"]:
+        raise ContinuationCanonicalJsonError("terminal reservation is not exactly fully accounted")
+
+
+def recover_terminal_own_guard(
+    runtime_root: Path,
+    operation_id_value: str,
+    expected_guard: Mapping[str, Any],
+    *,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Recover only receipt→responsibility→own guard delete under a held task lock.
+
+    The command adapter owns the single five-second task lock.  This helper
+    never samples/replays the business write-set or revokes an owner context.
+    A different operation's live guard makes the old invocation read-only.
+    """
+
+    runtime_root = Path(runtime_root)
+    _require_safe_identity(operation_id_value, label="operation_id")
+    expected_guard = validate_transaction_guard(expected_guard)
+    if expected_guard["operation_id"] != operation_id_value:
+        raise ContinuationCanonicalJsonError("terminal cleanup expected guard operation conflicts")
+    operation_root = _resolve_runtime_locator(runtime_root, f"transactions/{operation_id_value}")
+    package_record, _ = _read_canonical_record(_resolve_runtime_locator(operation_root, "package.json"))
+    package = validate_transaction_package(package_record)
+    receipt_path = _resolve_runtime_locator(runtime_root, terminal_receipt_locator(operation_id_value))
+    receipt_record, receipt_bytes = _read_canonical_record(receipt_path)
+    receipt = validate_terminal_receipt_package_binding(receipt_record, package)
+    for field in ("operation_id", "finalize_scope_id", "client_request_id", "lease_id", "generation", "transaction_epoch"):
+        if expected_guard[field] != receipt[field]:
+            raise ContinuationCanonicalJsonError(f"terminal cleanup guard {field} conflicts")
+    for guard_field, receipt_field in (
+        ("active_plan_kind", "effective_plan_kind"), ("active_plan_digest", "effective_plan_digest"),
+        ("resolution_id", "resolution_id"),
+    ):
+        if expected_guard[guard_field] != receipt[receipt_field]:
+            raise ContinuationCanonicalJsonError(f"terminal cleanup guard {guard_field} conflicts")
+    expected_package_digest = (
+        package["package_digest"] if receipt["effective_plan_kind"] == "original"
+        else receipt["resolution_package_digest"]
+    )
+    if expected_guard["active_package_digest"] != expected_package_digest:
+        raise ContinuationCanonicalJsonError("terminal cleanup active package conflicts")
+    cleanup_seed = build_terminal_cleanup(package, receipt, updated_at=updated_at)
+    cleanup_path = _resolve_runtime_locator(operation_root, "cleanup.json")
+    cleanup_observation, cleanup = _observe_optional_canonical_record(cleanup_path, validate_terminal_cleanup)
+    if cleanup_observation == "unknown":
+        raise ContinuationLookupIncomplete("terminal cleanup responsibility is unreadable/invalid", path=cleanup_path)
+    if cleanup is not None:
+        for field in (*CLEANUP_INTENT_FIELDS, "cleanup_intent_digest", "terminal_receipt_digest"):
+            if cleanup[field] != cleanup_seed[field]:
+                raise ContinuationCanonicalJsonError(f"terminal cleanup {field} conflicts")
+        if receipt["terminal_outcome"] == "aborted" and cleanup["state"] not in {"not_required", "completed", "warning"}:
+            raise ContinuationCanonicalJsonError("aborted cleanup responsibility is not terminal")
+    guard_path = _resolve_runtime_locator(runtime_root, TRANSACTION_GUARD_LOCATOR)
+    guard_observation, live_guard = _observe_optional_canonical_record(guard_path, validate_transaction_guard)
+    if guard_observation == "unknown":
+        raise ContinuationLookupIncomplete("terminal live guard is unreadable/invalid", path=guard_path)
+    result = {
+        "terminal_receipt": receipt, "cleanup": cleanup,
+        "business_write_count": 0, "write_authority_granted": False,
+        "runtime_changed_files": [],
+    }
+    if live_guard is not None and live_guard["operation_id"] != operation_id_value:
+        return {**result, "status": "successor_preserved", "requires_recovery": cleanup is None}
+    if live_guard is not None and canonical_json_bytes(live_guard) != canonical_json_bytes(expected_guard):
+        raise ContinuationCasConflict(guard_path)
+    authority_path = _resolve_runtime_locator(runtime_root, "lookup-authority.json")
+    authority_record, _ = _read_canonical_record(authority_path)
+    authority = validate_lookup_authority(authority_record)
+    if authority["task_instance_id"] != receipt["task_instance_id"]:
+        raise ContinuationCanonicalJsonError("terminal lookup authority task identity conflicts")
+    verify_lookup_guard_cancellation_chain(runtime_root, authority)
+    pending = {
+        "operation_id": operation_id_value, "namespace": "guard", "action": "delete",
+        "record_locator": TRANSACTION_GUARD_LOCATOR,
+        "expected_record_digest": expected_guard["guard_digest"],
+        "new_record_digest": None, "staged_record_locator": None,
+    }
+    if authority["state"] != "clean" and not (
+        authority["state"] == "publishing" and authority["pending"] == pending
+    ):
+        raise ContinuationLookupIncomplete("terminal guard cleanup has unrelated/incomplete lookup publication")
+    if live_guard is not None or authority["state"] == "publishing":
+        _require_exact_artifact_bytes(
+            _resolve_runtime_locator(operation_root, guard_history_locator(expected_guard)),
+            canonical_json_bytes(expected_guard),
+        )
+        _validate_terminal_reservation_responsibility(runtime_root, package)
+    if authority["state"] == "publishing" and cleanup is None:
+        raise ContinuationLookupIncomplete("guard/delete pending lacks durable responsibility")
+    changed: list[str] = []
+    if cleanup is None:
+        publish_immutable_bytes(cleanup_path, canonical_json_bytes(cleanup_seed))
+        cleanup = cleanup_seed
+        changed.append(str(cleanup_path.relative_to(runtime_root)).replace("\\", "/"))
+    _require_exact_artifact_bytes(cleanup_path, canonical_json_bytes(cleanup))
+    if authority["state"] == "clean" and live_guard is None:
+        return {**result, "cleanup": cleanup, "status": "own_guard_absent", "requires_recovery": False,
+                "runtime_changed_files": changed}
+    if authority["state"] == "clean":
+        publishing = {
+            **authority, "state": "publishing", "pending": pending,
+            "authority_revision": authority["authority_revision"] + 1,
+            "record_revision": authority["record_revision"] + 1, "updated_at": updated_at,
+        }
+        publishing["record_digest"] = lookup_authority_record_digest(publishing)
+        persist_lookup_authority_cas(runtime_root, authority, publishing)
+        authority = publishing
+        changed.append("lookup-authority.json")
+    # Compare all guard bytes at the deletion boundary, under the same task
+    # lock.  Only an already-durable exact delete pending permits absent replay.
+    _require_exact_artifact_bytes(authority_path, canonical_json_bytes(authority))
+    _require_exact_artifact_bytes(receipt_path, receipt_bytes)
+    _require_exact_artifact_bytes(cleanup_path, canonical_json_bytes(cleanup))
+    try:
+        current_guard_bytes = guard_path.read_bytes()
+    except FileNotFoundError:
+        current_guard_bytes = None
+    if current_guard_bytes is not None:
+        if current_guard_bytes != canonical_json_bytes(expected_guard):
+            raise ContinuationCasConflict(guard_path)
+        guard_path.unlink()
+        changed.append(TRANSACTION_GUARD_LOCATOR)
+    try:
+        guard_path.read_bytes()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ContinuationCasConflict(guard_path)
+    completed = complete_lookup_authority_publication(authority, updated_at=updated_at)
+    persist_lookup_authority_cas(runtime_root, authority, completed)
+    if "lookup-authority.json" not in changed:
+        changed.append("lookup-authority.json")
+    return {**result, "cleanup": cleanup, "status": "own_guard_cleared", "requires_recovery": False,
+            "runtime_changed_files": changed}
+
+
 def direct_lookup_operation(
     runtime_root: Path,
     operation_id_value: str,
@@ -6047,6 +6403,8 @@ __all__ = [
     "canonical_domain_digest",
     "canonical_excluding_digest",
     "canonical_json_bytes",
+    "cleanup_intent_digest",
+    "build_terminal_cleanup",
     "canonical_projection",
     "canonical_projection_digest",
     "classify_initial_guard_recovery_prefix",
@@ -6077,6 +6435,7 @@ __all__ = [
     "publish_transaction_package",
     "publish_transaction_guard_proposal",
     "read_initial_guard_recovery_snapshot",
+    "recover_terminal_own_guard",
     "request_payload_digest",
     "resume_initial_guard_lookup_publication",
     "restore_paths",
@@ -6090,6 +6449,7 @@ __all__ = [
     "validate_transaction_package",
     "validate_transaction_package_request_binding",
     "validate_terminal_receipt",
+    "validate_terminal_cleanup",
     "validate_terminal_receipt_package_binding",
     "validate_terminal_receipt_request_binding",
     "validate_candidate_marker",

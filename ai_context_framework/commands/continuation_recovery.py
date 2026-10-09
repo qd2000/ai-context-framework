@@ -1881,6 +1881,33 @@ def prepare_runtime_transaction_guard(
         )
 
 
+def recover_runtime_terminal_own_guard(
+    root: Path,
+    task_id: str | None,
+    operation_id: str,
+    expected_guard: Mapping[str, Any],
+    *,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Recover exact terminal responsibility/guard metadata under one task lock.
+
+    This is the bounded M2 adapter, not a new operation CLI or business writer.
+    Historical receipt authority suffices for the exact old guard cleanup;
+    current owner/workspace changes do not invalidate the old terminal result.
+    """
+
+    core = _continuation()
+    canonical_operation_id = _validate_operation_id(operation_id, core)
+    paths = core._paths(root, task_id)
+    with _initial_guard_recovery_state_lock(core, paths["lock"]):
+        return continuation_transaction.recover_terminal_own_guard(
+            Path(paths["directory"]),
+            canonical_operation_id,
+            expected_guard,
+            updated_at=updated_at,
+        )
+
+
 def _validate_operation_id(value: Any, core) -> str:
     operation_id = core._validate_public_input_text(value, field="operation_id")
     if not _OPERATION_ID_RE.fullmatch(operation_id):
