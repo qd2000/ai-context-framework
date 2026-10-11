@@ -18,7 +18,7 @@ Active
 
 | ID | 状态 | 标题 | Owner | 写入范围 | 依赖 | 输出物 | 详情 |
 |---|---|---|---|---|---|---|---|
-| WS028 | Active | Phase B Durable Finalize Infrastructure | Scheduled Writer Supervisor | 详情(22 项) | WS027 | Protocol v2 durable finalize infrastructure and Phase B verification evidence | active/workstreams/WS028.md |
+| WS028 | Active | Phase B Durable Finalize Infrastructure | Scheduled Writer Supervisor | 详情(25 项) | WS027 | Protocol v2 durable finalize infrastructure and Phase B verification evidence | active/workstreams/WS028.md |
 
 ---
 

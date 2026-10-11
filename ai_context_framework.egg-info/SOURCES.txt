@@ -18,6 +18,7 @@ ai_context_framework/continuation_effect_archive.py
 ai_context_framework/continuation_execution.py
 ai_context_framework/continuation_handoff_review.py
 ai_context_framework/continuation_inventory.py
+ai_context_framework/continuation_legacy_writer.py
 ai_context_framework/continuation_operation.py
 ai_context_framework/continuation_owner_context.py
 ai_context_framework/continuation_recovery.py
@@ -62,6 +63,7 @@ ai_context_framework/commands/__init__.py
 ai_context_framework/commands/archive.py
 ai_context_framework/commands/clock.py
 ai_context_framework/commands/continuation.py
+ai_context_framework/commands/continuation_abort.py
 ai_context_framework/commands/continuation_coordination.py
 ai_context_framework/commands/continuation_directives.py
 ai_context_framework/commands/continuation_execution.py
@@ -172,6 +174,7 @@ tests/test_context_routing.py
 tests/test_continuation_cli.py
 tests/test_continuation_execution.py
 tests/test_continuation_handoff_takeover.py
+tests/test_continuation_legacy_writer.py
 tests/test_continuation_owner_context.py
 tests/test_continuation_owner_fixture.py
 tests/test_continuation_release_atomic.py

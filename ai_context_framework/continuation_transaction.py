@@ -225,6 +225,7 @@ from ai_context_framework.continuation_transaction_guard_recovery import (
     _complete_initial_guard_publication_after_fresh_proof as _complete_initial_guard_publication_after_fresh_proof_impl,
     _persist_initial_guard_pending_after_fresh_gates as _persist_initial_guard_pending_after_fresh_gates_impl,
     _read_initial_guard_recovery_snapshot as _read_initial_guard_recovery_snapshot_impl,
+    _recover_original_guard_to_prepared as _recover_original_guard_to_prepared_impl,
     _recover_terminal_own_guard as _recover_terminal_own_guard_impl,
     _resume_initial_guard_lookup_publication as _resume_initial_guard_lookup_publication_impl,
     _verify_initial_guard_publication_snapshot as _verify_initial_guard_publication_snapshot_impl,
@@ -809,6 +810,39 @@ def _validate_terminal_reservation_responsibility(
         observe_terminal_reservation_responsibility=(
             observe_terminal_reservation_responsibility
         ),
+    )
+
+
+def recover_original_guard_to_prepared(
+    runtime_root: Path,
+    operation_id_value: str,
+    expected_guard: Mapping[str, Any],
+    *,
+    updated_at: str,
+) -> dict[str, Any]:
+    """Compatibility adapter for original recovery/review → prepared."""
+
+    return _recover_original_guard_to_prepared_impl(
+        runtime_root,
+        operation_id_value,
+        expected_guard,
+        updated_at=updated_at,
+        transaction_guard_locator=TRANSACTION_GUARD_LOCATOR,
+        history_max_depth=256,
+        resolve_runtime_locator=_resolve_runtime_locator,
+        read_canonical_record=_read_canonical_record,
+        observe_optional_record=_observe_optional_canonical_record,
+        terminal_receipt_locator=terminal_receipt_locator,
+        validate_terminal_receipt_package_binding=(
+            validate_terminal_receipt_package_binding
+        ),
+        verify_cancellation_chain=verify_lookup_guard_cancellation_chain,
+        verify_targets_all_before=verify_transaction_targets_all_before,
+        publish_guard_proposal=publish_transaction_guard_proposal,
+        persist_authority_cas=persist_lookup_authority_cas,
+        cas_replace_canonical_bytes=_cas_replace_canonical_bytes,
+        require_exact_artifact_bytes=_require_exact_artifact_bytes,
+        canonical_bytes=canonical_json_bytes,
     )
 
 

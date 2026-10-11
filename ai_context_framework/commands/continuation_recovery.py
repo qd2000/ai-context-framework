@@ -26,13 +26,16 @@ from typing import Any, Iterator, Mapping
 from ai_context_framework import (
     continuation_coordination,
     continuation_execution,
+    continuation_legacy_writer,
     continuation_recovery,
     continuation_rounds,
     continuation_transaction,
 )
 from ai_context_framework.commands import continuation_coordination as coordination_commands
+from ai_context_framework.commands.continuation_abort import register_operation_parsers
 from ai_context_framework.commands.continuation_operation import (
     _continuation_operation_query_command as _continuation_operation_query_command_impl,
+    _continuation_operation_recover_command as _continuation_operation_recover_command_impl,
 )
 from ai_context_framework.continuation_runtime_workspace import (
     RuntimeGitStatusCandidate,
@@ -1856,21 +1859,31 @@ def continuation_operation_query_command(args: argparse.Namespace) -> int:
     )
 
 
+def continuation_operation_recover_command(args: argparse.Namespace) -> int:
+    """Compatibility adapter preserving current recovery-module seams."""
+
+    return _continuation_operation_recover_command_impl(
+        args,
+        continuation_factory=_continuation,
+        query_record=_query_record,
+        task_lock=_initial_guard_recovery_state_lock,
+        direct_lookup_operation=continuation_transaction.direct_lookup_operation,
+        recover_terminal_own_guard=continuation_transaction.recover_terminal_own_guard,
+        recover_original_guard_to_prepared=continuation_transaction.recover_original_guard_to_prepared,
+        locked_initial_guard_recovery_context=locked_initial_guard_recovery_context,
+        collect_initial_guard_durable_proofs=collect_locked_initial_guard_durable_proofs,
+        sample_current_workspace=sample_current_runtime_workspace_evidence,
+        verify_legacy_writer_admission=continuation_legacy_writer.verify_legacy_writer_admission,
+    )
+
+
 def register_recovery_parsers(subparsers, add_json_argument) -> None:
-    operation = subparsers.add_parser("operation", help="read-only exact durable operation queries")
-    queries = operation.add_subparsers(dest="operation_query", required=True)
-    for name in ("find", "status", "diagnose"):
-        query = queries.add_parser(name, help=f"read-only {name} by exactly one operation or request identity")
-        query.add_argument("path", nargs="?", type=Path)
-        query.add_argument("--task-id", default=None)
-        # Validate at the command boundary so none/both produce formal JSON.
-        query.add_argument("--operation-id", default=None)
-        query.add_argument("--request-id", default=None)
-        add_json_argument(query)
-        query.set_defaults(
-            func=continuation_operation_query_command,
-            suppress_usage_log=True,
-        )
+    register_operation_parsers(
+        subparsers,
+        add_json_argument,
+        query_handler=continuation_operation_query_command,
+        recover_handler=continuation_operation_recover_command,
+    )
 
     reconcile = subparsers.add_parser(
         "reconcile",
@@ -1962,6 +1975,7 @@ __all__ = [
     "collect_locked_initial_guard_durable_proofs",
     "continuation_reconcile_command",
     "continuation_operation_query_command",
+    "continuation_operation_recover_command",
     "locked_initial_guard_recovery_context",
     "prepare_runtime_transaction_guard",
     "publish_runtime_prepared_workspace_binding",

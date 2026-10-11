@@ -28,11 +28,14 @@ from ai_context_framework.continuation_transaction_guard import (
     advance_guard_publication_to_published,
     advance_lookup_authority_to_publishing_create,
     build_initial_transaction_guard,
+    candidate_marker_locator,
     complete_lookup_authority_publication,
     guard_history_locator,
     initial_guard_publication_digest,
+    lookup_authority_record_digest,
     persist_guard_publication_cas,
     publish_live_guard_from_lookup_pending,
+    transaction_guard_digest,
     validate_candidate_marker,
     validate_guard_publication_progress_record,
     validate_lookup_authority,
@@ -79,6 +82,557 @@ class InitialGuardRecoverySnapshot:
     live_guard: dict[str, Any] | None
     terminal_receipt_locator: str
     receipt_observation: str
+
+
+ORIGINAL_GUARD_RECOVERY_STATES = frozenset(
+    {"needs_recovery", "needs_workspace_review", "needs_review"}
+)
+ORIGINAL_GUARD_HISTORY_MAX_DEPTH = 256
+
+
+def _read_required_original_lineage_record(
+    path: Path,
+    *,
+    label: str,
+    read_canonical_record: Callable[[Path], tuple[Mapping[str, Any], bytes]],
+) -> tuple[Mapping[str, Any], bytes]:
+    """Read one immutable lineage record without calling absence a CAS race."""
+
+    try:
+        return read_canonical_record(path)
+    except ContinuationCasConflict as exc:
+        try:
+            exists = path.exists()
+        except OSError as inspect_exc:
+            raise ContinuationLookupIncomplete(
+                f"{label} cannot be inspected",
+                path=path,
+            ) from inspect_exc
+        if not exists:
+            raise ContinuationCanonicalJsonError(f"{label} is missing") from exc
+        raise ContinuationLookupIncomplete(
+            f"{label} cannot be read",
+            path=path,
+        ) from exc
+
+
+def _read_original_guard_history(
+    operation_root: Path,
+    live_guard: Mapping[str, Any],
+    *,
+    max_depth: int,
+    resolve_runtime_locator: Callable[[Path, str], Path],
+    read_canonical_record: Callable[[Path], tuple[Mapping[str, Any], bytes]],
+    canonical_bytes: Callable[[Any], bytes],
+) -> tuple[dict[str, Any], ...]:
+    """Reopen only the reverse hash chain consumed by one live guard.
+
+    The walk never enumerates ``guard-history``.  Every predecessor locator is
+    derived from the current record's exact revision and
+    ``previous_guard_digest``; missing, malformed, redirected or over-depth
+    history therefore remains fail-closed.
+    """
+
+    if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 2:
+        raise ContinuationCanonicalJsonError(
+            "original guard history depth must be at least two"
+        )
+    operation_root = Path(operation_root)
+    current = validate_transaction_guard(live_guard)
+    descending: list[dict[str, Any]] = []
+    seen: set[tuple[int, str]] = set()
+    while True:
+        if len(descending) >= max_depth:
+            raise ContinuationLookupIncomplete(
+                "original guard history exceeds the bounded traversal depth"
+            )
+        revision = current["guard_revision"]
+        digest = current["guard_digest"]
+        identity = (revision, digest)
+        if identity in seen:
+            raise ContinuationCanonicalJsonError(
+                "original guard history repeats a consumed revision"
+            )
+        seen.add(identity)
+        locator = f"guard-history/{revision}/{digest}.json"
+        path = resolve_runtime_locator(operation_root, locator)
+        record, raw = _read_required_original_lineage_record(
+            path,
+            label="original guard history record",
+            read_canonical_record=read_canonical_record,
+        )
+        durable = validate_transaction_guard(record)
+        if guard_history_locator(durable) != locator:
+            raise ContinuationCanonicalJsonError(
+                "original guard history locator does not match record content"
+            )
+        if canonical_bytes(durable) != raw:
+            raise ContinuationCanonicalJsonError(
+                "original guard history record is not canonical"
+            )
+        if canonical_bytes(durable) != canonical_bytes(current):
+            raise ContinuationCanonicalJsonError(
+                "original guard history does not match the consumed hash chain"
+            )
+        descending.append(durable)
+        if revision == 1:
+            if durable["previous_guard_digest"] is not None:
+                raise ContinuationCanonicalJsonError(
+                    "original initial guard cannot reference a predecessor"
+                )
+            break
+        previous_digest = durable["previous_guard_digest"]
+        if not isinstance(previous_digest, str):
+            raise ContinuationCanonicalJsonError(
+                "original guard history predecessor digest is missing"
+            )
+        predecessor_locator = f"guard-history/{revision - 1}/{previous_digest}.json"
+        predecessor_path = resolve_runtime_locator(operation_root, predecessor_locator)
+        predecessor_record, predecessor_raw = _read_required_original_lineage_record(
+            predecessor_path,
+            label="original guard predecessor",
+            read_canonical_record=read_canonical_record,
+        )
+        predecessor = validate_transaction_guard(predecessor_record)
+        if canonical_bytes(predecessor) != predecessor_raw:
+            raise ContinuationCanonicalJsonError(
+                "original guard predecessor is not canonical"
+            )
+        if (
+            predecessor["guard_revision"] != revision - 1
+            or predecessor["guard_digest"] != previous_digest
+            or guard_history_locator(predecessor) != predecessor_locator
+        ):
+            raise ContinuationCanonicalJsonError(
+                "original guard predecessor identity is inconsistent"
+            )
+        current = predecessor
+    return tuple(reversed(descending))
+
+
+def _validate_original_guard_history(
+    package: Mapping[str, Any],
+    publication: Mapping[str, Any],
+    live_guard: Mapping[str, Any],
+    history: tuple[Mapping[str, Any], ...],
+    *,
+    canonical_bytes: Callable[[Any], bytes],
+) -> tuple[dict[str, Any], ...]:
+    """Validate the complete consumed original-plan lineage through live guard."""
+
+    package = validate_transaction_package(package)
+    publication = validate_guard_publication_progress_record(publication)
+    live_guard = validate_transaction_guard(live_guard)
+    if not history:
+        raise ContinuationLookupIncomplete("original guard history is empty")
+    fixed = {
+        "operation_id": package["operation_id"],
+        "finalize_scope_id": package["finalize_scope_id"],
+        "client_request_id": package["client_request_id"],
+        "lease_id": package["lease_id"],
+        "generation": package["generation"],
+        "transaction_epoch": package["transaction_epoch"],
+        "active_plan_kind": "original",
+        "active_plan_digest": package["original_plan_digest"],
+        "active_package_digest": package["package_digest"],
+        "resolution_id": None,
+        "consumed_reauthorization_digest": None,
+    }
+    allowed_edges = {
+        "prepared": ORIGINAL_GUARD_RECOVERY_STATES,
+        "needs_recovery": frozenset(
+            {"prepared", "needs_workspace_review", "needs_review"}
+        ),
+        "needs_workspace_review": frozenset({"prepared", "needs_review"}),
+        "needs_review": frozenset({"prepared"}),
+    }
+    validated: list[dict[str, Any]] = []
+    previous: dict[str, Any] | None = None
+    for expected_revision, raw_guard in enumerate(history, 1):
+        guard = validate_transaction_guard(raw_guard)
+        if guard["guard_revision"] != expected_revision:
+            raise ContinuationCanonicalJsonError(
+                "original guard history revisions are not continuous"
+            )
+        for field, expected in fixed.items():
+            if guard[field] != expected:
+                raise ContinuationCanonicalJsonError(
+                    f"original guard history {field} changed"
+                )
+        if guard["commit_started"] or guard["commit_started_at"] is not None:
+            raise ContinuationCanonicalJsonError(
+                "original guard history consumed commit_started=true"
+            )
+        if guard["state"] not in {"prepared", *ORIGINAL_GUARD_RECOVERY_STATES}:
+            raise ContinuationCanonicalJsonError(
+                "original guard history contains an ineligible state"
+            )
+        if previous is None:
+            if guard["state"] != "prepared" or guard["previous_guard_digest"] is not None:
+                raise ContinuationCanonicalJsonError(
+                    "original guard history does not begin at prepared revision 1"
+                )
+        else:
+            if guard["previous_guard_digest"] != previous["guard_digest"]:
+                raise ContinuationCanonicalJsonError(
+                    "original guard history predecessor digest is broken"
+                )
+            if guard["state"] not in allowed_edges[previous["state"]]:
+                raise ContinuationCanonicalJsonError(
+                    "original guard history contains an illegal state transition"
+                )
+        if guard["guard_digest"] != transaction_guard_digest(guard):
+            raise ContinuationCanonicalJsonError(
+                "original guard history digest does not match content"
+            )
+        validated.append(guard)
+        previous = guard
+    first = validated[0]
+    if (
+        publication["state"] != "published"
+        or publication["revision"] != 2
+        or publication["operation_id"] != package["operation_id"]
+        or publication["transaction_epoch"] != package["transaction_epoch"]
+        or publication["package_digest"] != package["package_digest"]
+        or publication["published_guard_revision"] != 1
+        or publication["published_guard_digest"] != first["guard_digest"]
+    ):
+        raise ContinuationCanonicalJsonError(
+            "original guard history is not bound to published initial lineage"
+        )
+    if canonical_bytes(validated[-1]) != canonical_bytes(live_guard):
+        raise ContinuationCanonicalJsonError(
+            "live guard does not equal the consumed history head"
+        )
+    return tuple(validated)
+
+
+def _recover_original_guard_to_prepared(
+    runtime_root: Path,
+    operation_id_value: str,
+    expected_guard: Mapping[str, Any],
+    *,
+    updated_at: str,
+    transaction_guard_locator: str,
+    history_max_depth: int,
+    resolve_runtime_locator: Callable[[Path, str], Path],
+    read_canonical_record: Callable[[Path], tuple[Mapping[str, Any], bytes]],
+    observe_optional_record: Callable[..., tuple[str, dict[str, Any] | None]],
+    terminal_receipt_locator: Callable[[str], str],
+    validate_terminal_receipt_package_binding: Callable[..., dict[str, Any]],
+    verify_cancellation_chain: Callable[[Path, Mapping[str, Any]], Any],
+    verify_targets_all_before: Callable[[Path, Path, Mapping[str, Any]], tuple[str, ...]],
+    publish_guard_proposal: Callable[..., tuple[str, str, dict[str, Any]]],
+    persist_authority_cas: Callable[..., str],
+    cas_replace_canonical_bytes: Callable[..., str],
+    require_exact_artifact_bytes: Callable[[Path, bytes], None],
+    canonical_bytes: Callable[[Any], bytes],
+) -> dict[str, Any]:
+    """Recover one consumed original-plan guard to prepared under a task lock.
+
+    The caller must freshly prove the current original owner before invoking an
+    eligible recovery state.  This function independently reopens the exact
+    package, candidate/publication lineage, reverse consumed guard history,
+    receipt absence, lookup authority and six business before-images.  It then
+    performs only the response-loss-safe guard metadata update:
+
+    immutable successor proposal → exact lookup guard/update pending → live
+    guard CAS → lookup clean.  No business target or owner capability is ever
+    modified.
+    """
+
+    runtime_root = Path(runtime_root)
+    _require_safe_identity(operation_id_value, label="operation_id")
+    _require_transaction_guard_locator(transaction_guard_locator)
+    expected_guard = validate_transaction_guard(expected_guard)
+    if expected_guard["operation_id"] != operation_id_value:
+        raise ContinuationCanonicalJsonError(
+            "original recovery expected guard operation conflicts"
+        )
+    operation_root = resolve_runtime_locator(
+        runtime_root, f"transactions/{operation_id_value}"
+    )
+    package_record, _ = _read_required_original_lineage_record(
+        resolve_runtime_locator(operation_root, "package.json"),
+        label="original recovery package",
+        read_canonical_record=read_canonical_record,
+    )
+    package = validate_transaction_package(package_record)
+    if package["operation_id"] != operation_id_value:
+        raise ContinuationCanonicalJsonError(
+            "original recovery package operation conflicts"
+        )
+    marker_record, _ = _read_required_original_lineage_record(
+        resolve_runtime_locator(runtime_root, candidate_marker_locator(operation_id_value)),
+        label="original recovery candidate marker",
+        read_canonical_record=read_canonical_record,
+    )
+    marker = validate_candidate_marker(marker_record)
+    publication_record, _ = _read_required_original_lineage_record(
+        resolve_runtime_locator(operation_root, package["guard_publication_locator"]),
+        label="original recovery guard publication",
+        read_canonical_record=read_canonical_record,
+    )
+    publication = validate_candidate_publication_lineage(
+        package, marker, publication_record
+    )
+    receipt_path = resolve_runtime_locator(
+        runtime_root, terminal_receipt_locator(operation_id_value)
+    )
+    receipt_observation, receipt = observe_optional_record(
+        receipt_path,
+        lambda record: validate_terminal_receipt_package_binding(record, package),
+    )
+    if receipt_observation == "unknown":
+        raise ContinuationLookupIncomplete(
+            "original recovery terminal receipt evidence is unreadable",
+            path=receipt_path,
+        )
+    if receipt is not None:
+        raise ContinuationCasConflict(receipt_path)
+
+    guard_path = resolve_runtime_locator(runtime_root, transaction_guard_locator)
+    guard_record, guard_bytes = read_canonical_record(guard_path)
+    live_guard = validate_transaction_guard(guard_record)
+    if canonical_bytes(live_guard) != canonical_bytes(expected_guard):
+        raise ContinuationCasConflict(guard_path)
+    history = _read_original_guard_history(
+        operation_root,
+        live_guard,
+        max_depth=history_max_depth,
+        resolve_runtime_locator=resolve_runtime_locator,
+        read_canonical_record=read_canonical_record,
+        canonical_bytes=canonical_bytes,
+    )
+    history = _validate_original_guard_history(
+        package,
+        publication,
+        live_guard,
+        history,
+        canonical_bytes=canonical_bytes,
+    )
+    verify_targets_all_before(runtime_root, operation_root, package)
+
+    authority_path = resolve_runtime_locator(runtime_root, "lookup-authority.json")
+    try:
+        authority_record, authority_bytes = read_canonical_record(authority_path)
+    except ContinuationCasConflict as exc:
+        raise ContinuationLookupIncomplete(
+            "original recovery lookup authority is missing or unreadable",
+            path=authority_path,
+        ) from exc
+    authority = validate_lookup_authority(authority_record)
+    if authority["task_instance_id"] != package["task_instance_id"]:
+        raise ContinuationCanonicalJsonError(
+            "original recovery lookup authority task identity conflicts"
+        )
+    verify_cancellation_chain(runtime_root, authority)
+
+    changed: list[str] = []
+    current_state = live_guard["state"]
+    if current_state == "prepared":
+        if len(history) == 1:
+            return {
+                "status": "not_applicable",
+                "guard": live_guard,
+                "package": package,
+                "history": history,
+                "business_write_count": 0,
+                "write_authority_granted": False,
+                "runtime_changed_files": [],
+                "transaction_integrity": "all_before",
+            }
+        predecessor = history[-2]
+        if predecessor["state"] not in ORIGINAL_GUARD_RECOVERY_STATES:
+            raise ContinuationCanonicalJsonError(
+                "prepared recovery replay lacks an eligible predecessor"
+            )
+        pending = {
+            "operation_id": operation_id_value,
+            "namespace": "guard",
+            "action": "update",
+            "record_locator": transaction_guard_locator,
+            "expected_record_digest": predecessor["guard_digest"],
+            "new_record_digest": live_guard["guard_digest"],
+            "staged_record_locator": (
+                f"transactions/{operation_id_value}/{guard_history_locator(live_guard)}"
+            ),
+        }
+        if authority["state"] == "clean" and authority["pending"] is None:
+            status = "replayed"
+        elif authority["state"] == "publishing" and authority["pending"] == pending:
+            require_exact_artifact_bytes(guard_path, canonical_bytes(live_guard))
+            require_exact_artifact_bytes(
+                resolve_runtime_locator(
+                    operation_root, guard_history_locator(live_guard)
+                ),
+                canonical_bytes(live_guard),
+            )
+            completed = complete_lookup_authority_publication(
+                authority, updated_at=updated_at
+            )
+            result = persist_authority_cas(runtime_root, authority, completed)
+            if result == "updated":
+                changed.append("lookup-authority.json")
+            authority = completed
+            status = "resumed"
+        else:
+            raise ContinuationLookupIncomplete(
+                "prepared recovery replay has unrelated lookup authority"
+            )
+        return {
+            "status": status,
+            "guard": live_guard,
+            "package": package,
+            "history": history,
+            "business_write_count": 0,
+            "write_authority_granted": False,
+            "runtime_changed_files": changed,
+            "transaction_integrity": "all_before",
+        }
+
+    if current_state not in ORIGINAL_GUARD_RECOVERY_STATES:
+        return {
+            "status": "not_applicable",
+            "guard": live_guard,
+            "package": package,
+            "history": history,
+            "business_write_count": 0,
+            "write_authority_granted": False,
+            "runtime_changed_files": [],
+            "transaction_integrity": "all_before",
+        }
+    if (
+        live_guard["active_plan_kind"] != "original"
+        or live_guard["resolution_id"] is not None
+        or live_guard["commit_started"]
+        or live_guard["commit_started_at"] is not None
+    ):
+        raise ContinuationCanonicalJsonError(
+            "original recovery guard is not eligible for prepared"
+        )
+
+    successor = {
+        **live_guard,
+        "guard_revision": live_guard["guard_revision"] + 1,
+        "guard_digest": "0" * 64,
+        "state": "prepared",
+        "commit_started": False,
+        "commit_started_at": None,
+        "updated_at": updated_at,
+        "previous_guard_digest": live_guard["guard_digest"],
+    }
+    successor["guard_digest"] = transaction_guard_digest(successor)
+    successor = validate_transaction_guard(successor)
+    successor_locator = guard_history_locator(successor)
+    pending = {
+        "operation_id": operation_id_value,
+        "namespace": "guard",
+        "action": "update",
+        "record_locator": transaction_guard_locator,
+        "expected_record_digest": live_guard["guard_digest"],
+        "new_record_digest": successor["guard_digest"],
+        "staged_record_locator": (
+            f"transactions/{operation_id_value}/{successor_locator}"
+        ),
+    }
+    if not (
+        authority["state"] == "clean" and authority["pending"] is None
+    ) and not (
+        authority["state"] == "publishing" and authority["pending"] == pending
+    ):
+        raise ContinuationLookupIncomplete(
+            "original recovery has unrelated lookup publication"
+        )
+    proposal_result, proposal_locator, durable_successor = publish_guard_proposal(
+        operation_root, successor
+    )
+    if proposal_locator != successor_locator:
+        raise ContinuationCanonicalJsonError(
+            "original recovery proposal locator is inconsistent"
+        )
+    if proposal_result == "created":
+        changed.append(
+            f"transactions/{operation_id_value}/{proposal_locator}"
+        )
+    if authority["state"] == "clean" and authority["pending"] is None:
+        fresh_authority_record, fresh_authority_bytes = read_canonical_record(
+            authority_path
+        )
+        fresh_authority = validate_lookup_authority(fresh_authority_record)
+        if fresh_authority_bytes != authority_bytes:
+            raise ContinuationCasConflict(authority_path)
+        publishing = {
+            **authority,
+            "authority_revision": authority["authority_revision"] + 1,
+            "record_revision": authority["record_revision"] + 1,
+            "state": "publishing",
+            "pending": pending,
+            "updated_at": updated_at,
+        }
+        publishing["record_digest"] = lookup_authority_record_digest(publishing)
+        publishing = validate_lookup_authority(publishing)
+        pending_result = persist_authority_cas(
+            runtime_root, authority, publishing
+        )
+        if pending_result == "updated":
+            changed.append("lookup-authority.json")
+        authority = publishing
+    else:
+        assert authority["state"] == "publishing" and authority["pending"] == pending
+
+    require_exact_artifact_bytes(authority_path, canonical_bytes(authority))
+    require_exact_artifact_bytes(
+        resolve_runtime_locator(operation_root, proposal_locator),
+        canonical_bytes(durable_successor),
+    )
+    require_exact_artifact_bytes(guard_path, guard_bytes)
+    live_result = cas_replace_canonical_bytes(
+        guard_path,
+        expected_bytes=guard_bytes,
+        replacement_bytes=canonical_bytes(durable_successor),
+    )
+    if live_result == "updated":
+        changed.append(transaction_guard_locator)
+    completed = complete_lookup_authority_publication(
+        authority, updated_at=updated_at
+    )
+    completion_result = persist_authority_cas(
+        runtime_root, authority, completed
+    )
+    if completion_result == "updated" and "lookup-authority.json" not in changed:
+        changed.append("lookup-authority.json")
+    require_exact_artifact_bytes(
+        guard_path, canonical_bytes(durable_successor)
+    )
+    require_exact_artifact_bytes(
+        authority_path, canonical_bytes(completed)
+    )
+    final_history = _read_original_guard_history(
+        operation_root,
+        durable_successor,
+        max_depth=history_max_depth,
+        resolve_runtime_locator=resolve_runtime_locator,
+        read_canonical_record=read_canonical_record,
+        canonical_bytes=canonical_bytes,
+    )
+    final_history = _validate_original_guard_history(
+        package,
+        publication,
+        durable_successor,
+        final_history,
+        canonical_bytes=canonical_bytes,
+    )
+    return {
+        "status": "prepared",
+        "guard": durable_successor,
+        "package": package,
+        "history": final_history,
+        "business_write_count": 0,
+        "write_authority_granted": False,
+        "runtime_changed_files": changed,
+        "transaction_integrity": "all_before",
+    }
 
 
 def validate_candidate_publication_lineage(

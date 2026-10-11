@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 import os
 import subprocess
@@ -9,6 +10,8 @@ import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Mapping
 from unittest.mock import patch
 
 import acf
@@ -16,6 +19,7 @@ from ai_context_framework import (
     continuation_directive_archive,
     continuation_directives,
     continuation_inventory,
+    continuation_legacy_writer,
     continuation_rounds,
     continuation_transaction,
     continuation_workspace,
@@ -10082,9 +10086,12 @@ class ContinuationOperationQueryCliTests(unittest.TestCase):
     setUp = ContinuationCliTests.setUp
     tearDown = ContinuationCliTests.tearDown
     _git = ContinuationCliTests._git
+    _rewrite_owner_context = staticmethod(
+        ContinuationCliTests._rewrite_owner_context
+    )
     run_raw_json = ContinuationCliTests.run_raw_json
     timestamp = "2026-10-09T02:00:00Z"
-    _RUNTIME_TREE_MAX_DEPTH = 4
+    _RUNTIME_TREE_MAX_DEPTH = 5
     _RUNTIME_TREE_MAX_ENTRIES = 64
 
     def runtime(self) -> Path:
@@ -10307,6 +10314,573 @@ class ContinuationOperationQueryCliTests(unittest.TestCase):
                 (operation_root / "cleanup.json").write_bytes(transaction.canonical_json_bytes(record))
         return runtime, package, receipt
 
+    def terminal_recover_fixture(
+        self,
+        terminal: str,
+    ) -> tuple[Path, dict, dict, dict]:
+        """Publish a terminal receipt with its exact durable own guard/history."""
+
+        transaction = continuation_transaction
+        runtime, package, receipt = self.fixture(
+            terminal=terminal,
+            cleanup=False,
+        )
+        assert receipt is not None
+        guard = transaction.build_initial_transaction_guard(
+            package,
+            updated_at=self.timestamp,
+        )
+        if terminal == "committed":
+            guard.update(
+                state="committing",
+                commit_started=True,
+                commit_started_at=self.timestamp,
+            )
+            guard["guard_digest"] = transaction.transaction_guard_digest(guard)
+        operation_root = runtime / "transactions" / package["operation_id"]
+        transaction.publish_transaction_guard_proposal(operation_root, guard)
+        (runtime / transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(
+            transaction.canonical_json_bytes(guard)
+        )
+        return runtime, package, receipt, guard
+
+    def initial_guard_recovery_fixture(
+        self,
+        prefix: str,
+    ) -> tuple[Path, dict, dict, dict, dict]:
+        """Publish one exact Protocol §3.1 branch prefix on real durable files."""
+
+        transaction = continuation_transaction
+        runtime, package, _ = self.fixture()
+        operation_root = runtime / "transactions" / package["operation_id"]
+        initial = transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at=self.timestamp,
+        )
+        transaction.initialize_guard_publication_record(
+            operation_root,
+            initial,
+        )
+        intent = transaction.advance_guard_publication_to_publish_intent(
+            initial,
+            updated_at="2026-10-09T02:00:01Z",
+        )
+        transaction.persist_guard_publication_cas(
+            operation_root,
+            initial,
+            intent,
+        )
+        marker = transaction.build_candidate_marker(
+            package,
+            initial,
+            published_at=self.timestamp,
+        )
+        guard = transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-09T02:00:02Z",
+        )
+        transaction.publish_transaction_guard_proposal(
+            operation_root,
+            guard,
+        )
+        authority = transaction.validate_lookup_authority(
+            json.loads((runtime / "lookup-authority.json").read_bytes())
+        )
+        if prefix in {"branch2", "branch3", "published"}:
+            pending = transaction.build_initial_guard_lookup_pending(
+                authority,
+                package,
+                marker,
+                intent,
+                guard,
+                live_guard_locator=transaction.TRANSACTION_GUARD_LOCATOR,
+                updated_at="2026-10-09T02:00:03Z",
+            )
+            transaction.persist_lookup_authority_cas(
+                runtime,
+                authority,
+                pending,
+            )
+            authority = pending
+        if prefix in {"branch3", "published"}:
+            _, _, authority = transaction.resume_initial_guard_lookup_publication(
+                runtime,
+                operation_root,
+                package,
+                marker,
+                intent,
+                guard,
+                authority,
+                live_guard_locator=transaction.TRANSACTION_GUARD_LOCATOR,
+                completed_at="2026-10-09T02:00:04Z",
+            )
+        if prefix == "published":
+            transaction.complete_initial_guard_publication_after_fresh_proof(
+                runtime,
+                operation_root,
+                package,
+                marker,
+                intent,
+                guard,
+                authority,
+                live_guard_locator=transaction.TRANSACTION_GUARD_LOCATOR,
+                updated_at="2026-10-09T02:00:05Z",
+            )
+        return runtime, package, marker, intent, guard
+
+    def original_guard_recovery_fixture(
+        self,
+        state: str,
+        *,
+        commit_started: bool = False,
+        active_resolution: bool = False,
+    ) -> tuple[Path, dict, dict, dict]:
+        """Publish a consumed original recovery/review guard revision 2."""
+
+        transaction = continuation_transaction
+        runtime, package, _, _, initial = self.initial_guard_recovery_fixture(
+            "published"
+        )
+        operation_root = runtime / "transactions" / package["operation_id"]
+        current = {
+            **initial,
+            "guard_revision": 2,
+            "state": state,
+            "commit_started": commit_started,
+            "commit_started_at": (
+                "2026-10-09T02:01:00Z" if commit_started else None
+            ),
+            "updated_at": "2026-10-09T02:01:01Z",
+            "previous_guard_digest": initial["guard_digest"],
+        }
+        if active_resolution:
+            current.update(
+                active_plan_kind="resolution",
+                active_plan_digest="c" * 64,
+                active_package_digest="d" * 64,
+                resolution_id="resolution-1",
+                consumed_reauthorization_digest="e" * 64,
+            )
+        current["guard_digest"] = transaction.transaction_guard_digest(current)
+        current = transaction.validate_transaction_guard(current)
+        transaction.publish_transaction_guard_proposal(operation_root, current)
+        (runtime / transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(
+            transaction.canonical_json_bytes(current)
+        )
+        return runtime, package, initial, current
+
+    def stage_original_recovery_pending(
+        self,
+        runtime: Path,
+        package: dict,
+        current: dict,
+        *,
+        publish_live: bool,
+    ) -> tuple[dict, dict]:
+        """Persist the exact guard/update pending, optionally after live CAS."""
+
+        transaction = continuation_transaction
+        operation_root = runtime / "transactions" / package["operation_id"]
+        successor = {
+            **current,
+            "guard_revision": current["guard_revision"] + 1,
+            "guard_digest": "0" * 64,
+            "state": "prepared",
+            "commit_started": False,
+            "commit_started_at": None,
+            "updated_at": "2026-10-09T02:03:00Z",
+            "previous_guard_digest": current["guard_digest"],
+        }
+        successor["guard_digest"] = transaction.transaction_guard_digest(successor)
+        successor = transaction.validate_transaction_guard(successor)
+        _, locator, durable = transaction.publish_transaction_guard_proposal(
+            operation_root, successor
+        )
+        authority = transaction.validate_lookup_authority(
+            json.loads((runtime / "lookup-authority.json").read_bytes())
+        )
+        pending = {
+            "operation_id": package["operation_id"],
+            "namespace": "guard",
+            "action": "update",
+            "record_locator": transaction.TRANSACTION_GUARD_LOCATOR,
+            "expected_record_digest": current["guard_digest"],
+            "new_record_digest": durable["guard_digest"],
+            "staged_record_locator": (
+                f"transactions/{package['operation_id']}/{locator}"
+            ),
+        }
+        publishing = {
+            **authority,
+            "authority_revision": authority["authority_revision"] + 1,
+            "record_revision": authority["record_revision"] + 1,
+            "state": "publishing",
+            "pending": pending,
+            "updated_at": "2026-10-09T02:03:01Z",
+        }
+        publishing["record_digest"] = transaction.lookup_authority_record_digest(
+            publishing
+        )
+        publishing = transaction.validate_lookup_authority(publishing)
+        transaction.persist_lookup_authority_cas(runtime, authority, publishing)
+        if publish_live:
+            (runtime / transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(
+                transaction.canonical_json_bytes(durable)
+            )
+        return durable, publishing
+
+    def initial_guard_runtime_evidence(
+        self,
+        package: Mapping,
+        *,
+        owner_status: str = "valid",
+        observation_status: str = "clean",
+    ):
+        """Return one schema-valid fresh observation for command orchestration."""
+
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        projection = continuation_transaction.build_effect_journal_projection(0, [])
+        effect = continuation_transaction.build_effect_snapshot(
+            projection,
+            sampled_at="2026-10-09T02:00:06Z",
+        )
+        current_fingerprint = (
+            package["prepared_workspace_fingerprint"]
+            if observation_status == "clean"
+            else "b" * 64
+        )
+        verified = [
+            "workspace_head_effect",
+            "fresh_workspace_effect_observation",
+            "classification_storage_legacy",
+            "concurrent_writer_excluded",
+        ]
+        if owner_status == "valid":
+            verified.append("owner_capability_credential_lease_generation")
+        if owner_status in {"valid", "invalid"}:
+            verified.append("current_owner_capability_credential_status")
+        if observation_status == "unknown":
+            verified = [
+                proof
+                for proof in verified
+                if proof
+                not in {
+                    "workspace_head_effect",
+                    "fresh_workspace_effect_observation",
+                    "concurrent_writer_excluded",
+                }
+            ]
+        return operation_commands._InitialGuardRuntimeEvidence(
+            owner_status=owner_status,
+            observation_status=observation_status,
+            verified_proofs=tuple(verified),
+            workspace_observation={
+                "stability": (
+                    "unavailable"
+                    if observation_status == "unknown"
+                    else "stable"
+                ),
+                "prepared_fingerprint": package["prepared_workspace_fingerprint"],
+                "current_fingerprint": (
+                    None
+                    if observation_status == "unknown"
+                    else current_fingerprint
+                ),
+                "review_required": observation_status != "clean",
+            },
+            effect_observation=(
+                None if observation_status == "unknown" else effect
+            ),
+            current_generation=package["generation"],
+            lease_state=(
+                "active"
+                if owner_status == "valid"
+                else "absent"
+                if owner_status == "invalid"
+                else "unknown"
+            ),
+            credential_authenticated=owner_status == "valid",
+            reservation_state="operation_owned",
+            warnings=(
+                ("workspace_observation_unavailable",)
+                if observation_status == "unknown"
+                else ()
+            ),
+        )
+
+    def owner_abort_fixture(self) -> tuple[Path, dict, dict, Path]:
+        """Publish one real prepared operation bound to a live owner context."""
+
+        from tests.test_continuation_execution import ContinuationExecutionTests
+
+        init_code, init_payload, init_stderr = self.run_raw_json([
+            "continuation",
+            "init",
+            str(self.root),
+            "--task-id",
+            "WS900",
+            "--title",
+            "Owner abort test",
+            "--objective",
+            "Validate owner-authenticated abort.",
+            "--next-action",
+            "Abort the prepared operation.",
+            "--plan-ref",
+            "docs/ai/active/Task_Plan.md",
+        ])
+        self.assertEqual((0, ""), (init_code, init_stderr), init_payload)
+        claim_code, claim, claim_stderr = self.run_raw_json([
+            "continuation",
+            "claim",
+            str(self.root),
+            "--task-id",
+            "WS900",
+            "--runner-id",
+            "owner-abort-test",
+        ])
+        self.assertEqual((0, ""), (claim_code, claim_stderr), claim)
+        owner_file = Path(str(claim["owner_context"]["handle"]))
+        runtime = continuation._task_parent(self.root) / "WS900"
+        lease = json.loads((runtime / "lease.json").read_bytes())
+        head = self._git("rev-parse", "HEAD").stdout.strip()
+        payload = ContinuationExecutionTests._protocol_v2_request_payload(
+            expected_head=head
+        )
+        _, envelope = continuation_transaction.bind_caller_request_envelope(
+            runtime,
+            payload,
+            persisted_at=self.timestamp,
+        )
+        package = ContinuationExecutionTests._protocol_v2_transaction_package(
+            operation_id=envelope["operation_id"]
+        )
+        package.update({
+            "task_id": "WS900",
+            "finalize_scope_id": envelope["finalize_scope_id"],
+            "request_digest": envelope["request_digest"],
+            "lease_id": lease["lease_id"],
+            "generation": lease["generation"],
+            "expected_head": head,
+            "credential_verifier_digest": lease["fence_token_hash"],
+        })
+        source = package["cleanup_intent_source"]
+        source.update({
+            "owner_context_id": claim["owner_context"]["context_id"],
+            "owner_context_digest": hashlib.sha256(owner_file.read_bytes()).hexdigest(),
+            "runner_id": lease["runner_id"],
+        })
+        operation_root = runtime / "transactions" / package["operation_id"]
+        operation_root.mkdir(parents=True, exist_ok=True)
+        targets = []
+        for target in package["targets"]:
+            current = dict(target)
+            live_path = runtime / current["logical_target"]
+            if live_path.exists():
+                raw = live_path.read_bytes()
+                locator = f"blobs/before-{current['ordinal']}.json"
+                blob_path = operation_root / locator
+                blob_path.parent.mkdir(parents=True, exist_ok=True)
+                blob_path.write_bytes(raw)
+                current.update({
+                    "before_state": "present",
+                    "before_digest": (
+                        continuation_transaction.workspace_content_digest(raw)
+                    ),
+                    "before_blob_locator": locator,
+                })
+            else:
+                current.update({
+                    "before_state": "absent",
+                    "before_digest": None,
+                    "before_blob_locator": None,
+                })
+            targets.append(current)
+        package["targets"] = targets
+        projection = {
+            field: package[field]
+            for field in continuation_transaction.CLEANUP_INTENT_FIELDS[:5]
+        }
+        projection.update(source)
+        source["cleanup_intent_digest"] = (
+            continuation_transaction.cleanup_intent_digest(projection)
+        )
+        package["package_digest"] = (
+            continuation_transaction.transaction_package_digest(package)
+        )
+        continuation_transaction.publish_transaction_package(operation_root, package)
+        self.write_reservation_pair(runtime, package)
+        authority = continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"],
+            updated_at=self.timestamp,
+        )
+        continuation_transaction.initialize_lookup_authority_record(runtime, authority)
+        publication = continuation_transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"],
+            operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"],
+            package_digest=package["package_digest"],
+            updated_at=self.timestamp,
+        )
+        continuation_transaction.initialize_guard_publication_record(
+            operation_root,
+            publication,
+        )
+        marker = continuation_transaction.build_candidate_marker(
+            package,
+            publication,
+            published_at=self.timestamp,
+        )
+        continuation_transaction.publish_candidate_marker(runtime, marker)
+        guard = continuation_transaction.build_initial_transaction_guard(
+            package,
+            updated_at="2026-10-09T02:00:01Z",
+        )
+        continuation_transaction.publish_transaction_guard_proposal(
+            operation_root,
+            guard,
+        )
+        intent = continuation_transaction.advance_guard_publication_to_publish_intent(
+            publication,
+            updated_at="2026-10-09T02:00:02Z",
+        )
+        continuation_transaction.persist_guard_publication_cas(
+            operation_root,
+            publication,
+            intent,
+        )
+        pending = continuation_transaction.build_initial_guard_lookup_pending(
+            authority,
+            package,
+            marker,
+            intent,
+            guard,
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            updated_at="2026-10-09T02:00:03Z",
+        )
+        continuation_transaction.persist_lookup_authority_cas(
+            runtime,
+            authority,
+            pending,
+        )
+        _, _, clean = continuation_transaction.resume_initial_guard_lookup_publication(
+            runtime,
+            operation_root,
+            package,
+            marker,
+            intent,
+            guard,
+            pending,
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            completed_at="2026-10-09T02:00:04Z",
+        )
+        continuation_transaction.complete_initial_guard_publication_after_fresh_proof(
+            runtime,
+            operation_root,
+            package,
+            marker,
+            intent,
+            guard,
+            clean,
+            live_guard_locator=continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            updated_at="2026-10-09T02:00:05Z",
+        )
+        return runtime, package, guard, owner_file
+
+    def abort(
+        self,
+        operation_id: str | None,
+        owner_file: Path | None,
+    ) -> tuple[int, dict[str, object], dict[str, bytes | None], dict[str, bytes | None]]:
+        """Run the bounded owner abort command and validate its envelope."""
+
+        runtime = continuation._task_parent(self.root) / "WS900"
+        before = self.snapshot(runtime)
+        log_path = usage_log_path(self.root)
+        usage_before = log_path.read_bytes() if log_path.exists() else None
+        args = [
+            "continuation",
+            "operation",
+            "abort",
+            str(self.root),
+            "--task-id",
+            "WS900",
+        ]
+        if operation_id is not None:
+            args.extend(("--operation-id", operation_id))
+        if owner_file is not None:
+            args.extend(("--owner-file", str(owner_file)))
+        code, result, stderr = self.run_raw_json(args)
+        self.assertEqual("", stderr)
+        usage_after = log_path.read_bytes() if log_path.exists() else None
+        self.assertEqual(usage_before, usage_after)
+        self.assertEqual(code, result["exit_code"])
+        self.assertEqual(code == 0, result["ok"])
+        self.assertEqual("continuation operation abort", result["command"])
+        if result["call_disposition"] == "indeterminate":
+            self.assertIsNone(result["formal_operation_created"])
+        else:
+            self.assertIs(False, result["formal_operation_created"])
+        self.assertIs(False, result["authorization"]["write_authority_granted"])
+        self.assertEqual([], result["changed_files"])
+        self.assertEqual([], result["planned_runtime_changes"])
+        schema = json.loads((
+            Path(__file__).resolve().parents[1]
+            / "docs/ai/reference/continuation-finalize/schemas/operation-result.schema.json"
+        ).read_text(encoding="utf-8"))
+        self.assertTrue(set(schema["required"]).issubset(result))
+        self.assertTrue(set(result).issubset(schema["properties"]))
+        return code, result, before, self.snapshot(runtime)
+
+    def recover(
+        self,
+        operation_id: str | None,
+    ) -> tuple[int, dict[str, object], dict[str, bytes | None], dict[str, bytes | None]]:
+        """Run the bounded terminal recover command and validate its envelope."""
+
+        runtime = continuation._task_parent(self.root) / "WS900"
+        before = self.snapshot(runtime)
+        log_path = usage_log_path(self.root)
+        usage_before = log_path.read_bytes() if log_path.exists() else None
+        args = [
+            "continuation",
+            "operation",
+            "recover",
+            str(self.root),
+            "--task-id",
+            "WS900",
+        ]
+        if operation_id is not None:
+            args.extend(("--operation-id", operation_id))
+        code, result, stderr = self.run_raw_json(args)
+        self.assertEqual("", stderr)
+        usage_after = log_path.read_bytes() if log_path.exists() else None
+        self.assertEqual(usage_before, usage_after)
+        self.assertEqual(code, result["exit_code"])
+        self.assertEqual(code == 0, result["ok"])
+        self.assertEqual("continuation operation recover", result["command"])
+        self.assertIs(False, result["formal_operation_created"])
+        self.assertIs(False, result["authorization"]["write_authority_granted"])
+        self.assertEqual([], result["changed_files"])
+        self.assertEqual([], result["planned_runtime_changes"])
+        for field in ("warnings", "next_actions"):
+            for value in result[field]:
+                self.assertRegex(value, r"\A[A-Za-z0-9_.:-]{1,128}\Z")
+        schema = json.loads((
+            Path(__file__).resolve().parents[1]
+            / "docs/ai/reference/continuation-finalize/schemas/operation-result.schema.json"
+        ).read_text(encoding="utf-8"))
+        self.assertEqual(
+            schema["properties"]["schema_version"]["const"],
+            result["schema_version"],
+        )
+        self.assertTrue(set(schema["required"]).issubset(result))
+        self.assertTrue(set(result).issubset(schema["properties"]))
+        return code, result, before, self.snapshot(runtime)
+
     def test_live_guard_prevents_false_not_found_and_preserves_unrelated_restriction(self) -> None:
         transaction = continuation_transaction
         runtime, package, _ = self.fixture(guard=True)
@@ -10396,16 +10970,34 @@ class ContinuationOperationQueryCliTests(unittest.TestCase):
                 self.assertEqual(state, result["cleanup"]["reservation_state"])
 
     def test_operation_query_help_and_parser_surface(self) -> None:
-        for suffix in ([], ["find"], ["status"], ["diagnose"]):
+        for suffix in (
+            [],
+            ["find"],
+            ["status"],
+            ["diagnose"],
+            ["recover"],
+            ["abort"],
+        ):
             with self.subTest(command=suffix), redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()):
                 self.assertEqual(0, acf.main(["continuation", "operation", *suffix, "--help"]))
                 help_text = stdout.getvalue()
-                if suffix:
+                if suffix == ["recover"]:
+                    self.assertIn("--operation-id", help_text)
+                    self.assertNotIn("--request-id", help_text)
+                    self.assertNotIn("--owner-file", help_text)
+                elif suffix == ["abort"]:
+                    self.assertIn("--operation-id", help_text)
+                    self.assertIn("--owner-file", help_text)
+                    self.assertNotIn("--request-id", help_text)
+                elif suffix:
                     self.assertIn("--operation-id", help_text)
                     self.assertIn("--request-id", help_text)
                 else:
-                    self.assertIn("{find,status,diagnose}", help_text)
-                    for excluded in ("list", "index", "recover", "abort", "resolve"):
+                    self.assertIn(
+                        "{find,status,diagnose,recover,abort}",
+                        help_text,
+                    )
+                    for excluded in ("list", "index", "resolve"):
                         self.assertNotIn(excluded, help_text)
 
     def test_request_lookup_terminal_real_disk_preserves_both_outcomes(self) -> None:
@@ -10645,6 +11237,1293 @@ class ContinuationOperationQueryCliTests(unittest.TestCase):
         self.assertEqual(5, code)
         self.assertEqual("transaction_corrupt", result["error_code"])
         self.assertEqual(receipt["receipt_digest"], result["historical_result"]["receipt_digest"])
+        self.assertEqual("present", result["operation_existence"])
+
+    def test_terminal_recover_clears_exact_aborted_guard_and_replays(self) -> None:
+        runtime, package, receipt, _ = self.terminal_recover_fixture("aborted")
+        original = continuation_transaction.recover_terminal_own_guard
+        with patch.object(
+            continuation_transaction,
+            "recover_terminal_own_guard",
+            wraps=original,
+        ) as recover_terminal:
+            code, result, _, after = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        recover_terminal.assert_called_once()
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual("aborted", result["operation"]["operation_state"])
+        self.assertEqual(
+            receipt["receipt_digest"],
+            result["historical_result"]["receipt_digest"],
+        )
+        self.assertEqual("not_required", result["cleanup"]["state"])
+        self.assertEqual("operation_owned", result["cleanup"]["reservation_state"])
+        self.assertEqual("no_action", result["routing"])
+        self.assertEqual(
+            {
+                f"transactions/{package['operation_id']}/cleanup.json",
+                "lookup-authority.json",
+                continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+            },
+            set(result["runtime_changed_files"]),
+        )
+        self.assertFalse(
+            (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+        )
+
+        code, replay, before_replay, after_replay = self.recover(
+            package["operation_id"]
+        )
+        self.assertEqual(0, code)
+        self.assertEqual("replayed", replay["call_disposition"])
+        self.assertEqual([], replay["runtime_changed_files"])
+        self.assertEqual(after, before_replay)
+        self.assertEqual(before_replay, after_replay)
+
+    def test_terminal_recover_committed_guard_records_pending_cleanup(self) -> None:
+        runtime, package, receipt, _ = self.terminal_recover_fixture("committed")
+        code, result, _, _ = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual("committed", result["operation"]["operation_state"])
+        self.assertIs(True, result["historical_result"]["business_committed"])
+        self.assertEqual(
+            receipt["receipt_digest"],
+            result["historical_result"]["receipt_digest"],
+        )
+        self.assertEqual("pending", result["cleanup"]["state"])
+        self.assertTrue(result["review_required"])
+        self.assertEqual("review", result["routing"])
+        self.assertFalse(
+            (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+        )
+
+    def test_terminal_recover_preserves_successor_guard_without_calling_repair(self) -> None:
+        runtime, package, receipt, guard = self.terminal_recover_fixture("aborted")
+        successor = dict(
+            guard,
+            operation_id="b" * 64,
+            client_request_id="successor-request",
+            lease_id="successor-lease",
+            generation=guard["generation"] + 1,
+        )
+        successor["guard_digest"] = continuation_transaction.transaction_guard_digest(
+            successor
+        )
+        guard_path = runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+        guard_path.write_bytes(continuation_transaction.canonical_json_bytes(successor))
+        with patch.object(
+            continuation_transaction,
+            "recover_terminal_own_guard",
+        ) as recover_terminal:
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(4, code)
+        recover_terminal.assert_not_called()
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_restricted", result["error_code"])
+        self.assertEqual("conflict", result["call_disposition"])
+        self.assertEqual("review", result["routing"])
+        self.assertEqual(
+            successor["operation_id"],
+            result["transaction"]["guard_operation_id"],
+        )
+        self.assertEqual(
+            receipt["receipt_digest"],
+            result["historical_result"]["receipt_digest"],
+        )
+        self.assertEqual([], result["runtime_changed_files"])
+        self.assertEqual(
+            successor,
+            json.loads(guard_path.read_bytes()),
+        )
+
+    def test_terminal_recover_rejects_nonterminal_candidate_without_mutation(self) -> None:
+        _, package, _ = self.fixture(guard=True)
+        code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(5, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+        self.assertEqual("conflict", result["call_disposition"])
+        self.assertEqual("present", result["operation_existence"])
+        self.assertEqual("prepared", result["operation"]["operation_state"])
+        self.assertEqual([], result["runtime_changed_files"])
+
+    def test_initial_guard_recover_drives_branch1_branch2_branch3_under_one_lock(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _, guard = self.initial_guard_recovery_fixture("branch1")
+        evidence = self.initial_guard_runtime_evidence(package)
+        with patch.object(
+            operation_commands,
+            "_collect_initial_guard_runtime_evidence",
+            return_value=evidence,
+        ) as collect_runtime:
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertNotEqual(before, after)
+        self.assertGreaterEqual(collect_runtime.call_count, 3)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual("no_action", result["routing"])
+        self.assertFalse(result["review_required"])
+        self.assertFalse(result["transaction"]["requires_recovery"])
+        self.assertEqual("all_before", result["transaction"]["transaction_integrity"])
+        self.assertEqual("operation_owned", result["cleanup"]["reservation_state"])
+        self.assertEqual(
+            {
+                "lookup-authority.json",
+                continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                f"transactions/{package['operation_id']}/guard-publication.json",
+            },
+            set(result["runtime_changed_files"]),
+        )
+        publication = continuation_transaction.validate_guard_publication_progress_record(
+            json.loads(
+                (
+                    runtime
+                    / "transactions"
+                    / package["operation_id"]
+                    / "guard-publication.json"
+                ).read_bytes()
+            )
+        )
+        self.assertEqual("published", publication["state"])
+        live_guard = continuation_transaction.validate_transaction_guard(
+            json.loads(
+                (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).read_bytes()
+            )
+        )
+        self.assertEqual(guard["guard_digest"], live_guard["guard_digest"])
+        authority = continuation_transaction.validate_lookup_authority(
+            json.loads((runtime / "lookup-authority.json").read_bytes())
+        )
+        self.assertEqual(("clean", None), (authority["state"], authority["pending"]))
+
+    def test_initial_guard_recover_resumes_exact_branch2_response_loss(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _, _ = self.initial_guard_recovery_fixture("branch2")
+        evidence = self.initial_guard_runtime_evidence(package)
+        with patch.object(
+            operation_commands,
+            "_collect_initial_guard_runtime_evidence",
+            return_value=evidence,
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertNotEqual(before, after)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual(
+            {
+                continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                "lookup-authority.json",
+                f"transactions/{package['operation_id']}/guard-publication.json",
+            },
+            set(result["runtime_changed_files"]),
+        )
+        publication = json.loads(
+            (
+                runtime
+                / "transactions"
+                / package["operation_id"]
+                / "guard-publication.json"
+            ).read_bytes()
+        )
+        self.assertEqual("published", publication["state"])
+
+    def test_initial_guard_branch3_completes_with_known_review_only_drift(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _, _ = self.initial_guard_recovery_fixture("branch3")
+        evidence = self.initial_guard_runtime_evidence(
+            package,
+            owner_status="invalid",
+            observation_status="review",
+        )
+        with patch.object(
+            operation_commands,
+            "_collect_initial_guard_runtime_evidence",
+            return_value=evidence,
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertNotEqual(before, after)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual("review", result["routing"])
+        self.assertTrue(result["review_required"])
+        self.assertTrue(result["transaction"]["requires_recovery"])
+        self.assertFalse(result["authorization"]["credential_authenticated"])
+        self.assertIn("effect_observation", result)
+        self.assertEqual(
+            [f"transactions/{package['operation_id']}/guard-publication.json"],
+            result["runtime_changed_files"],
+        )
+        publication = json.loads(
+            (
+                runtime
+                / "transactions"
+                / package["operation_id"]
+                / "guard-publication.json"
+            ).read_bytes()
+        )
+        self.assertEqual("published", publication["state"])
+
+    def test_initial_guard_published_replay_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        _, package, _, _, _ = self.initial_guard_recovery_fixture("published")
+        evidence = self.initial_guard_runtime_evidence(package)
+        with patch.object(
+            operation_commands,
+            "_collect_initial_guard_runtime_evidence",
+            return_value=evidence,
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertEqual(before, after)
+        self.assertEqual("replayed", result["call_disposition"])
+        self.assertEqual("no_action", result["routing"])
+        self.assertEqual([], result["runtime_changed_files"])
+
+    def test_initial_guard_unknown_fresh_evidence_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _, _ = self.initial_guard_recovery_fixture("branch3")
+        evidence = self.initial_guard_runtime_evidence(
+            package,
+            owner_status="unknown",
+            observation_status="unknown",
+        )
+        with patch.object(
+            operation_commands,
+            "_collect_initial_guard_runtime_evidence",
+            return_value=evidence,
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(4, code)
+        self.assertEqual(before, after)
+        self.assertEqual("operation_lookup_incomplete", result["error_code"])
+        self.assertEqual("indeterminate", result["call_disposition"])
+        self.assertEqual([], result["runtime_changed_files"])
+        publication = json.loads(
+            (
+                runtime
+                / "transactions"
+                / package["operation_id"]
+                / "guard-publication.json"
+            ).read_bytes()
+        )
+        self.assertEqual("publish_intent", publication["state"])
+
+    def test_initial_guard_branch2_reports_known_writes_before_unknown_branch3(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _, _ = self.initial_guard_recovery_fixture("branch2")
+        evidence = self.initial_guard_runtime_evidence(
+            package,
+            owner_status="unknown",
+            observation_status="unknown",
+        )
+        with patch.object(
+            operation_commands,
+            "_collect_initial_guard_runtime_evidence",
+            return_value=evidence,
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(4, code)
+        self.assertNotEqual(before, after)
+        self.assertEqual("operation_lookup_incomplete", result["error_code"])
+        self.assertEqual("indeterminate", result["call_disposition"])
+        self.assertEqual(
+            {
+                continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                "lookup-authority.json",
+            },
+            set(result["runtime_changed_files"]),
+        )
+        self.assertEqual("all_before", result["transaction"]["transaction_integrity"])
+        self.assertTrue(
+            (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+        )
+        publication = json.loads(
+            (
+                runtime
+                / "transactions"
+                / package["operation_id"]
+                / "guard-publication.json"
+            ).read_bytes()
+        )
+        self.assertEqual("publish_intent", publication["state"])
+
+    def test_initial_guard_branch1_invalid_owner_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _, _ = self.initial_guard_recovery_fixture("branch1")
+        evidence = self.initial_guard_runtime_evidence(
+            package,
+            owner_status="invalid",
+        )
+        with patch.object(
+            operation_commands,
+            "_collect_initial_guard_runtime_evidence",
+            return_value=evidence,
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(3, code)
+        self.assertEqual(before, after)
+        self.assertEqual("authorization_required", result["error_code"])
+        self.assertEqual("preflight_rejected", result["call_disposition"])
+        self.assertFalse(
+            (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+        )
+        authority = json.loads((runtime / "lookup-authority.json").read_bytes())
+        self.assertEqual(("clean", None), (authority["state"], authority["pending"]))
+
+    def test_initial_guard_runtime_collector_requires_fresh_legacy_admission(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+        from ai_context_framework import continuation_recovery
+        from tests.test_continuation_execution import ContinuationExecutionTests
+
+        init_code, init_payload, init_stderr = self.run_raw_json([
+            "continuation",
+            "init",
+            str(self.root),
+            "--task-id",
+            "WS900",
+            "--title",
+            "Continuation test",
+            "--objective",
+            "Validate model-agnostic bounded continuation.",
+            "--next-action",
+            "Run gate one.",
+            "--plan-ref",
+            "docs/ai/active/Task_Plan.md",
+        ])
+        self.assertEqual((0, ""), (init_code, init_stderr), init_payload)
+        code, claim, stderr = self.run_raw_json([
+            "continuation",
+            "claim",
+            str(self.root),
+            "--task-id",
+            "WS900",
+            "--runner-id",
+            "collector-test",
+        ])
+        self.assertEqual((0, ""), (code, stderr))
+        runtime = continuation._task_parent(self.root) / "WS900"
+        lease = json.loads((runtime / "lease.json").read_bytes())
+        head = self._git("rev-parse", "HEAD").stdout.strip()
+        effect_projection = continuation_transaction.build_effect_journal_projection(
+            0,
+            [],
+        )
+        effect_snapshot = continuation_transaction.build_effect_snapshot(
+            effect_projection,
+            sampled_at="2026-10-09T02:00:06Z",
+        )
+        package = ContinuationExecutionTests._protocol_v2_transaction_package()
+        package.update({
+            "task_id": "WS900",
+            "lease_id": lease["lease_id"],
+            "generation": lease["generation"],
+            "expected_head": head,
+            "credential_verifier_digest": lease["fence_token_hash"],
+            "effect_snapshot_digest": effect_snapshot["snapshot_digest"],
+            "durability_level": "P",
+        })
+        package["package_digest"] = continuation_transaction.transaction_package_digest(
+            package
+        )
+        self.write_reservation_pair(runtime, package)
+        plan = continuation_recovery.build_initial_guard_recovery_plan(
+            continuation_transaction.InitialGuardRecoveryPrefixDecision(
+                "branch1_needs_fresh_gates",
+                "test",
+            )
+        )
+        locked = SimpleNamespace(
+            root=self.root,
+            runtime_root=runtime,
+            snapshot=SimpleNamespace(package=package),
+            plan=plan,
+        )
+
+        def sample_workspace(root: Path, *, sampled_at: str):
+            self.assertEqual(self.root, root)
+            self.assertTrue(sampled_at)
+            return SimpleNamespace(
+                head=head,
+                workspace_fingerprint=package["prepared_workspace_fingerprint"],
+                workspace_snapshot_digest=(
+                    package["prepared_workspace_snapshot_digest"]
+                ),
+            )
+
+        denied_admission = continuation_legacy_writer.LegacyWriterAdmission(
+            admitted=False,
+            verified_proofs=(),
+            warnings=("legacy_writer_not_isolated",),
+            references=(),
+            probes=(),
+        )
+        evidence = operation_commands._collect_initial_guard_runtime_evidence(
+            continuation,
+            locked,
+            sample_current_workspace=sample_workspace,
+            verify_legacy_writer_admission=lambda _root, _runtime: denied_admission,
+        )
+        self.assertEqual("valid", evidence.owner_status)
+        self.assertEqual("unknown", evidence.observation_status)
+        self.assertEqual("active", evidence.lease_state)
+        self.assertTrue(evidence.credential_authenticated)
+        self.assertEqual("operation_owned", evidence.reservation_state)
+        self.assertEqual(0, evidence.effect_observation["unresolved_effect_count"])
+        self.assertEqual(
+            {
+                "owner_capability_credential_lease_generation",
+                "current_owner_capability_credential_status",
+                "workspace_head_effect",
+                "fresh_workspace_effect_observation",
+                "concurrent_writer_excluded",
+            },
+            set(evidence.verified_proofs),
+        )
+        self.assertEqual(("legacy_writer_not_isolated",), evidence.warnings)
+
+        admitted = continuation_legacy_writer.LegacyWriterAdmission(
+            admitted=True,
+            verified_proofs=("classification_storage_legacy",),
+            warnings=(),
+            references=(),
+            probes=(),
+        )
+        admitted_evidence = operation_commands._collect_initial_guard_runtime_evidence(
+            continuation,
+            locked,
+            sample_current_workspace=sample_workspace,
+            verify_legacy_writer_admission=lambda _root, _runtime: admitted,
+        )
+        self.assertEqual("clean", admitted_evidence.observation_status)
+        self.assertIn(
+            "classification_storage_legacy",
+            admitted_evidence.verified_proofs,
+        )
+        self.assertEqual((), admitted_evidence.warnings)
+
+    def test_original_recovery_states_reach_prepared_and_replay(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        for state in ("needs_recovery", "needs_workspace_review", "needs_review"):
+            with self.subTest(state=state):
+                runtime, package, _, current = self.original_guard_recovery_fixture(
+                    state
+                )
+                control = {
+                    "task_id": package["task_id"],
+                    "generation": package["generation"],
+                }
+                owner = (
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                )
+                with (
+                    patch.object(continuation, "_load_control", return_value=control),
+                    patch.object(
+                        operation_commands,
+                        "_observe_initial_guard_owner",
+                        return_value=owner,
+                    ),
+                ):
+                    code, result, before, after = self.recover(
+                        package["operation_id"]
+                    )
+                self.assertEqual(0, code)
+                self.assertNotEqual(before, after)
+                self.assertEqual("resumed", result["call_disposition"])
+                self.assertEqual("prepared", result["operation"]["operation_state"])
+                self.assertEqual("no_action", result["routing"])
+                self.assertFalse(result["review_required"])
+                self.assertFalse(result["transaction"]["requires_recovery"])
+                self.assertEqual(
+                    "all_before", result["transaction"]["transaction_integrity"]
+                )
+                final_guard = continuation_transaction.validate_transaction_guard(
+                    json.loads(
+                        (
+                            runtime
+                            / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+                        ).read_bytes()
+                    )
+                )
+                self.assertEqual(3, final_guard["guard_revision"])
+                self.assertEqual("prepared", final_guard["state"])
+                self.assertEqual(
+                    current["guard_digest"], final_guard["previous_guard_digest"]
+                )
+                expected_changes = {
+                    continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                    "lookup-authority.json",
+                    (
+                        f"transactions/{package['operation_id']}/guard-history/"
+                        f"3/{final_guard['guard_digest']}.json"
+                    ),
+                }
+                self.assertEqual(
+                    expected_changes, set(result["runtime_changed_files"])
+                )
+                replay_owner = (
+                    "invalid",
+                    package["generation"],
+                    "absent",
+                    False,
+                    (),
+                )
+                with (
+                    patch.object(continuation, "_load_control", return_value=control),
+                    patch.object(
+                        operation_commands,
+                        "_observe_initial_guard_owner",
+                        return_value=replay_owner,
+                    ),
+                ):
+                    replay_code, replay, replay_before, replay_after = self.recover(
+                        package["operation_id"]
+                    )
+                self.assertEqual(0, replay_code)
+                self.assertEqual("replayed", replay["call_disposition"])
+                self.assertEqual([], replay["runtime_changed_files"])
+                self.assertEqual(after, replay_before)
+                self.assertEqual(replay_before, replay_after)
+                for path in sorted(
+                    self.runtime_tree_entries(runtime),
+                    key=lambda item: (
+                        len(item.relative_to(runtime).parts),
+                        item.relative_to(runtime).as_posix(),
+                    ),
+                    reverse=True,
+                ):
+                    if path.is_file():
+                        path.unlink()
+                    else:
+                        path.rmdir()
+
+    def test_original_recovery_invalid_owner_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        _, package, _, _ = self.original_guard_recovery_fixture("needs_recovery")
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "invalid",
+                    package["generation"],
+                    "absent",
+                    False,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(3, code)
+        self.assertEqual(before, after)
+        self.assertEqual("authorization_required", result["error_code"])
+        self.assertEqual("refresh_authority", result["routing"])
+        self.assertEqual("preflight_rejected", result["call_disposition"])
+
+    def test_original_recovery_resumes_exact_guard_update_pending(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, current = self.original_guard_recovery_fixture(
+            "needs_recovery"
+        )
+        successor, _ = self.stage_original_recovery_pending(
+            runtime,
+            package,
+            current,
+            publish_live=False,
+        )
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertNotEqual(before, after)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual(
+            {
+                continuation_transaction.TRANSACTION_GUARD_LOCATOR,
+                "lookup-authority.json",
+            },
+            set(result["runtime_changed_files"]),
+        )
+        live = continuation_transaction.validate_transaction_guard(
+            json.loads(
+                (
+                    runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+                ).read_bytes()
+            )
+        )
+        self.assertEqual(successor["guard_digest"], live["guard_digest"])
+        authority = continuation_transaction.validate_lookup_authority(
+            json.loads((runtime / "lookup-authority.json").read_bytes())
+        )
+        self.assertEqual(("clean", None), (authority["state"], authority["pending"]))
+
+    def test_original_recovery_replays_preexisting_successor_proposal(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, current = self.original_guard_recovery_fixture(
+            "needs_recovery"
+        )
+        operation_root = runtime / "transactions" / package["operation_id"]
+        successor = {
+            **current,
+            "guard_revision": current["guard_revision"] + 1,
+            "guard_digest": "0" * 64,
+            "state": "prepared",
+            "commit_started": False,
+            "commit_started_at": None,
+            "updated_at": "2026-10-09T02:02:30Z",
+            "previous_guard_digest": current["guard_digest"],
+        }
+        successor["guard_digest"] = continuation_transaction.transaction_guard_digest(
+            successor
+        )
+        _, locator, durable = continuation_transaction.publish_transaction_guard_proposal(
+            operation_root, successor
+        )
+        proposal_path = operation_root / locator
+        proposal_bytes = proposal_path.read_bytes()
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+        ):
+            code, result, _, _ = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertNotIn(
+            f"transactions/{package['operation_id']}/{locator}",
+            result["runtime_changed_files"],
+        )
+        self.assertEqual(proposal_bytes, proposal_path.read_bytes())
+        live = continuation_transaction.validate_transaction_guard(
+            json.loads(
+                (
+                    runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+                ).read_bytes()
+            )
+        )
+        self.assertEqual(durable, live)
+
+    def test_original_recovery_pending_still_requires_current_owner(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, current = self.original_guard_recovery_fixture(
+            "needs_review"
+        )
+        self.stage_original_recovery_pending(
+            runtime,
+            package,
+            current,
+            publish_live=False,
+        )
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "invalid",
+                    package["generation"],
+                    "absent",
+                    False,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(3, code)
+        self.assertEqual(before, after)
+        self.assertEqual("authorization_required", result["error_code"])
+        authority = continuation_transaction.validate_lookup_authority(
+            json.loads((runtime / "lookup-authority.json").read_bytes())
+        )
+        self.assertEqual("publishing", authority["state"])
+        self.assertEqual("update", authority["pending"]["action"])
+
+    def test_original_recovery_completes_lookup_after_live_cas_response_loss(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, current = self.original_guard_recovery_fixture(
+            "needs_review"
+        )
+        successor, _ = self.stage_original_recovery_pending(
+            runtime,
+            package,
+            current,
+            publish_live=True,
+        )
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "invalid",
+                    package["generation"],
+                    "absent",
+                    False,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertNotEqual(before, after)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual(["lookup-authority.json"], result["runtime_changed_files"])
+        live = continuation_transaction.validate_transaction_guard(
+            json.loads(
+                (
+                    runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+                ).read_bytes()
+            )
+        )
+        self.assertEqual(successor["guard_digest"], live["guard_digest"])
+        authority = continuation_transaction.validate_lookup_authority(
+            json.loads((runtime / "lookup-authority.json").read_bytes())
+        )
+        self.assertEqual(("clean", None), (authority["state"], authority["pending"]))
+
+    def test_original_recovery_active_resolution_is_zero_write(self) -> None:
+        _, package, _, _ = self.original_guard_recovery_fixture(
+            "needs_review",
+            active_resolution=True,
+        )
+        code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(4, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_restricted", result["error_code"])
+        self.assertEqual("preflight_rejected", result["call_disposition"])
+
+    def test_original_recovery_target_third_state_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _ = self.original_guard_recovery_fixture(
+            "needs_workspace_review"
+        )
+        (runtime / "state.json").write_bytes(b"third-state")
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(4, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_restricted", result["error_code"])
+        self.assertIn("review_target_before_images", result["next_actions"])
+
+    def test_original_recovery_unrelated_lookup_pending_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, current = self.original_guard_recovery_fixture(
+            "needs_recovery"
+        )
+        authority = continuation_transaction.validate_lookup_authority(
+            json.loads((runtime / "lookup-authority.json").read_bytes())
+        )
+        unrelated = continuation_transaction.advance_lookup_authority_to_publishing_create(
+            authority,
+            operation_id="other-operation",
+            namespace="candidate",
+            record_locator="candidate-markers/other-operation.json",
+            new_record_digest="f" * 64,
+            staged_record_locator="transactions/other-operation/candidate.json",
+            updated_at="2026-10-09T02:04:00Z",
+        )
+        continuation_transaction.persist_lookup_authority_cas(
+            runtime, authority, unrelated
+        )
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(4, code)
+        self.assertEqual(before, after)
+        self.assertEqual("operation_lookup_incomplete", result["error_code"])
+        successor_dir = (
+            runtime
+            / "transactions"
+            / package["operation_id"]
+            / "guard-history"
+            / str(current["guard_revision"] + 1)
+        )
+        self.assertFalse(successor_dir.exists())
+
+    def test_original_recovery_invalid_publication_lineage_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, initial, _ = self.original_guard_recovery_fixture(
+            "needs_review"
+        )
+        publication_path = (
+            runtime
+            / "transactions"
+            / package["operation_id"]
+            / "guard-publication.json"
+        )
+        publication = continuation_transaction.validate_guard_publication_progress_record(
+            json.loads(publication_path.read_bytes())
+        )
+        publication["published_guard_digest"] = "f" * 64
+        publication["record_digest"] = continuation_transaction.guard_publication_digest(
+            publication
+        )
+        publication = continuation_transaction.validate_guard_publication_progress_record(
+            publication
+        )
+        publication_path.write_bytes(
+            continuation_transaction.canonical_json_bytes(publication)
+        )
+        self.assertNotEqual(
+            initial["guard_digest"], publication["published_guard_digest"]
+        )
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(5, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+
+    def test_original_recovery_missing_consumed_history_is_zero_write(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, initial, _ = self.original_guard_recovery_fixture(
+            "needs_recovery"
+        )
+        history_path = (
+            runtime
+            / "transactions"
+            / package["operation_id"]
+            / "guard-history"
+            / "1"
+            / f"{initial['guard_digest']}.json"
+        )
+        history_path.unlink()
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(5, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+
+    def test_original_recovery_rejects_historical_commit_started(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, committed = self.original_guard_recovery_fixture(
+            "needs_recovery",
+            commit_started=True,
+        )
+        operation_root = runtime / "transactions" / package["operation_id"]
+        current = {
+            **committed,
+            "guard_revision": 3,
+            "state": "needs_workspace_review",
+            "commit_started": False,
+            "commit_started_at": None,
+            "updated_at": "2026-10-09T02:02:00Z",
+            "previous_guard_digest": committed["guard_digest"],
+        }
+        current["guard_digest"] = continuation_transaction.transaction_guard_digest(
+            current
+        )
+        current = continuation_transaction.validate_transaction_guard(current)
+        continuation_transaction.publish_transaction_guard_proposal(
+            operation_root, current
+        )
+        (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(
+            continuation_transaction.canonical_json_bytes(current)
+        )
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(5, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+
+    def test_original_recovery_dynamic_cas_seam_maps_guard_change(self) -> None:
+        from ai_context_framework.commands import continuation_operation as operation_commands
+
+        runtime, package, _, _ = self.original_guard_recovery_fixture(
+            "needs_review"
+        )
+        control = {
+            "task_id": package["task_id"],
+            "generation": package["generation"],
+        }
+        with (
+            patch.object(continuation, "_load_control", return_value=control),
+            patch.object(
+                operation_commands,
+                "_observe_initial_guard_owner",
+                return_value=(
+                    "valid",
+                    package["generation"],
+                    "active",
+                    True,
+                    (),
+                ),
+            ),
+            patch.object(
+                continuation_transaction,
+                "recover_original_guard_to_prepared",
+                side_effect=continuation_transaction.ContinuationCasConflict(
+                    runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR
+                ),
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(3, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_guard_changed", result["error_code"])
+        self.assertEqual("conflict", result["call_disposition"])
+
+    def test_owner_abort_publishes_receipt_responsibility_and_replays(self) -> None:
+        runtime, package, _, owner_file = self.owner_abort_fixture()
+        code, result, before, after = self.abort(
+            package["operation_id"],
+            owner_file,
+        )
+        self.assertEqual(0, code)
+        self.assertNotEqual(before, after)
+        self.assertEqual("resumed", result["call_disposition"])
+        self.assertEqual("aborted", result["operation"]["operation_state"])
+        self.assertEqual(
+            "owner_authorized_abort",
+            result["historical_result"]["domain_outcome"],
+        )
+        self.assertFalse(result["historical_result"]["business_committed"])
+        self.assertEqual("not_required", result["cleanup"]["state"])
+        self.assertEqual("not_required", result["cleanup"]["index_state"])
+        self.assertEqual("not_required", result["cleanup"]["handoff_state"])
+        self.assertEqual("operation_owned", result["cleanup"]["reservation_state"])
+        self.assertEqual("all_before", result["transaction"]["transaction_integrity"])
+        self.assertFalse(
+            (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+        )
+        self.assertTrue(owner_file.exists())
+        self.assertIn(
+            continuation_transaction.terminal_receipt_locator(package["operation_id"]),
+            result["runtime_changed_files"],
+        )
+        self.assertIn(
+            f"transactions/{package['operation_id']}/cleanup.json",
+            result["runtime_changed_files"],
+        )
+
+        code, replay, before_replay, after_replay = self.abort(
+            package["operation_id"],
+            None,
+        )
+        self.assertEqual(0, code)
+        self.assertEqual("replayed", replay["call_disposition"])
+        self.assertEqual([], replay["runtime_changed_files"])
+        self.assertEqual(after, before_replay)
+        self.assertEqual(before_replay, after_replay)
+
+    def test_owner_abort_invalid_context_is_zero_write(self) -> None:
+        runtime, package, _, owner_file = self.owner_abort_fixture()
+        payload = json.loads(owner_file.read_text(encoding="utf-8"))
+        payload["credential"] = "0" * 64
+        self._rewrite_owner_context(owner_file, payload)
+        code, result, before, after = self.abort(
+            package["operation_id"],
+            owner_file,
+        )
+        self.assertEqual(3, code)
+        self.assertEqual(before, after)
+        self.assertEqual("authorization_required", result["error_code"])
+        self.assertEqual("fail_closed", result["routing"])
+        self.assertEqual("queried", result["call_disposition"])
+        self.assertFalse(result["review_required"])
+        self.assertIn(
+            "review_existing_transaction_before_retry_or_refresh",
+            result["next_actions"],
+        )
+        self.assertFalse(
+            (
+                runtime
+                / continuation_transaction.terminal_receipt_locator(
+                    package["operation_id"]
+                )
+            ).exists()
+        )
+
+    def test_owner_abort_rejects_commit_started_without_mutation(self) -> None:
+        runtime, package, guard, owner_file = self.owner_abort_fixture()
+        committing = {
+            **guard,
+            "state": "committing",
+            "commit_started": True,
+            "commit_started_at": "2026-10-09T02:01:00Z",
+        }
+        committing["guard_digest"] = (
+            continuation_transaction.transaction_guard_digest(committing)
+        )
+        (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(
+            continuation_transaction.canonical_json_bytes(committing)
+        )
+        code, result, before, after = self.abort(
+            package["operation_id"],
+            owner_file,
+        )
+        self.assertEqual(4, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_restricted", result["error_code"])
+        self.assertEqual("queried", result["call_disposition"])
+
+    def test_owner_abort_target_third_state_is_zero_write(self) -> None:
+        runtime, package, _, owner_file = self.owner_abort_fixture()
+        (runtime / "coordination.json").write_bytes(b"{}")
+        code, result, before, after = self.abort(
+            package["operation_id"],
+            owner_file,
+        )
+        self.assertEqual(4, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_restricted", result["error_code"])
+        self.assertEqual("review", result["routing"])
+        self.assertEqual("queried", result["call_disposition"])
+        self.assertFalse(
+            (
+                runtime
+                / continuation_transaction.terminal_receipt_locator(
+                    package["operation_id"]
+                )
+            ).exists()
+        )
+
+    def test_owner_abort_receipt_response_loss_resumes_without_owner(self) -> None:
+        runtime, package, _, owner_file = self.owner_abort_fixture()
+        with patch.object(
+            continuation_transaction,
+            "recover_terminal_own_guard",
+            side_effect=RuntimeError("simulated response loss after receipt"),
+        ):
+            code, result, _, _ = self.abort(package["operation_id"], owner_file)
+        self.assertEqual(70, code)
+        self.assertEqual("internal_error", result["error_code"])
+        self.assertEqual("indeterminate", result["call_disposition"])
+        self.assertIsNone(result["formal_operation_created"])
+        receipt_path = (
+            runtime
+            / continuation_transaction.terminal_receipt_locator(
+                package["operation_id"]
+            )
+        )
+        self.assertTrue(receipt_path.exists())
+        self.assertTrue(
+            (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+        )
+
+        code, resumed, _, _ = self.abort(package["operation_id"], None)
+        self.assertEqual(0, code)
+        self.assertEqual("resumed", resumed["call_disposition"])
+        self.assertEqual(
+            "owner_authorized_abort",
+            resumed["historical_result"]["domain_outcome"],
+        )
+        self.assertFalse(
+            (runtime / continuation_transaction.TRANSACTION_GUARD_LOCATOR).exists()
+        )
+
+    def test_terminal_recover_requires_exact_operation_identity(self) -> None:
+        code, result, before, after = self.recover(None)
+        self.assertEqual(2, code)
+        self.assertEqual(before, after)
+        self.assertEqual("input_invalid", result["error_code"])
+        self.assertEqual("preflight_rejected", result["call_disposition"])
+        self.assertEqual("fail_closed", result["routing"])
+
+    def test_terminal_recover_busy_lock_is_zero_write_and_retryable(self) -> None:
+        _, package, _, _ = self.terminal_recover_fixture("aborted")
+        from ai_context_framework.commands import continuation_recovery as recovery_commands
+
+        @contextmanager
+        def busy_lock(core, lock_path):
+            raise core.ContinuationError(
+                "held task lock",
+                code="state_busy",
+                exit_code=3,
+            )
+            yield
+
+        with patch.object(
+            recovery_commands,
+            "_initial_guard_recovery_state_lock",
+            new=busy_lock,
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(3, code)
+        self.assertEqual(before, after)
+        self.assertEqual("state_busy", result["error_code"])
+        self.assertEqual("conflict", result["call_disposition"])
+        self.assertEqual("retry_same_request", result["routing"])
+        self.assertFalse(result["review_required"])
+
+    def test_terminal_recover_guard_cas_drift_preserves_terminal_history(self) -> None:
+        _, package, receipt, _ = self.terminal_recover_fixture("aborted")
+        with patch.object(
+            continuation_transaction,
+            "recover_terminal_own_guard",
+            side_effect=continuation_transaction.ContinuationCasConflict(
+                Path("transaction_guard.json")
+            ),
+        ):
+            code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(3, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_guard_changed", result["error_code"])
+        self.assertEqual("conflict", result["call_disposition"])
+        self.assertEqual(
+            receipt["receipt_digest"],
+            result["historical_result"]["receipt_digest"],
+        )
+        self.assertEqual("present", result["operation_existence"])
+
+    def test_terminal_recover_corrupt_reservation_is_zero_write(self) -> None:
+        runtime, package, receipt, _ = self.terminal_recover_fixture("aborted")
+        (runtime / "reservation-ledger.json").unlink()
+        code, result, before, after = self.recover(package["operation_id"])
+        self.assertEqual(5, code)
+        self.assertEqual(before, after)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+        self.assertEqual(
+            receipt["receipt_digest"],
+            result["historical_result"]["receipt_digest"],
+        )
         self.assertEqual("present", result["operation_existence"])
 
     def test_successor_review_and_unexpected_observation_preserve_history(self) -> None:
