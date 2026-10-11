@@ -6,7 +6,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +17,7 @@ from ai_context_framework import (
     continuation_directives,
     continuation_inventory,
     continuation_rounds,
+    continuation_transaction,
     continuation_workspace,
 )
 from ai_context_framework.commands import continuation, continuation_workspace as continuation_workspace_command
@@ -10073,6 +10074,654 @@ merge_resolution: merged
         self.assertEqual(continuation_rounds.MAX_ROUNDS, len(journal["rounds"]))
         self.assertEqual(2, journal["rounds"][0]["generation"])
         self.assertEqual(continuation_rounds.MAX_ROUNDS + 1, record["generation"])
+
+
+class ContinuationOperationQueryCliTests(unittest.TestCase):
+    """M3.1 exact durable queries, including failure-path zero mutation."""
+
+    setUp = ContinuationCliTests.setUp
+    tearDown = ContinuationCliTests.tearDown
+    _git = ContinuationCliTests._git
+    run_raw_json = ContinuationCliTests.run_raw_json
+    timestamp = "2026-10-09T02:00:00Z"
+    _RUNTIME_TREE_MAX_DEPTH = 4
+    _RUNTIME_TREE_MAX_ENTRIES = 64
+
+    def runtime(self) -> Path:
+        directory = continuation._task_parent(self.root) / "WS900"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "control.json").write_text("{}", encoding="utf-8")
+        paths = continuation._paths(self.root, "WS900")
+        paths["lock"].write_bytes(b"\x00")
+        return directory
+
+    @classmethod
+    def runtime_tree_entries(cls, directory: Path) -> tuple[Path, ...]:
+        """Enumerate the bounded query fixture tree without recursive globbing."""
+
+        if not directory.exists():
+            return ()
+        if not directory.is_dir():
+            raise AssertionError(f"operation query fixture root is not a directory: {directory}")
+        pending = [directory]
+        entries: list[Path] = []
+        while pending:
+            current = pending.pop()
+            for path in sorted(current.iterdir(), key=lambda item: item.name):
+                relative = path.relative_to(directory)
+                if len(relative.parts) > cls._RUNTIME_TREE_MAX_DEPTH:
+                    raise AssertionError(
+                        f"operation query fixture exceeds depth {cls._RUNTIME_TREE_MAX_DEPTH}: {relative}"
+                    )
+                entries.append(path)
+                if len(entries) > cls._RUNTIME_TREE_MAX_ENTRIES:
+                    raise AssertionError(
+                        "operation query fixture exceeds "
+                        f"{cls._RUNTIME_TREE_MAX_ENTRIES} entries"
+                    )
+                if path.is_dir():
+                    pending.append(path)
+        return tuple(
+            sorted(entries, key=lambda item: item.relative_to(directory).as_posix())
+        )
+
+    @classmethod
+    def snapshot(cls, directory: Path) -> dict[str, bytes | None]:
+        return {str(path.relative_to(directory)): path.read_bytes() if path.is_file() else None
+                for path in cls.runtime_tree_entries(directory)}
+
+    def write_reservation_pair(
+        self,
+        runtime: Path,
+        package: dict,
+        *,
+        state: str = "operation_owned",
+        gc_state: str | None = None,
+    ) -> tuple[dict, dict]:
+        transaction = continuation_transaction
+        if gc_state is None:
+            gc_state = {
+                "operation_owned": "none",
+                "reclaimable": "deleting",
+                "released": "complete",
+            }[state]
+        manifest = [] if gc_state == "none" else [
+            f"transactions/{package['operation_id']}/prepared-workspace-components.json"
+        ]
+        reservation = {
+            "schema_version": "acf.continuation.reservation.v1",
+            "reservation_id": package["reservation_id"],
+            "task_instance_id": package["task_instance_id"],
+            "client_request_id": package["client_request_id"],
+            "operation_id": package["operation_id"],
+            "lease_id": package["lease_id"],
+            "generation": package["generation"],
+            "revision": 1,
+            "state": state,
+            "reserved_bytes": package["storage_reservation_bytes"],
+            "resolution_extra_bytes": 0,
+            "created_at": self.timestamp,
+            "updated_at": self.timestamp,
+            "reservation_digest": "0" * 64,
+            "gc_state": gc_state,
+            "gc_manifest": manifest,
+            "gc_manifest_digest": None,
+        }
+        if gc_state != "none":
+            reservation["gc_manifest_digest"] = transaction.canonical_projection_digest(
+                "acf.finalize.gc-manifest.v1",
+                reservation,
+                ("schema_version", "task_instance_id", "operation_id", "reservation_id", "gc_manifest"),
+            )
+        reservation_fields = (
+            "schema_version", "reservation_id", "task_instance_id", "client_request_id",
+            "operation_id", "lease_id", "generation", "revision", "state", "reserved_bytes",
+            "resolution_extra_bytes", "created_at", "gc_state", "gc_manifest", "gc_manifest_digest",
+        )
+        reservation["reservation_digest"] = transaction.canonical_projection_digest(
+            "acf.finalize.reservation.v1", reservation, reservation_fields
+        )
+        entry_fields = (
+            "reservation_id", "reservation_revision", "state", "reserved_bytes",
+            "resolution_extra_bytes", "reservation_digest", "operation_id",
+            "client_request_id", "lease_id", "generation",
+        )
+        entry = {
+            field: reservation["revision" if field == "reservation_revision" else field]
+            for field in entry_fields
+        }
+        entries = [] if state == "released" else [entry]
+        ledger = {
+            "schema_version": "acf.continuation.reservation-ledger.v1",
+            "task_instance_id": package["task_instance_id"],
+            "ledger_revision": 1,
+            "measured_free_bytes": 2**30,
+            "measurement_digest": "a" * 64,
+            "held_total_bytes": 0 if state == "released" else (
+                reservation["reserved_bytes"] + reservation["resolution_extra_bytes"]
+            ),
+            "entries": entries,
+            "accounting_state": "clean",
+            "pending_transition": None,
+            "measurement_locator": "storage-measurements/query-fixture.json",
+            "ledger_digest": "0" * 64,
+            "updated_at": self.timestamp,
+        }
+        ledger_fields = (
+            "schema_version", "task_instance_id", "ledger_revision", "measured_free_bytes",
+            "measurement_digest", "held_total_bytes", "entries", "accounting_state",
+            "pending_transition", "measurement_locator",
+        )
+        ledger["ledger_digest"] = transaction.canonical_projection_digest(
+            "acf.finalize.reservation-ledger.v1", ledger, ledger_fields
+        )
+        reservation_path = runtime / "reservations" / f"{package['reservation_id']}.json"
+        reservation_path.parent.mkdir(parents=True, exist_ok=True)
+        reservation_path.write_bytes(transaction.canonical_json_bytes(reservation))
+        (runtime / "reservation-ledger.json").write_bytes(
+            transaction.canonical_json_bytes(ledger)
+        )
+        return reservation, ledger
+
+    def query(self, name: str, *identity: str) -> tuple[int, dict[str, object]]:
+        runtime = continuation._task_parent(self.root) / "WS900"
+        before = self.snapshot(runtime)
+        log_path = usage_log_path(self.root)
+        usage_before = log_path.read_bytes() if log_path.exists() else None
+        code, result, stderr = self.run_raw_json([
+            "continuation", "operation", name, str(self.root), "--task-id", "WS900", *identity,
+        ])
+        self.assertEqual("", stderr)
+        self.assertEqual(before, self.snapshot(runtime))
+        usage_after = log_path.read_bytes() if log_path.exists() else None
+        self.assertEqual(usage_before, usage_after)
+        self.assertEqual(code, result["exit_code"])
+        self.assertEqual(code == 0, result["ok"])
+        self.assertEqual("queried", result["call_disposition"])
+        self.assertIs(False, result["formal_operation_created"])
+        self.assertIs(False, result["authorization"]["write_authority_granted"])
+        for field in ("changed_files", "runtime_changed_files", "planned_runtime_changes"):
+            self.assertEqual([], result[field])
+        for field in ("warnings", "next_actions"):
+            for value in result[field]:
+                self.assertRegex(value, r"\A[A-Za-z0-9_.:-]{1,128}\Z")
+        if result["error_code"] == "operation_lookup_incomplete":
+            self.assertEqual("unknown", result["operation_existence"])
+            self.assertEqual("none", result["operation"]["operation_state"])
+            self.assertIsNone(result["historical_result"]["terminal_outcome"])
+            self.assertIsNone(result["historical_result"]["receipt_digest"])
+        if result["historical_result"]["terminal_outcome"] is not None:
+            self.assertEqual("present", result["operation_existence"])
+        schema = json.loads((Path(__file__).resolve().parents[1] / "docs/ai/reference/continuation-finalize/schemas/operation-result.schema.json").read_text(encoding="utf-8"))
+        self.assertEqual(schema["properties"]["schema_version"]["const"], result["schema_version"])
+        self.assertTrue(set(schema["required"]).issubset(result))
+        self.assertTrue(set(result).issubset(schema["properties"]))
+        return code, result
+
+    def fixture(self, *, terminal: str | None = None, guard: bool = False, cleanup: bool = True) -> tuple[Path, dict, dict | None]:
+        # Reuse the existing validated package fixture; publish real durable bytes.
+        from tests.test_continuation_execution import ContinuationExecutionTests
+
+        transaction = continuation_transaction
+        runtime = self.runtime()
+        payload = ContinuationExecutionTests._protocol_v2_request_payload(expected_head="a" * 40)
+        _, envelope = transaction.bind_caller_request_envelope(runtime, payload, persisted_at=self.timestamp)
+        package = ContinuationExecutionTests._protocol_v2_transaction_package(operation_id=envelope["operation_id"])
+        package.update(finalize_scope_id=envelope["finalize_scope_id"], request_digest=envelope["request_digest"])
+        projection = {field: package[field] for field in transaction.CLEANUP_INTENT_FIELDS[:5]}
+        projection.update(package["cleanup_intent_source"])
+        package["cleanup_intent_source"]["cleanup_intent_digest"] = transaction.cleanup_intent_digest(projection)
+        package["package_digest"] = transaction.transaction_package_digest(package)
+        operation_root = runtime / "transactions" / package["operation_id"]
+        operation_root.mkdir(parents=True, exist_ok=True)
+        transaction.publish_transaction_package(operation_root, package)
+        self.write_reservation_pair(runtime, package)
+        transaction.initialize_lookup_authority_record(
+            runtime,
+            transaction.build_initial_lookup_authority(
+                task_instance_id=package["task_instance_id"],
+                updated_at=self.timestamp,
+            ),
+        )
+        publication = transaction.build_initial_guard_publication(
+            task_instance_id=package["task_instance_id"], operation_id=package["operation_id"],
+            transaction_epoch=package["transaction_epoch"], package_digest=package["package_digest"], updated_at=self.timestamp,
+        )
+        marker = transaction.build_candidate_marker(package, publication, published_at=self.timestamp)
+        transaction.publish_candidate_marker(runtime, marker)
+        if guard:
+            record = transaction.build_initial_transaction_guard(package, updated_at=self.timestamp)
+            (runtime / transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(transaction.canonical_json_bytes(record))
+        receipt = None
+        if terminal:
+            receipt = transaction.build_terminal_receipt(
+                package, terminal_outcome=terminal,
+                domain_outcome="owner_authorized_abort" if terminal == "aborted" else "released_to_running_handoff",
+                published_at=self.timestamp,
+            )
+            transaction.publish_terminal_receipt(runtime, receipt)
+            if cleanup:
+                record = transaction.build_terminal_cleanup(package, receipt, updated_at=self.timestamp)
+                if terminal == "committed":
+                    record.update(state="completed", index_state="completed")
+                (operation_root / "cleanup.json").write_bytes(transaction.canonical_json_bytes(record))
+        return runtime, package, receipt
+
+    def test_live_guard_prevents_false_not_found_and_preserves_unrelated_restriction(self) -> None:
+        transaction = continuation_transaction
+        runtime, package, _ = self.fixture(guard=True)
+        (runtime / transaction.candidate_marker_locator(package["operation_id"])).unlink()
+
+        code, result = self.query(
+            "status", "--operation-id", package["operation_id"]
+        )
+        self.assertEqual(5, code)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+        self.assertEqual("present", result["operation_existence"])
+        self.assertEqual(package["operation_id"], result["transaction"]["guard_operation_id"])
+
+        code, result = self.query(
+            "status", "--operation-id", "different-operation"
+        )
+        self.assertEqual(2, code)
+        self.assertEqual("operation_not_found", result["error_code"])
+        self.assertEqual("absent", result["operation_existence"])
+        self.assertEqual("fail_closed", result["routing"])
+        self.assertTrue(result["review_required"])
+        self.assertEqual(package["operation_id"], result["transaction"]["guard_operation_id"])
+
+    def test_request_query_rejects_candidate_package_bound_to_another_request(self) -> None:
+        transaction = continuation_transaction
+        runtime, package, _ = self.fixture()
+        operation_root = runtime / "transactions" / package["operation_id"]
+        altered = dict(package)
+        altered.update(client_request_id="different-request", request_digest="f" * 64)
+        altered["package_digest"] = transaction.transaction_package_digest(altered)
+        (operation_root / "package.json").write_bytes(
+            transaction.canonical_json_bytes(altered)
+        )
+        publication = transaction.build_initial_guard_publication(
+            task_instance_id=altered["task_instance_id"],
+            operation_id=altered["operation_id"],
+            transaction_epoch=altered["transaction_epoch"],
+            package_digest=altered["package_digest"],
+            updated_at=self.timestamp,
+        )
+        marker = transaction.build_candidate_marker(
+            altered, publication, published_at=self.timestamp
+        )
+        (runtime / transaction.candidate_marker_locator(altered["operation_id"])).write_bytes(
+            transaction.canonical_json_bytes(marker)
+        )
+
+        code, result = self.query(
+            "find", "--request-id", package["client_request_id"]
+        )
+        self.assertEqual(5, code)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+        self.assertEqual("present", result["operation_existence"])
+        self.assertEqual(package["client_request_id"], result["operation"]["client_request_id"])
+
+    def test_terminal_history_marks_missing_lookup_authority_for_review(self) -> None:
+        runtime, package, receipt = self.fixture(terminal="committed")
+        (runtime / "lookup-authority.json").unlink()
+        code, result = self.query(
+            "status", "--operation-id", package["operation_id"]
+        )
+        self.assertEqual(0, code)
+        self.assertEqual("present", result["operation_existence"])
+        self.assertEqual(receipt["receipt_digest"], result["historical_result"]["receipt_digest"])
+        self.assertTrue(result["review_required"])
+        self.assertEqual("review", result["routing"])
+        self.assertIn("lookup_authority_missing", result["warnings"])
+
+    def test_terminal_reservation_pair_is_required_and_reports_gc_state(self) -> None:
+        runtime, package, receipt = self.fixture(terminal="committed")
+        (runtime / "reservations" / f"{package['reservation_id']}.json").unlink()
+        (runtime / "reservation-ledger.json").unlink()
+        code, result = self.query(
+            "status", "--operation-id", package["operation_id"]
+        )
+        self.assertEqual(5, code)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+        self.assertEqual(receipt["receipt_digest"], result["historical_result"]["receipt_digest"])
+
+        for state in ("reclaimable", "released"):
+            with self.subTest(state=state):
+                self.write_reservation_pair(runtime, package, state=state)
+                code, result = self.query(
+                    "status", "--operation-id", package["operation_id"]
+                )
+                self.assertEqual(0, code)
+                self.assertEqual(state, result["cleanup"]["reservation_state"])
+
+    def test_operation_query_help_and_parser_surface(self) -> None:
+        for suffix in ([], ["find"], ["status"], ["diagnose"]):
+            with self.subTest(command=suffix), redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()):
+                self.assertEqual(0, acf.main(["continuation", "operation", *suffix, "--help"]))
+                help_text = stdout.getvalue()
+                if suffix:
+                    self.assertIn("--operation-id", help_text)
+                    self.assertIn("--request-id", help_text)
+                else:
+                    self.assertIn("{find,status,diagnose}", help_text)
+                    for excluded in ("list", "index", "recover", "abort", "resolve"):
+                        self.assertNotIn(excluded, help_text)
+
+    def test_request_lookup_terminal_real_disk_preserves_both_outcomes(self) -> None:
+        for terminal in ("committed", "aborted"):
+            with self.subTest(terminal=terminal):
+                runtime, package, receipt = self.fixture(terminal=terminal)
+                for command in ("find", "status", "diagnose"):
+                    code, result = self.query(command, "--request-id", package["client_request_id"])
+                    self.assertEqual(0, code)
+                    self.assertEqual("present", result["operation_existence"])
+                    self.assertEqual("no_action", result["routing"])
+                    self.assertEqual(terminal, result["operation"]["operation_state"])
+                    for field in result["historical_result"]:
+                        self.assertEqual(receipt[field], result["historical_result"][field])
+                # The next subcase uses the same deterministic identity with fresh bytes.
+                for path in sorted(
+                    self.runtime_tree_entries(runtime),
+                    key=lambda item: (
+                        len(item.relative_to(runtime).parts),
+                        item.relative_to(runtime).as_posix(),
+                    ),
+                    reverse=True,
+                ):
+                    if path.is_file():
+                        path.unlink()
+                    else:
+                        path.rmdir()
+
+    def test_operation_lookup_nonterminal_real_disk(self) -> None:
+        _, package, _ = self.fixture(guard=True)
+        for command in ("find", "status", "diagnose"):
+            code, result = self.query(command, "--operation-id", package["operation_id"])
+            self.assertEqual(0, code)
+            self.assertEqual("present", result["operation_existence"])
+            self.assertEqual("prepared", result["operation"]["operation_state"])
+            self.assertEqual(package["original_plan_digest"], result["operation"]["active_plan_digest"])
+            self.assertTrue(result["transaction"]["requires_recovery"])
+            self.assertTrue(result["review_required"])
+            self.assertEqual("review", result["routing"])
+            self.assertFalse(result["historical_result"]["business_committed"])
+
+    def test_candidate_without_guard_reports_review_without_inventing_guard(self) -> None:
+        _, package, _ = self.fixture()
+        code, result = self.query("find", "--operation-id", package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertEqual("candidate_published", result["operation"]["operation_state"])
+        self.assertEqual("none", result["transaction"]["guard_state"])
+        self.assertFalse(result["transaction"]["requires_recovery"])
+        self.assertEqual("review", result["routing"])
+
+    def test_exact_authoritative_not_found_exit_2(self) -> None:
+        transaction = continuation_transaction
+        runtime = self.runtime()
+        transaction.initialize_lookup_authority_record(runtime, transaction.build_initial_lookup_authority(
+            task_instance_id="task-instance-1", updated_at=self.timestamp,
+        ))
+        for name in ("find", "status", "diagnose"):
+            for identity in ("--operation-id", "--request-id"):
+                with self.subTest(command=name, identity=identity):
+                    code, result = self.query(name, identity, "missing")
+                    self.assertEqual(2, code)
+                    self.assertEqual("operation_not_found", result["error_code"])
+                    self.assertEqual("absent", result["operation_existence"])
+                    self.assertEqual("none", result["operation"]["operation_state"])
+                    self.assertEqual("no_action", result["routing"])
+
+    def test_missing_request_requires_clean_lookup_authority_for_absence(self) -> None:
+        transaction = continuation_transaction
+        runtime = self.runtime()
+        code, result = self.query("find", "--request-id", "missing")
+        self.assertEqual(4, code)
+        self.assertEqual("operation_lookup_incomplete", result["error_code"])
+        self.assertEqual("unknown", result["operation_existence"])
+
+        transaction.initialize_lookup_authority_record(
+            runtime,
+            transaction.build_initial_lookup_authority(
+                task_instance_id="task-instance-1",
+                updated_at=self.timestamp,
+            ),
+        )
+        code, result = self.query("find", "--request-id", "missing")
+        self.assertEqual(2, code)
+        self.assertEqual("operation_not_found", result["error_code"])
+        self.assertEqual("absent", result["operation_existence"])
+
+    def test_query_observation_is_inside_one_task_state_lock(self) -> None:
+        transaction = continuation_transaction
+        self.runtime()
+        lock_active = False
+
+        @contextmanager
+        def observed_lock(_path, *, timeout_seconds=10.0):
+            nonlocal lock_active
+            self.assertEqual(
+                continuation_recovery_commands.INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS,
+                timeout_seconds,
+            )
+            self.assertFalse(lock_active)
+            lock_active = True
+            try:
+                yield
+            finally:
+                lock_active = False
+
+        def lookup(_runtime_root, operation_id):
+            self.assertTrue(lock_active)
+            return {
+                "status": "absent",
+                "operation_id": operation_id,
+                "candidate_marker_locator": transaction.candidate_marker_locator(operation_id),
+                "terminal_receipt_locator": transaction.terminal_receipt_locator(operation_id),
+                "candidate_marker": None,
+                "terminal_receipt": None,
+            }
+
+        from ai_context_framework.commands import continuation_recovery as continuation_recovery_commands
+        with patch.object(continuation, "_state_lock", side_effect=observed_lock), patch.object(
+            transaction,
+            "direct_lookup_operation",
+            side_effect=lookup,
+        ):
+            code, result = self.query("status", "--operation-id", "missing")
+        self.assertEqual(2, code)
+        self.assertEqual("operation_not_found", result["error_code"])
+        self.assertFalse(lock_active)
+
+    def test_query_state_busy_is_bounded_read_only_retry(self) -> None:
+        transaction = continuation_transaction
+        self.runtime()
+
+        def busy_lock(_path, *, timeout_seconds=10.0):
+            raise continuation.ContinuationBusy("query state lock is busy")
+
+        with patch.object(continuation, "_state_lock", side_effect=busy_lock), patch.object(
+            transaction,
+            "direct_lookup_operation",
+        ) as lookup:
+            code, result = self.query("status", "--operation-id", "missing")
+        lookup.assert_not_called()
+        self.assertEqual(3, code)
+        self.assertEqual("state_busy", result["error_code"])
+        self.assertEqual("retry_same_request", result["routing"])
+        self.assertEqual("unknown", result["operation_existence"])
+        self.assertEqual("none", result["operation"]["operation_state"])
+        self.assertFalse(result["review_required"])
+
+    def test_missing_task_lock_is_lookup_incomplete(self) -> None:
+        runtime = self.runtime()
+        paths = continuation._paths(self.root, "WS900")
+        paths["lock"].unlink()
+        code, result = self.query("status", "--operation-id", "missing")
+        self.assertEqual(4, code)
+        self.assertEqual("operation_lookup_incomplete", result["error_code"])
+        self.assertEqual("unknown", result["operation_existence"])
+
+    def test_real_corrupt_or_missing_lookup_never_becomes_not_found(self) -> None:
+        transaction = continuation_transaction
+        runtime = self.runtime()
+        for locator in (None, transaction.terminal_receipt_locator("missing"), "lookup-authority.json"):
+            if locator:
+                path = runtime / locator
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"{corrupt")
+            for name in ("find", "status", "diagnose"):
+                code, result = self.query(name, "--operation-id", "missing")
+                self.assertEqual(4, code)
+                self.assertEqual("operation_lookup_incomplete", result["error_code"])
+                self.assertEqual("unknown", result["operation_existence"])
+                self.assertEqual("none", result["operation"]["operation_state"])
+                self.assertEqual("review", result["routing"])
+                self.assertTrue(result["review_required"])
+                self.assertTrue(result["next_actions"])
+            if locator:
+                path.unlink()
+        path = runtime / transaction.caller_request_locator("missing")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"[]")
+        code, result = self.query("find", "--request-id", "missing")
+        self.assertEqual(4, code)
+        self.assertEqual("operation_lookup_incomplete", result["error_code"])
+
+    def test_diagnose_suggestions_are_read_only(self) -> None:
+        _, package, _ = self.fixture(terminal="committed", cleanup=False)
+        code, result = self.query("diagnose", "--operation-id", package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertTrue(result["historical_result"]["business_committed"])
+        self.assertEqual("review", result["routing"])
+        self.assertTrue(result["next_actions"])
+        self.assertIn("preserve_evidence_before_repair", result["next_actions"])
+
+    def test_none_both_and_invalid_identifiers_return_formal_input_error(self) -> None:
+        for name in ("find", "status", "diagnose"):
+            for flags in ([], ["--operation-id", "one", "--request-id", "two"],
+                          *[[flag, identity] for flag in ("--operation-id", "--request-id")
+                            for identity in ("", "../escape", "a/b", "a:b", "CON", "trailing.", "x" * 257)]):
+                with self.subTest(command=name, flags=flags):
+                    with patch.object(continuation_transaction, "direct_lookup_operation") as operation_lookup, patch.object(continuation_transaction, "direct_lookup_request") as request_lookup:
+                        code, result = self.query(name, *flags)
+                    self.assertEqual(2, code)
+                    self.assertEqual("input_invalid", result["error_code"])
+                    self.assertEqual("fail_closed", result["routing"])
+                    operation_lookup.assert_not_called()
+                    request_lookup.assert_not_called()
+
+    def test_lookup_exceptions_are_deliberate_and_zero_creation(self) -> None:
+        transaction = continuation_transaction
+        self.runtime()
+        for exception, code, error in (
+            (transaction.ContinuationLookupIncomplete("partial"), 4, "operation_lookup_incomplete"),
+            (transaction.ContinuationCasConflict(Path("record")), 4, "operation_lookup_incomplete"),
+            (transaction.ContinuationImmutableConflict(Path("record")), 4, "operation_lookup_incomplete"),
+            (transaction.ContinuationCanonicalJsonError("corrupt"), 4, "operation_lookup_incomplete"),
+            (transaction.ContinuationRequestInvalid("corrupt"), 4, "operation_lookup_incomplete"),
+            (transaction.ContinuationIdempotencyConflict(Path("record")), 2, "idempotency_conflict"),
+            (TypeError("must not escape"), 70, "internal_error"),
+            (RuntimeError("unexpected"), 70, "internal_error"),
+        ):
+            with self.subTest(exception=type(exception).__name__):
+                with patch.object(transaction, "direct_lookup_operation", side_effect=exception):
+                    actual, result = self.query("status", "--operation-id", "missing")
+                self.assertEqual(code, actual)
+                self.assertEqual(error, result["error_code"])
+                self.assertNotIn("Traceback", json.dumps(result))
+                self.assertNotIn("TypeError", json.dumps(result))
+
+    def test_terminal_own_guard_is_observed_without_cleanup(self) -> None:
+        runtime, package, receipt = self.fixture(terminal="aborted", guard=True)
+        code, result = self.query("status", "--operation-id", package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertEqual("aborted", result["operation"]["operation_state"])
+        self.assertEqual("recover", result["routing"])
+        self.assertTrue(result["transaction"]["requires_recovery"])
+        cleanup_path = runtime / "transactions" / package["operation_id"] / "cleanup.json"
+        cleanup_path.write_bytes(b"{corrupt")
+        code, result = self.query("diagnose", "--operation-id", package["operation_id"])
+        self.assertEqual(5, code)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+        self.assertEqual(receipt["receipt_digest"], result["historical_result"]["receipt_digest"])
+        self.assertEqual("present", result["operation_existence"])
+
+    def test_successor_review_and_unexpected_observation_preserve_history(self) -> None:
+        runtime, package, receipt = self.fixture(terminal="committed")
+        transaction = continuation_transaction
+        guard = transaction.build_initial_transaction_guard(package, updated_at=self.timestamp)
+        guard.update(operation_id="successor-operation", state="needs_review")
+        guard["guard_digest"] = transaction.transaction_guard_digest(guard)
+        (runtime / transaction.TRANSACTION_GUARD_LOCATOR).write_bytes(transaction.canonical_json_bytes(guard))
+        code, result = self.query("status", "--operation-id", package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertEqual("committed", result["operation"]["operation_state"])
+        self.assertEqual("successor-operation", result["transaction"]["guard_operation_id"])
+        self.assertEqual("review", result["routing"])
+        self.assertFalse(result["transaction"]["requires_recovery"])
+        from ai_context_framework.commands import continuation_recovery as recovery_commands
+        original = recovery_commands._query_record
+
+        def fail_cleanup(root, locator, validator):
+            if locator.endswith("/cleanup.json"):
+                raise TypeError("unexpected observer failure")
+            return original(root, locator, validator)
+
+        with patch.object(recovery_commands, "_query_record", side_effect=fail_cleanup):
+            code, result = self.query("status", "--operation-id", package["operation_id"])
+        self.assertEqual(70, code)
+        self.assertEqual("internal_error", result["error_code"])
+        self.assertEqual(receipt["receipt_digest"], result["historical_result"]["receipt_digest"])
+        self.assertEqual("present", result["operation_existence"])
+        self.assertEqual("fail_closed", result["routing"])
+        self.assertIn("review_existing_transaction_before_retry_or_refresh", result["next_actions"])
+
+    def test_request_bound_without_candidate_is_exact_absence(self) -> None:
+        runtime, package, _ = self.fixture()
+        (runtime / continuation_transaction.candidate_marker_locator(package["operation_id"])).unlink()
+        continuation_transaction.initialize_lookup_authority_record(runtime, continuation_transaction.build_initial_lookup_authority(
+            task_instance_id=package["task_instance_id"], updated_at=self.timestamp,
+        ))
+        code, result = self.query("find", "--request-id", package["client_request_id"])
+        self.assertEqual(2, code)
+        self.assertEqual("operation_not_found", result["error_code"])
+        self.assertEqual("absent", result["operation_existence"])
+        self.assertEqual(package["operation_id"], result["operation"]["operation_id"])
+
+    def test_terminal_incomplete_reservation_pair_preserves_history(self) -> None:
+        runtime, package, receipt = self.fixture(terminal="committed")
+        # A ledger without the exact reservation is incomplete, not not_required.
+        (runtime / "reservation-ledger.json").write_bytes(b"{}")
+        code, result = self.query("diagnose", "--operation-id", package["operation_id"])
+        self.assertEqual(5, code)
+        self.assertEqual("transaction_corrupt", result["error_code"])
+        self.assertEqual(receipt["receipt_digest"], result["historical_result"]["receipt_digest"])
+        self.assertEqual("present", result["operation_existence"])
+        self.assertEqual("fail_closed", result["routing"])
+
+    def test_terminal_pending_lookup_publication_keeps_review_responsibility(self) -> None:
+        runtime, package, receipt = self.fixture(terminal="committed")
+        transaction = continuation_transaction
+        guard = transaction.build_initial_transaction_guard(package, updated_at=self.timestamp)
+        authority = transaction.build_initial_lookup_authority(task_instance_id=package["task_instance_id"], updated_at=self.timestamp)
+        authority.update(state="publishing", pending={
+            "operation_id": package["operation_id"], "namespace": "guard", "action": "delete",
+            "record_locator": transaction.TRANSACTION_GUARD_LOCATOR,
+            "expected_record_digest": guard["guard_digest"], "new_record_digest": None,
+            "staged_record_locator": None,
+        })
+        authority["record_revision"] += 1
+        authority["authority_revision"] += 1
+        authority["record_digest"] = transaction.lookup_authority_record_digest(authority)
+        transaction.validate_lookup_authority(authority)
+        (runtime / "lookup-authority.json").write_bytes(transaction.canonical_json_bytes(authority))
+        code, result = self.query("status", "--operation-id", package["operation_id"])
+        self.assertEqual(0, code)
+        self.assertEqual("committed", result["operation"]["operation_state"])
+        self.assertEqual(receipt["receipt_digest"], result["historical_result"]["receipt_digest"])
+        self.assertEqual("review", result["routing"])
+        self.assertTrue(result["transaction"]["requires_recovery"])
 
 
 if __name__ == "__main__":

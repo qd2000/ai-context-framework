@@ -31,9 +31,27 @@ from ai_context_framework import (
     continuation_transaction,
 )
 from ai_context_framework.commands import continuation_coordination as coordination_commands
+from ai_context_framework.commands.continuation_operation import (
+    _continuation_operation_query_command as _continuation_operation_query_command_impl,
+)
+from ai_context_framework.continuation_runtime_workspace import (
+    RuntimeGitStatusCandidate,
+    RuntimeWorkspaceObservationError,
+    StableGitHeadIndexObservation,
+    _FULL_GIT_OBJECT_ID_RE,
+    _parse_runtime_git_head,
+    _parse_runtime_status_mode,
+    _parse_runtime_status_oid,
+    _parse_runtime_status_path,
+    _build_current_runtime_workspace_components as _build_current_runtime_workspace_components_impl,
+    _run_runtime_git_bytes as _run_runtime_git_bytes_impl,
+    _sample_stable_git_head_index as _sample_stable_git_head_index_impl,
+    _validate_runtime_git_index_flags,
+    _validate_runtime_status_mode_oid_pairs,
+    parse_runtime_git_status_candidates,
+)
 
 
-_FULL_GIT_OBJECT_ID_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\Z")
 _OPERATION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS = 5.0
 # Eleven bounded Git probes, including the two independent index-flag reads.
@@ -118,44 +136,6 @@ class InitialGuardRecoveryDurableProofs:
     @property
     def formal_operation_created(self) -> bool:
         return False
-
-
-class RuntimeWorkspaceObservationError(RuntimeError):
-    """A read-only runtime Git observation could not be proven stable."""
-
-    def __init__(self, reason: str, message: str) -> None:
-        super().__init__(message)
-        self.reason = reason
-
-
-@dataclass(frozen=True)
-class RuntimeGitStatusCandidate:
-    """One strictly parsed porcelain-v2 candidate from a stable observation.
-
-    This remains candidate evidence only.  In particular, it does not carry
-    content witnesses and therefore cannot satisfy a workspace fingerprint or
-    recovery authorization proof by itself.
-    """
-
-    kind: str
-    path: str
-    raw_path: bytes
-    xy: str | None
-    submodule: str | None
-    modes: tuple[str, ...]
-    oids: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class StableGitHeadIndexObservation:
-    """Partial runtime evidence: stable HEAD/index plus raw change candidates."""
-
-    head: str
-    index_stage: tuple[continuation_transaction.RuntimeGitIndexStageEntry, ...]
-    status_candidates: tuple[RuntimeGitStatusCandidate, ...]
-    raw_index: bytes
-    raw_flags: bytes
-    raw_status: bytes
 
 
 @dataclass(frozen=True)
@@ -381,617 +361,36 @@ def _run_runtime_git_bytes(
     *,
     deadline: float,
 ) -> bytes:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise RuntimeWorkspaceObservationError(
-            "git_timeout", "runtime Git observation exceeded its shared deadline"
-        )
-    runtime_env = _runtime_git_environment()
-    git_executable = "git.exe" if os.name == "nt" else "git"
-    creationflags = 0
-    popen_platform_kwargs: dict[str, Any] = {}
-    windows_job_handle: int | None = None
-    if os.name == "nt":
-        try:
-            windows_job_handle = _create_runtime_git_windows_job()
-        except OSError as exc:
-            raise RuntimeWorkspaceObservationError(
-                "git_unavailable", f"runtime Git observation could not create process job: {exc}"
-            ) from exc
-        creationflags = (
-            subprocess.CREATE_NO_WINDOW
-            | subprocess.CREATE_NEW_PROCESS_GROUP
-            | _WINDOWS_CREATE_SUSPENDED
-        )
-    else:
-        popen_platform_kwargs["start_new_session"] = True
-    process: subprocess.Popen[Any] | None = None
-    try:
-        process = subprocess.Popen(
-            [
-                git_executable,
-                "--no-optional-locks",
-                "-c",
-                "core.fsmonitor=false",
-                "-C",
-                str(root),
-                *args,
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            shell=False,
-            text=False,
-            bufsize=0,
-            env=runtime_env,
-            creationflags=creationflags,
-            **popen_platform_kwargs,
-        )
-        if windows_job_handle is not None:
-            _assign_and_resume_runtime_git_windows_job(windows_job_handle, process)
-    except (FileNotFoundError, OSError) as exc:
-        if process is not None and process.poll() is None:
-            try:
-                process.kill()
-                process.wait(timeout=1.0)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-        if windows_job_handle is not None:
-            _terminate_and_close_runtime_git_windows_job(windows_job_handle)
-            windows_job_handle = None
-        raise RuntimeWorkspaceObservationError(
-            "git_unavailable", f"runtime Git observation could not start Git: {exc}"
-        ) from exc
+    """Capture one bounded Git command through the current facade seams."""
 
-    # Windows anonymous pipes cannot be selected. Drain both concurrently with
-    # unbuffered, bounded reads; never use communicate(), which buffers to EOF.
-    # stderr has the same byte budget but retains only the diagnostic prefix.
-    captures = (bytearray(), bytearray())
-    results: queue.Queue[BaseException | None] = queue.Queue(maxsize=2)
-    readers: list[threading.Thread] = []
-
-    def capture(stream: Any, index: int) -> None:
-        error: BaseException | None = None
-        total = 0
-        budget = RUNTIME_GIT_OBSERVATION_MAX_OUTPUT_BYTES
-        retained_limit = budget if index == 0 else min(budget, 4096)
-        try:
-            while True:
-                # One sentinel byte distinguishes exactly-at-budget from
-                # over-budget without ever reading an unbounded allocation.
-                chunk = stream.read(min(64 * 1024, budget - total + 1))
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > budget:
-                    name = "stdout" if index == 0 else "stderr"
-                    raise RuntimeWorkspaceObservationError(
-                        "git_output_over_budget",
-                        f"runtime Git observation {name} exceeds the bounded budget",
-                    )
-                captures[index].extend(chunk[:max(0, retained_limit - len(captures[index]))])
-        except BaseException as exc:
-            error = exc
-        finally:
-            results.put(error)
-
-    try:
-        for index, stream in enumerate((process.stdout, process.stderr)):
-            reader = threading.Thread(target=capture, args=(stream, index), daemon=True)
-            reader.start()
-            readers.append(reader)
-        for _ in readers:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(process.args, remaining)
-            try:
-                error = results.get(timeout=remaining)
-            except queue.Empty as exc:
-                raise subprocess.TimeoutExpired(process.args, remaining) from exc
-            if error is not None:
-                raise error
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(process.args, remaining)
-        process.wait(timeout=remaining)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeWorkspaceObservationError(
-            "git_timeout", "runtime Git observation command timed out"
-        ) from exc
-    except OSError as exc:
-        raise RuntimeWorkspaceObservationError(
-            "git_unavailable", f"runtime Git observation could not capture Git output: {exc}"
-        ) from exc
-    finally:
-        # Cleanup has its own bounded deadline because the observation deadline
-        # may already be exhausted. Windows keeps the child suspended until it
-        # is assigned to a kill-on-close Job Object, so descendants stay killable
-        # even after the direct root exits. POSIX descendants inherit the child's
-        # dedicated process group, which can likewise be killed after root exit.
-        cleanup_deadline = time.monotonic() + RUNTIME_GIT_OBSERVATION_CLEANUP_TIMEOUT_SECONDS
-        if windows_job_handle is not None:
-            _terminate_and_close_runtime_git_windows_job(windows_job_handle)
-            windows_job_handle = None
-        elif process.poll() is None:
-            continuation_execution.terminate_process_tree(
-                process,
-                timeout_seconds=max(0.05, cleanup_deadline - time.monotonic()),
-            )
-        elif any(reader.is_alive() for reader in readers):
-            import signal
-
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except (OSError, ProcessLookupError):
-                pass
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                try:
-                    stream.close()
-                except OSError:
-                    pass
-        for reader in readers:
-            remaining = cleanup_deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            reader.join(timeout=remaining)
-        if process.poll() is None:
-            remaining = cleanup_deadline - time.monotonic()
-            if remaining > 0:
-                try:
-                    process.wait(timeout=remaining)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-
-    if process.returncode != 0:
-        stderr = captures[1].decode("utf-8", errors="backslashreplace")
-        raise RuntimeWorkspaceObservationError(
-            "git_failed",
-            f"runtime Git observation command failed with exit {process.returncode}: {stderr}",
-        )
-    return bytes(captures[0])
-
-
-def _parse_runtime_git_head(raw: bytes) -> str:
-    if raw.endswith(b"\r\n"):
-        token = raw[:-2]
-    elif raw.endswith(b"\n"):
-        token = raw[:-1]
-    else:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git HEAD output is missing its line terminator"
-        )
-    if not token or b"\r" in token or b"\n" in token:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git HEAD output contains extra lines"
-        )
-    try:
-        head = token.decode("ascii")
-    except UnicodeDecodeError as exc:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git HEAD output is not ASCII"
-        ) from exc
-    if _FULL_GIT_OBJECT_ID_RE.fullmatch(head) is None or head.lower() != head:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git HEAD is not a full lowercase object id"
-        )
-    return head
-
-
-def _parse_runtime_status_path(raw_path: bytes, *, label: str) -> str:
-    if not raw_path:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} has an empty path"
-        )
-    try:
-        path = raw_path.decode("utf-8", errors="strict")
-    except UnicodeDecodeError as exc:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} path is not strict UTF-8"
-        ) from exc
-    if path.encode("utf-8") != raw_path:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} path does not round-trip to observed bytes"
-        )
-    try:
-        return continuation_transaction._require_workspace_path(path, label=label)
-    except continuation_transaction.ContinuationCanonicalJsonError as exc:
-        raise RuntimeWorkspaceObservationError("git_output_invalid", str(exc)) from exc
-
-
-def _parse_runtime_status_mode(raw: bytes, *, label: str) -> str:
-    try:
-        mode = raw.decode("ascii")
-    except UnicodeDecodeError as exc:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} mode is not ASCII"
-        ) from exc
-    if mode == "160000":
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid",
-            "Protocol v2 runtime workspace observation rejects Git gitlinks",
-        )
-    if mode not in {"000000", "100644", "100755", "120000"}:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} mode is unsupported"
-        )
-    return mode
-
-
-def _parse_runtime_status_oid(raw: bytes, *, oid_length: int, label: str) -> str:
-    try:
-        oid = raw.decode("ascii")
-    except UnicodeDecodeError as exc:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} oid is not ASCII"
-        ) from exc
-    if (
-        len(oid) != oid_length
-        or _FULL_GIT_OBJECT_ID_RE.fullmatch(oid) is None
-        or oid.lower() != oid
-    ):
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} oid does not match the repository object format"
-        )
-    return oid
-
-
-def _validate_runtime_status_mode_oid_pairs(
-    modes: tuple[str, ...],
-    oids: tuple[str, ...],
-    *,
-    label: str,
-) -> None:
-    """Reject impossible porcelain-v2 tree/index stage mode/OID pairs.
-
-    Git uses an all-zero object id for an absent tree/index stage.  Accepting a
-    zero mode paired with a non-zero object id (or the inverse) would turn
-    internally contradictory status metadata into candidate evidence.  The
-    working-tree mode has no corresponding object id and is intentionally not
-    checked here.
-    """
-
-    if len(modes) < len(oids):
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", f"{label} has incomplete mode/OID metadata"
-        )
-    for slot, (mode, oid) in enumerate(zip(modes, oids, strict=True)):
-        oid_is_zero = not oid.strip("0")
-        mode_is_zero = mode == "000000"
-        if mode_is_zero != oid_is_zero:
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid",
-                f"{label} mode/OID slot {slot} is internally inconsistent",
-            )
-
-
-def parse_runtime_git_status_candidates(
-    raw: bytes,
-    *,
-    head: str,
-) -> tuple[RuntimeGitStatusCandidate, ...]:
-    """Parse the expected ``git status --porcelain=v2 -z`` candidate subset.
-
-    The sampler deliberately invokes Git with ``--no-renames`` and does not
-    request ignored files.  Consequently rename/copy (``2``), ignored
-    (``!``), headers, submodule state, and unknown record types fail closed
-    rather than being silently discarded.  Parsed records still contain no
-    file-content witness and are not a complete Protocol-v2 workspace proof.
-    """
-
-    if not isinstance(raw, bytes):
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git status observation must be bytes"
-        )
-    if not isinstance(head, str) or _FULL_GIT_OBJECT_ID_RE.fullmatch(head) is None or head.lower() != head:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git HEAD must be full lowercase hex"
-        )
-    if raw and not raw.endswith(b"\x00"):
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git status observation is truncated"
-        )
-
-    oid_length = len(head)
-    records = raw[:-1].split(b"\x00") if raw else []
-    parsed: list[RuntimeGitStatusCandidate] = []
-    seen_roles: set[tuple[str, str]] = set()
-    candidates_by_path: dict[str, list[RuntimeGitStatusCandidate]] = {}
-    alias_spellings: dict[str, str] = {}
-
-    for index, record in enumerate(records):
-        if not record:
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid", "runtime Git status contains an empty record"
-            )
-        label = f"runtime Git status record {index}"
-        kind: str
-        xy: str | None
-        submodule: str | None
-        modes: tuple[str, ...]
-        oids: tuple[str, ...]
-
-        if record.startswith(b"1 "):
-            parts = record.split(b" ", 8)
-            if len(parts) != 9 or parts[0] != b"1":
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} tracked metadata is malformed"
-                )
-            try:
-                xy = parts[1].decode("ascii")
-                submodule = parts[2].decode("ascii")
-            except UnicodeDecodeError as exc:
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} tracked metadata is not ASCII"
-                ) from exc
-            if (
-                len(xy) != 2
-                or any(char not in ".MADT" for char in xy)
-                or xy in {"..", "AA", "DD"}
-            ):
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} tracked XY status is unsupported"
-                )
-            if submodule != "N...":
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} contains unsupported submodule state"
-                )
-            modes = tuple(
-                _parse_runtime_status_mode(value, label=label) for value in parts[3:6]
-            )
-            oids = tuple(
-                _parse_runtime_status_oid(value, oid_length=oid_length, label=label)
-                for value in parts[6:8]
-            )
-            _validate_runtime_status_mode_oid_pairs(modes[:2], oids, label=label)
-            raw_path = parts[8]
-            kind = "tracked"
-        elif record.startswith(b"u "):
-            parts = record.split(b" ", 10)
-            if len(parts) != 11 or parts[0] != b"u":
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} unmerged metadata is malformed"
-                )
-            try:
-                xy = parts[1].decode("ascii")
-                submodule = parts[2].decode("ascii")
-            except UnicodeDecodeError as exc:
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} unmerged metadata is not ASCII"
-                ) from exc
-            if xy not in {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}:
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} unmerged XY status is unsupported"
-                )
-            if submodule != "N...":
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", f"{label} contains unsupported submodule state"
-                )
-            modes = tuple(
-                _parse_runtime_status_mode(value, label=label) for value in parts[3:7]
-            )
-            oids = tuple(
-                _parse_runtime_status_oid(value, oid_length=oid_length, label=label)
-                for value in parts[7:10]
-            )
-            _validate_runtime_status_mode_oid_pairs(modes[:3], oids, label=label)
-            raw_path = parts[10]
-            kind = "unmerged"
-        elif record.startswith(b"? "):
-            kind = "untracked"
-            xy = None
-            submodule = None
-            modes = ()
-            oids = ()
-            raw_path = record[2:]
-        elif record.startswith(b"2 "):
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid",
-                f"{label} unexpectedly contains rename/copy output despite --no-renames",
-            )
-        elif record.startswith(b"! "):
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid", f"{label} unexpectedly contains an ignored-file record"
-            )
-        else:
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid", f"{label} has an unsupported porcelain-v2 record type"
-            )
-
-        path = _parse_runtime_status_path(raw_path, label=label)
-        alias = path.casefold()
-        prior = alias_spellings.get(alias)
-        if prior is not None and prior != path:
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid",
-                f"runtime Git status contains a Windows case-fold alias: {prior!r} / {path!r}",
-            )
-        role_key = (path, kind)
-        if role_key in seen_roles:
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid", "runtime Git status contains a duplicate logical role"
-            )
-        candidate = RuntimeGitStatusCandidate(
-            kind=kind,
-            path=path,
-            raw_path=raw_path,
-            xy=xy,
-            submodule=submodule,
-            modes=modes,
-            oids=oids,
-        )
-        same_path = candidates_by_path.get(path, [])
-        if same_path:
-            if len(same_path) != 1:
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", "runtime Git status contains an ambiguous logical path"
-                )
-            prior_candidate = same_path[0]
-            pair = {prior_candidate.kind, candidate.kind}
-            tracked = (
-                candidate
-                if candidate.kind == "tracked"
-                else prior_candidate
-                if prior_candidate.kind == "tracked"
-                else None
-            )
-            if pair != {"tracked", "untracked"} or tracked is None or tracked.xy != "D.":
-                raise RuntimeWorkspaceObservationError(
-                    "git_output_invalid", "runtime Git status contains an ambiguous logical path"
-                )
-        alias_spellings[alias] = path
-        seen_roles.add(role_key)
-        candidates_by_path.setdefault(path, []).append(candidate)
-        parsed.append(candidate)
-
-    parsed.sort(key=lambda candidate: (candidate.raw_path, candidate.kind))
-    return tuple(parsed)
-
-
-def _validate_runtime_git_index_flags(
-    raw: bytes,
-    index_stage: tuple[continuation_transaction.RuntimeGitIndexStageEntry, ...],
-) -> None:
-    """Fail closed on hidden index flags and incomplete tracked-path coverage.
-
-    ``ls-files --stage`` does not expose assume-unchanged / skip-worktree.
-    Their ``ls-files -v`` tags can hide changed tracked bytes from porcelain
-    status, so only the ordinary uppercase H tag is accepted.  Compare the
-    complete path multiset with the stage-index entries, not merely a subset.
-    """
-
-    if raw and not raw.endswith(b"\x00"):
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git index flags output is truncated"
-        )
-    observed_paths: list[str] = []
-    for record in raw[:-1].split(b"\x00") if raw else []:
-        if len(record) < 3 or record[1:2] != b" ":
-            raise RuntimeWorkspaceObservationError(
-                "git_output_invalid", "runtime Git index flags record is malformed"
-            )
-        path = _parse_runtime_status_path(record[2:], label="runtime Git index flags")
-        if record[:1] != b"H":
-            raise RuntimeWorkspaceObservationError(
-                "git_index_flags_unsafe",
-                f"runtime Git index flags hide or alter tracked worktree observation: {path}",
-            )
-        observed_paths.append(path)
-    if sorted(observed_paths) != sorted(entry.path for entry in index_stage):
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", "runtime Git index flags do not cover exactly the staged index paths"
-        )
+    return _run_runtime_git_bytes_impl(
+        root,
+        args,
+        deadline=deadline,
+        os_module=os,
+        monotonic=time.monotonic,
+        subprocess_module=subprocess,
+        queue_module=queue,
+        threading_module=threading,
+        runtime_git_environment=_runtime_git_environment,
+        create_windows_job=_create_runtime_git_windows_job,
+        assign_and_resume_windows_job=_assign_and_resume_runtime_git_windows_job,
+        terminate_and_close_windows_job=_terminate_and_close_runtime_git_windows_job,
+        terminate_process_tree=continuation_execution.terminate_process_tree,
+        windows_create_suspended=_WINDOWS_CREATE_SUSPENDED,
+        max_output_bytes=RUNTIME_GIT_OBSERVATION_MAX_OUTPUT_BYTES,
+        cleanup_timeout_seconds=RUNTIME_GIT_OBSERVATION_CLEANUP_TIMEOUT_SECONDS,
+    )
 
 
 def sample_stable_git_head_index(root: Path) -> StableGitHeadIndexObservation:
-    """Observe a bounded H1/I1/V1/S1 -> H2/tree/I2/V2/S2 -> H3 Git window.
+    """Observe one stable Git HEAD/index/status window via current facade seams."""
 
-    Equality of repeated reads rejects observable HEAD, index, index-flag,
-    and status drift during this window.  It does not exclude A -> B -> A ABA
-    changes between reads, nor same-status exact-content changes.  The fixed
-    HEAD tree is also checked so a staged deletion cannot hide a
-    Protocol-v2-forbidden gitlink.  ``raw_status`` remains an exact
-    porcelain-v2 NUL-framed candidate enumeration only; this helper does not
-    prove content witnesses, rename/copy semantics, symlink/stat-only state,
-    or concurrent-writer exclusion.
-    """
-
-    root = Path(root).resolve(strict=True)
-    if not root.is_dir():
-        raise RuntimeWorkspaceObservationError(
-            "repository_invalid", "runtime Git observation root is not a directory"
-        )
-    deadline = time.monotonic() + RUNTIME_GIT_OBSERVATION_TIMEOUT_SECONDS
-    prefix = _run_runtime_git_bytes(
+    return _sample_stable_git_head_index_impl(
         root,
-        ("rev-parse", "--show-prefix"),
-        deadline=deadline,
-    )
-    if prefix not in {b"\n", b"\r\n"}:
-        raise RuntimeWorkspaceObservationError(
-            "repository_not_toplevel",
-            "runtime Git observation must start at the worktree top-level",
-        )
-
-    def read_head() -> str:
-        return _parse_runtime_git_head(
-            _run_runtime_git_bytes(
-                root,
-                ("rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"),
-                deadline=deadline,
-            )
-        )
-
-    def read_index() -> bytes:
-        return _run_runtime_git_bytes(
-            root,
-            ("ls-files", "--stage", "--full-name", "-z", "--"),
-            deadline=deadline,
-        )
-
-    def read_flags() -> bytes:
-        return _run_runtime_git_bytes(
-            root,
-            ("ls-files", "-v", "-z", "--full-name", "--"),
-            deadline=deadline,
-        )
-
-    def read_status() -> bytes:
-        return _run_runtime_git_bytes(
-            root,
-            (
-                "status",
-                "--porcelain=v2",
-                "-z",
-                "--untracked-files=all",
-                "--ignore-submodules=none",
-                "--no-renames",
-            ),
-            deadline=deadline,
-        )
-
-    head1 = read_head()
-    index1 = read_index()
-    flags1 = read_flags()
-    status1 = read_status()
-    head2 = read_head()
-    head_tree = _run_runtime_git_bytes(
-        root,
-        ("ls-tree", "-r", "-z", "--full-tree", head1, "--"),
-        deadline=deadline,
-    )
-    index2 = read_index()
-    flags2 = read_flags()
-    status2 = read_status()
-    head3 = read_head()
-    if (
-        head1 != head2
-        or head1 != head3
-        or index1 != index2
-        or flags1 != flags2
-        or status1 != status2
-    ):
-        raise RuntimeWorkspaceObservationError(
-            "changed_during_sample", "runtime Git HEAD/index/flags/status changed during observation"
-        )
-    try:
-        index_stage = continuation_transaction.parse_runtime_git_index_stage(
-            index1, head=head1
-        )
-        continuation_transaction.validate_runtime_git_head_tree(head_tree, head=head1)
-    except continuation_transaction.ContinuationCanonicalJsonError as exc:
-        raise RuntimeWorkspaceObservationError(
-            "git_output_invalid", str(exc)
-        ) from exc
-    _validate_runtime_git_index_flags(flags1, index_stage)
-    status_candidates = parse_runtime_git_status_candidates(status1, head=head1)
-    return StableGitHeadIndexObservation(
-        head=head1,
-        index_stage=index_stage,
-        status_candidates=status_candidates,
-        raw_index=index1,
-        raw_flags=flags1,
-        raw_status=status1,
+        run_runtime_git_bytes=_run_runtime_git_bytes,
+        monotonic=time.monotonic,
+        timeout_seconds=RUNTIME_GIT_OBSERVATION_TIMEOUT_SECONDS,
     )
 
 
@@ -1346,233 +745,22 @@ def _build_current_runtime_workspace_components(
     deadline: float,
     budget: _RuntimeWorkspaceContentBudget,
 ) -> tuple[dict[str, Any], dict[tuple[str, int, str], bytes]]:
-    """Build typed exact-content evidence from the current stable Git view."""
+    """Build current workspace components through current façade seams."""
 
-    _require_runtime_workspace_deadline(deadline)
-    candidates = observation.status_candidates
-    if any(candidate.kind == "unmerged" for candidate in candidates):
-        raise RuntimeWorkspaceObservationError(
-            "workspace_status_unsupported", "runtime workspace contains an unmerged path"
-        )
-
-    stage_zero = {entry.path: entry for entry in observation.index_stage if entry.stage == 0}
-    node_cache: dict[str, tuple[str, bytes | None, str | None]] = {}
-
-    def read_node(path: str) -> tuple[str, bytes | None, str | None]:
-        cached = node_cache.get(path)
-        if cached is None:
-            cached = _runtime_workspace_node(root, path, deadline=deadline, budget=budget)
-            node_cache[path] = cached
-        return cached
-
-    tracked_records: list[dict[str, Any]] = []
-    stat_only_paths: set[str] = set()
-    tracked_candidates = sorted(
-        (candidate for candidate in candidates if candidate.kind == "tracked"),
-        key=lambda candidate: candidate.path.encode("utf-8"),
+    return _build_current_runtime_workspace_components_impl(
+        root,
+        observation,
+        sampled_at=sampled_at,
+        deadline=deadline,
+        budget=budget,
+        require_runtime_workspace_deadline=_require_runtime_workspace_deadline,
+        runtime_workspace_node=_runtime_workspace_node,
+        runtime_staged_blob=_runtime_staged_blob,
+        workspace_content_digest_fn=continuation_transaction.workspace_content_digest,
+        validate_workspace_components_fn=(
+            continuation_transaction.validate_workspace_components
+        ),
     )
-    for candidate in tracked_candidates:
-        _require_runtime_workspace_deadline(deadline)
-        path = candidate.path
-        if candidate.xy is None or len(candidate.modes) != 3 or len(candidate.oids) != 2:
-            raise RuntimeWorkspaceObservationError(
-                "workspace_status_unsupported",
-                f"runtime tracked path lacks ordinary status metadata: {path}",
-            )
-        head_mode, index_mode, worktree_mode = candidate.modes
-        head_oid, index_oid = candidate.oids
-        staged_bytes: bytes | None = None
-        if index_mode != "000000":
-            indexed = stage_zero.get(path)
-            if indexed is None or indexed.mode != index_mode or indexed.oid != index_oid:
-                raise RuntimeWorkspaceObservationError(
-                    "workspace_binding_mismatch",
-                    f"runtime index entry disagrees with status metadata: {path}",
-                )
-            staged_bytes = _runtime_staged_blob(
-                root,
-                index_oid,
-                deadline=deadline,
-                budget=budget,
-            )
-
-        unstaged_bytes: bytes | None = None
-        if worktree_mode != "000000":
-            node_kind, node_bytes, _ = read_node(path)
-            expected_kind = "symlink" if worktree_mode == "120000" else "file"
-            if node_kind != expected_kind or node_bytes is None:
-                raise RuntimeWorkspaceObservationError(
-                    "workspace_binding_mismatch",
-                    f"runtime worktree node type does not match Git status: {path}",
-                )
-            unstaged_bytes = node_bytes
-
-        if (
-            head_mode != index_mode
-            and head_mode in {"100644", "100755"}
-            and index_mode in {"100644", "100755"}
-            and head_oid == index_oid
-        ) or (
-            index_mode != worktree_mode
-            and index_mode in {"100644", "100755"}
-            and worktree_mode in {"100644", "100755"}
-            and staged_bytes is not None
-            and staged_bytes == unstaged_bytes
-        ):
-            stat_only_paths.add(path)
-
-        tracked_records.append(
-            {
-                "path": path,
-                "staged_bytes": staged_bytes,
-                "unstaged_bytes": unstaged_bytes,
-            }
-        )
-
-    untracked_records: list[dict[str, Any]] = []
-    untracked_candidates = sorted(
-        (candidate for candidate in candidates if candidate.kind == "untracked"),
-        key=lambda candidate: candidate.path.encode("utf-8"),
-    )
-    for candidate in untracked_candidates:
-        _require_runtime_workspace_deadline(deadline)
-        node_kind, node_bytes, target = read_node(candidate.path)
-        if node_kind == "file":
-            if node_bytes is None or target is not None:
-                raise RuntimeWorkspaceObservationError(
-                    "workspace_binding_mismatch",
-                    f"runtime untracked file evidence is invalid: {candidate.path}",
-                )
-        elif node_kind == "symlink":
-            if node_bytes is None or target is None:
-                raise RuntimeWorkspaceObservationError(
-                    "workspace_binding_mismatch",
-                    f"runtime untracked symlink evidence is invalid: {candidate.path}",
-                )
-        else:
-            raise RuntimeWorkspaceObservationError(
-                "workspace_path_unsupported",
-                f"runtime untracked node type is unsupported: {candidate.path}",
-            )
-        untracked_records.append(
-            {
-                "path": candidate.path,
-                "kind": node_kind,
-                "content": node_bytes,
-                "target": target,
-            }
-        )
-
-    tracked_by_path = {candidate.path: candidate for candidate in tracked_candidates}
-    possible_symlinks = {
-        entry.path for entry in observation.index_stage if entry.stage == 0 and entry.mode == "120000"
-    }
-    possible_symlinks.update(
-        candidate.path
-        for candidate in tracked_candidates
-        if len(candidate.modes) == 3 and candidate.modes[2] == "120000"
-    )
-    current_symlinks: dict[str, str] = {}
-    for path in sorted(possible_symlinks, key=lambda value: value.encode("utf-8")):
-        _require_runtime_workspace_deadline(deadline)
-        candidate = tracked_by_path.get(path)
-        if candidate is not None and len(candidate.modes) == 3 and candidate.modes[2] != "120000":
-            continue
-        try:
-            node_kind, _, target = read_node(path)
-        except RuntimeWorkspaceObservationError:
-            if candidate is not None and len(candidate.modes) == 3 and candidate.modes[2] == "000000":
-                continue
-            raise
-        if node_kind != "symlink" or target is None:
-            raise RuntimeWorkspaceObservationError(
-                "workspace_binding_mismatch",
-                f"runtime tracked symlink is not a symlink: {path}",
-            )
-        current_symlinks[path] = target
-
-    tracked_dirty: list[dict[str, Any]] = []
-    untracked: list[dict[str, Any]] = []
-    witnesses: dict[tuple[str, int, str], bytes] = {}
-    for index, record in enumerate(tracked_records):
-        staged_bytes = record["staged_bytes"]
-        unstaged_bytes = record["unstaged_bytes"]
-        tracked_dirty.append(
-            {
-                "path": record["path"],
-                "staged_state": "present" if staged_bytes is not None else "absent",
-                "staged_digest": (
-                    continuation_transaction.workspace_content_digest(staged_bytes)
-                    if staged_bytes is not None
-                    else None
-                ),
-                "unstaged_state": "present" if unstaged_bytes is not None else "absent",
-                "unstaged_digest": (
-                    continuation_transaction.workspace_content_digest(unstaged_bytes)
-                    if unstaged_bytes is not None
-                    else None
-                ),
-            }
-        )
-        if staged_bytes is not None:
-            witnesses[("tracked_dirty", index, "staged_digest")] = staged_bytes
-        if unstaged_bytes is not None:
-            witnesses[("tracked_dirty", index, "unstaged_digest")] = unstaged_bytes
-
-    for index, record in enumerate(untracked_records):
-        content = record["content"]
-        kind = record["kind"]
-        untracked.append(
-            {
-                "path": record["path"],
-                "kind": kind,
-                "content_digest": (
-                    continuation_transaction.workspace_content_digest(content)
-                    if kind == "file" and content is not None
-                    else None
-                ),
-                "symlink_target": record["target"] if kind == "symlink" else None,
-            }
-        )
-        if kind == "file":
-            assert isinstance(content, bytes)
-            witnesses[("untracked", index, "content_digest")] = content
-
-    components = {
-        "schema_version": "acf.continuation.workspace-components.v1",
-        "snapshot_version": 1,
-        "head": observation.head,
-        "index_stage": [
-            {"path": entry.path, "mode": entry.mode, "oid": entry.oid, "stage": entry.stage}
-            for entry in observation.index_stage
-        ],
-        "tracked_dirty": tracked_dirty,
-        "untracked": untracked,
-        "rename_copy": [],
-        "symlink": [
-            {"path": path, "target": current_symlinks[path]}
-            for path in sorted(current_symlinks, key=lambda value: value.encode("utf-8"))
-        ],
-        "stat_only": [
-            {"path": path}
-            for path in sorted(stat_only_paths, key=lambda value: value.encode("utf-8"))
-        ],
-        "submodule": [],
-        "sampled_at": sampled_at,
-    }
-    try:
-        validated = continuation_transaction.validate_workspace_components(
-            components,
-            content_witnesses=witnesses,
-        )
-    except continuation_transaction.ContinuationCanonicalJsonError as exc:
-        raise RuntimeWorkspaceObservationError(
-            "workspace_binding_mismatch",
-            str(exc),
-        ) from exc
-    _require_runtime_workspace_deadline(deadline)
-    return validated, witnesses
-
 
 def sample_current_runtime_workspace_evidence(
     root: Path,
@@ -2640,7 +1828,50 @@ def continuation_reconcile_command(args: argparse.Namespace) -> int:
     return core._guarded(args, "continuation reconcile", operation)
 
 
+def _query_record(runtime_root: Path, locator: str, validator) -> dict[str, Any] | None:
+    """Read one exact safe locator, with no lock, scan, mkdir or repair."""
+    transaction = continuation_transaction
+    path = transaction._resolve_runtime_locator(runtime_root, locator)
+    try:
+        with path.open("rb") as stream:
+            content = stream.read(64 * 1024 + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise transaction.ContinuationLookupIncomplete("query evidence is unreadable", path=path) from exc
+    if len(content) > 64 * 1024:
+        raise transaction.ContinuationLookupIncomplete("query evidence exceeds the read budget", path=path)
+    record, _ = transaction._decode_canonical_record(path, content)
+    return validator(record)
+
+
+def continuation_operation_query_command(args: argparse.Namespace) -> int:
+    """Compatibility adapter preserving the recovery-module query seam."""
+
+    return _continuation_operation_query_command_impl(
+        args,
+        continuation_factory=_continuation,
+        query_record=_query_record,
+        lock_timeout_seconds=INITIAL_GUARD_RECOVERY_LOCK_TIMEOUT_SECONDS,
+    )
+
+
 def register_recovery_parsers(subparsers, add_json_argument) -> None:
+    operation = subparsers.add_parser("operation", help="read-only exact durable operation queries")
+    queries = operation.add_subparsers(dest="operation_query", required=True)
+    for name in ("find", "status", "diagnose"):
+        query = queries.add_parser(name, help=f"read-only {name} by exactly one operation or request identity")
+        query.add_argument("path", nargs="?", type=Path)
+        query.add_argument("--task-id", default=None)
+        # Validate at the command boundary so none/both produce formal JSON.
+        query.add_argument("--operation-id", default=None)
+        query.add_argument("--request-id", default=None)
+        add_json_argument(query)
+        query.set_defaults(
+            func=continuation_operation_query_command,
+            suppress_usage_log=True,
+        )
+
     reconcile = subparsers.add_parser(
         "reconcile",
         help="classify an interrupted round, including bounded dirty ownership, and optionally record an auditable recovery decision",
@@ -2730,6 +1961,7 @@ __all__ = [
     "StableGitHeadIndexObservation",
     "collect_locked_initial_guard_durable_proofs",
     "continuation_reconcile_command",
+    "continuation_operation_query_command",
     "locked_initial_guard_recovery_context",
     "prepare_runtime_transaction_guard",
     "publish_runtime_prepared_workspace_binding",

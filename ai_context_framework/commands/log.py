@@ -106,6 +106,8 @@ def command_label(args: argparse.Namespace) -> str:
 
 
 def usage_loggable(args: argparse.Namespace) -> bool:
+    if bool(getattr(args, "suppress_usage_log", False)):
+        return False
     if getattr(args, "command", None) == "upgrade" and bool(getattr(args, "plan", False)):
         return False
     return getattr(args, "command", None) != "log"
