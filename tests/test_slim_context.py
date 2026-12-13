@@ -16,7 +16,7 @@ class SlimContextTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.base = Path(tmp.name)
+        self.base = Path(tmp.name).resolve()
         home = os.environ.get("ACF_HOME")
         if home is None:
             self.addCleanup(os.environ.pop, "ACF_HOME", None)

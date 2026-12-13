@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from ai_context_framework.json_contract import emit_write_result, json_enabled, print_json, set_result_payload
@@ -24,7 +25,11 @@ def topic_command(args: argparse.Namespace) -> int:
     if json_enabled(args):
         print_json(payload)
     else:
-        print(content.strip())
+        try:
+            print(content.strip())
+        except UnicodeEncodeError:
+            # Redirected Windows stdout may use a code page without Chinese.
+            sys.stdout.buffer.write((content.strip() + "\n").encode("utf-8"))
     return 0
 
 

@@ -8171,7 +8171,11 @@ This records a reusable write-safety pattern instead of a current task fact.
             self.assertTrue((target / "AGENTS.md").exists(), init.stdout)
             exported = target / "reference" / "System_Manual.md"
             self.assertFalse(exported.exists())
-            subprocess.run([str(acf_exe), "help", "task"], cwd=workspace, check=True, capture_output=True)
+            help_result = subprocess.run(
+                [str(acf_exe), "help", "task"], cwd=workspace, check=True, capture_output=True,
+                env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+            )
+            self.assertIn("### 任务", help_result.stdout.decode("utf-8"))
             subprocess.run([str(acf_exe), "manual", "export", str(exported)], cwd=workspace, check=True, capture_output=True)
             self.assertEqual(exported.read_bytes(), (acf.TEMPLATE_DIR / "reference/System_Manual.md").read_bytes())
 
