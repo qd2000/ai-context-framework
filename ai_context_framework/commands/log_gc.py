@@ -4,7 +4,7 @@ The command only removes runtime namespaces under ``ACF_HOME/projects`` that are
 provably unreachable and carry no durable state:
 
 - the recorded project root no longer exists;
-- the namespace looks like a synthetic / smoke / temp namespace;
+- synthetic origins are the default; verified log-only orphans require opt-in;
 - there is no ``continuation/`` state and no other non-log state;
 - the newest recorded event (or the directory mtime) is older than the
   retention window.
@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
-import shutil
+from ai_context_framework.commands.gc_namespace import inspect_namespace, missing_root_blockers, linked
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -48,12 +48,6 @@ REAL_CONTEXT_CLASSIFICATIONS = {
     "template_context",
     "archive_or_temp_context",
 }
-
-
-def _aware(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
 def _latest_event_at(events: list[dict[str, object]]) -> str | None:
@@ -86,17 +80,40 @@ def _non_log_state_entries(directory: Path) -> list[str]:
     ]
 
 
-def evaluate_namespace(
+def evaluate_namespace(directory: Path, *, retention_days: int, now: datetime,
+                       include_log_only_orphans: bool = False, locked: bool = False) -> dict[str, object]:
+    try:
+        return _evaluate(directory, retention_days=retention_days, now=now,
+                         extended=include_log_only_orphans, locked=locked)
+    except (OSError, ValueError, RuntimeError, OverflowError, RecursionError):
+        return {"project_id": directory.name, "path": str(directory), "eligible": False,
+                "blockers": ["inspection_failed"], "reasons": []}
+
+
+def _evaluate(
     directory: Path,
     *,
     retention_days: int,
     now: datetime,
+    extended: bool,
+    locked: bool,
 ) -> dict[str, object]:
     """Return the GC verdict for one ACF_HOME project namespace."""
     project_id = directory.name
     log_path = directory / LOG_ENTRY_NAME / "usage.jsonl"
-    events, _bad_lines = read_jsonl_events(log_path)
-    context_match = event_context_match(events)
+    _, _, blockers = inspect_namespace(directory, extended, locked=locked)
+    if "linked_namespace" in blockers or "linked_entry" in blockers or "unknown_log_entry" in blockers:
+        return {"project_id": project_id, "path": str(directory), "eligible": False,
+                "blockers": blockers, "reasons": []}
+    events, bad_lines = read_jsonl_events(log_path)
+    if bad_lines:
+        blockers.append("invalid_log")
+    roots = {str(e["project_root"]) for e in events if e.get("project_root")}
+    if extended or roots:
+        blockers.extend(missing_root_blockers(roots))
+    if extended and any(not parse_usage_timestamp(e.get("timestamp")) for e in events):
+        blockers.append("unknown_event_age")
+    context_match = None if "anchor_unavailable" in blockers else event_context_match(events)
     classification = str(context_match.get("classification")) if context_match else None
     resolved_root = context_match.get("resolved_project_root") if context_match else None
     resolved_value = str(resolved_root) if resolved_root else None
@@ -107,22 +124,18 @@ def evaluate_namespace(
     continuation_entries = _continuation_entries(directory)
     non_log_entries = _non_log_state_entries(directory)
 
-    blockers: list[str] = []
-    if resolved_exists:
-        blockers.append("resolvable_real_project_root")
-    if recorded_root and not synthetic:
-        blockers.append("not_test_like_namespace")
-    if not recorded_root and not synthetic:
-        blockers.append("unknown_namespace_origin")
+    if extended and "observer" in non_log_entries and "unverified_observer" not in blockers:
+        non_log_entries.remove("observer")
+    if not extended and not synthetic:
+        blockers.append("not_test_like_namespace" if recorded_root else "unknown_namespace_origin")
     if classification in REAL_CONTEXT_CLASSIFICATIONS:
         blockers.append("recorded_context_still_classified")
-    if continuation_entries:
-        blockers.append("has_continuation_state")
     if non_log_entries:
         blockers.append("has_non_log_state")
 
     last_event_at = _latest_event_at(events)
-    parsed_event_at = _aware(parse_usage_timestamp(last_event_at)) if last_event_at else None
+    timestamps = [parse_usage_timestamp(e.get("timestamp")) for e in events]
+    parsed_event_at = max((t for t in timestamps if t), default=None)
     try:
         fallback_at = datetime.fromtimestamp(directory.stat().st_mtime, tz=timezone.utc)
     except OSError:
@@ -133,13 +146,15 @@ def evaluate_namespace(
         blockers.append("within_retention_window")
 
     reasons: list[str] = []
-    if not resolved_exists:
+    if not resolved_exists and not blockers:
         reasons.append("missing_project_root")
+    if extended and not synthetic and not blockers:
+        reasons.append("log_only_orphan")
     if synthetic:
         reasons.append("test_like_namespace")
-    if not continuation_entries:
+    if "has_continuation_state" not in blockers:
         reasons.append("no_continuation_state")
-    if not non_log_entries:
+    if not non_log_entries and not blockers:
         reasons.append("log_only_state")
     if expired:
         reasons.append("expired_retention")
@@ -157,7 +172,7 @@ def evaluate_namespace(
         "continuation_entries": continuation_entries,
         "non_log_state_entries": non_log_entries,
         "reasons": reasons,
-        "blockers": blockers,
+        "blockers": sorted(set(blockers)),
         "eligible": not blockers,
     }
 
@@ -167,13 +182,15 @@ def collect_gc_plan(
     log_root: Path | None,
     retention_days: int,
     now: datetime,
+    include_log_only_orphans: bool = False,
 ) -> dict[str, object]:
     projects_root = projects_root_from_log_root(log_root)
     candidates: list[dict[str, object]] = []
     kept: list[dict[str, object]] = []
     if projects_root.is_dir():
         for directory in sorted(path for path in projects_root.iterdir() if path.is_dir()):
-            row = evaluate_namespace(directory, retention_days=retention_days, now=now)
+            row = evaluate_namespace(directory, retention_days=retention_days, now=now,
+                                     include_log_only_orphans=include_log_only_orphans)
             if row["eligible"]:
                 candidates.append(row)
             else:
@@ -197,6 +214,33 @@ def write_gc_receipt(projects_root: Path, payload: dict[str, object]) -> Path:
     return receipt_path
 
 
+def remove_candidate(directory: Path, retention_days: int, now: datetime, extended: bool) -> None:
+    # Serialize with usage writers only. Never acquire, move or delete a
+    # continuation or closeout lock. New unrecognized children prevent rmdir.
+    if linked(directory) or linked(directory.parent):
+        raise SystemExit(f"GC refused linked namespace: {directory}")
+    lock = directory / USAGE_LOCK_FILE_NAME
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        raise SystemExit(f"GC refused locked namespace: {directory}") from None
+    try:
+        row = evaluate_namespace(directory, retention_days=retention_days, now=now,
+                                 include_log_only_orphans=extended, locked=True)
+        files, folders, blockers = inspect_namespace(directory, extended, locked=True)
+        if not row["eligible"] or blockers:
+            raise SystemExit(f"GC eligibility changed: {directory}: {row['blockers'] or blockers}")
+        for path in files:
+            if linked(path) or path.resolve() != path.absolute():
+                raise SystemExit(f"GC refused linked file: {path}")
+            path.unlink()
+        for folder in folders:
+            folder.rmdir()
+    finally:
+        lock.unlink()
+    directory.rmdir()
+
+
 def log_gc_command(args: argparse.Namespace) -> int:
     retention_days = max(0, int(getattr(args, "retention_days", DEFAULT_RETENTION_DAYS) or 0))
     apply_changes = bool(getattr(args, "apply", False))
@@ -205,6 +249,7 @@ def log_gc_command(args: argparse.Namespace) -> int:
         log_root=getattr(args, "log_root", None),
         retention_days=retention_days,
         now=now,
+        include_log_only_orphans=args.include_log_only_orphans,
     )
     candidates = plan["candidates"]
     assert isinstance(candidates, list)
@@ -214,7 +259,7 @@ def log_gc_command(args: argparse.Namespace) -> int:
     removed_ids: list[str] = []
     if apply_changes:
         for row in candidates:
-            shutil.rmtree(str(row["path"]))
+            remove_candidate(Path(row["path"]), retention_days, now, args.include_log_only_orphans)
             removed_ids.append(str(row["project_id"]))
 
     projects_root = plan["projects_root"]
@@ -223,6 +268,7 @@ def log_gc_command(args: argparse.Namespace) -> int:
         "command": "log gc",
         "ok": True,
         "schema_version": JSON_SCHEMA_VERSION,
+        "include_log_only_orphans": args.include_log_only_orphans,
         "mode": "apply" if apply_changes else "dry_run",
         "acf_home": str(projects_root.parent),
         "projects_root": str(projects_root),
@@ -266,8 +312,11 @@ def register_gc_parser(subparsers, add_json_argument) -> None:
         default=DEFAULT_RETENTION_DAYS,
         help="only remove namespaces whose newest event is older than this many days",
     )
-    parser.add_argument("--apply", action="store_true", help="actually remove eligible namespaces and write a receipt")
-    parser.add_argument("--dry-run", action="store_true", help="explicitly request the default dry-run mode")
+    parser.add_argument("--include-log-only-orphans", action="store_true",
+                        help="also inspect expired, confirmed missing projects with only recognized logs")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="actually remove eligible namespaces and write a receipt")
+    mode.add_argument("--dry-run", action="store_true", help="explicitly request the default dry-run mode")
     parser.add_argument("--include-kept", action="store_true", help="export all candidates and kept details in JSON")
     add_page_arguments(parser)
     add_json_argument(parser)

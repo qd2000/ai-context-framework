@@ -110,7 +110,7 @@ def read_usage_config(project_root: Path) -> dict[str, object]:
     return data if isinstance(data, dict) else {"enabled": False}
 
 
-def write_usage_config(project_root: Path, enabled: bool) -> None:
+def write_usage_config(project_root: Path, enabled: bool, *, full: bool = False) -> None:
     config_path = usage_config_path(project_root)
     lock_path = acquire_usage_lock(project_root)
     try:
@@ -120,6 +120,7 @@ def write_usage_config(project_root: Path, enabled: bool) -> None:
                 {
                     "schema_version": JSON_SCHEMA_VERSION,
                     "usage_log_enabled": enabled,
+                    "full": full,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -148,42 +149,120 @@ def parse_usage_timestamp(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+ROTATE_BYTES = 2 * 1024 * 1024
+LOG_NAMES = ("usage.jsonl.2", "usage.jsonl.1", "usage.jsonl")
+
+
+def usage_volumes(path: Path) -> list[Path]:
+    """Oldest first, including historical-only inventories."""
+    return [p for name in LOG_NAMES if (p := path.with_name(name)).is_file()]
+
+
+def read_log_volume(path: Path) -> tuple[list[dict[str, object]], int]:
+    events = []
+    bad = 0
+    with path.open("rb") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                record = None
+            if isinstance(record, dict):
+                events.append(record)
+            else:
+                bad += 1
+    return events, bad
+
+
+def read_log_set(path: Path) -> tuple[list[dict[str, object]], int]:
+    events = []
+    bad = 0
+    for volume in usage_volumes(path):
+        records, errors = read_log_volume(volume)
+        events.extend(records)
+        bad += errors
+    return events, bad
+
+
 def read_usage_events(project_root: Path) -> list[dict[str, object]]:
-    log_path = usage_log_path(project_root)
-    if not log_path.exists():
-        return []
-    events: list[dict[str, object]] = []
-    for line in read_text(log_path).splitlines():
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(event, dict):
-            events.append(event)
-    return events
+    return read_log_set(usage_log_path(project_root))[0]
 
 
-def write_usage_events(project_root: Path, events: Sequence[dict[str, object]]) -> None:
-    log_path = usage_log_path(project_root)
-    text = "".join(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n" for event in events)
-    lock_path = acquire_usage_lock(project_root)
+def _rotate(path: Path) -> None:
+    older, previous, current = (path.with_name(name) for name in LOG_NAMES)
+    if previous.exists():
+        previous.replace(older)
+    current.replace(previous)
+    current.touch()
+
+
+def _append(path: Path, event: dict[str, object]) -> None:
+    line = (json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    size = path.stat().st_size if path.exists() else 0
+    if size and size + len(line) > ROTATE_BYTES:
+        _rotate(path)
+        size = 0
+    with path.open("ab") as handle:
+        handle.write(line)
+    if size + len(line) >= ROTATE_BYTES:
+        _rotate(path)
+
+
+def repository_id(root: Path) -> str | None:
+    from ai_context_framework.git_support import git_common_dir, GitCommandError
+
     try:
-        atomic_write_text(log_path, text)
-    finally:
-        release_usage_lock(lock_path)
+        # Ordinary checkouts store the common directory directly. Linked
+        # worktrees and separate gitdirs must be resolved by Git.
+        for parent in (root, *root.parents):
+            marker = parent / ".git"
+            if marker.exists():
+                common = marker if marker.is_dir() and not (marker / "commondir").exists() else git_common_dir(root)
+                name = os.path.normcase(str(common.resolve()))
+                return hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+    except (OSError, GitCommandError):
+        pass
+    return None
 
 
 def append_usage_event(project_root: Path, event: dict[str, object]) -> None:
+    project_root = project_root.resolve()
+    event = {**event, "repo_id": repository_id(project_root)}
+    event.setdefault("project_root", str(project_root))
     log_path = usage_log_path(project_root)
     lock_path = acquire_usage_lock(project_root)
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+        _append(log_path, event)
     finally:
         release_usage_lock(lock_path)
+
+
+def prune_usage_events(root: Path, threshold: datetime | None) -> tuple[int, int]:
+    """Filter each volume in place without racing writers or replaying backups."""
+    removed = kept = 0
+    if not usage_volumes(usage_log_path(root)):
+        return 0, 0
+    lock = acquire_usage_lock(root)
+    try:
+        for path in usage_volumes(usage_log_path(root)):
+            events, bad = read_log_volume(path)
+            if bad and threshold is not None:
+                raise SystemExit(f"cannot safely prune malformed usage log: {path}")
+            retained = [e for e in events if threshold is not None and
+                        (parse_usage_timestamp(e.get("timestamp")) or threshold) >= threshold]
+            removed += len(events) - len(retained)
+            kept += len(retained)
+            if not retained and path.name != LOG_NAMES[-1]:
+                path.unlink()
+            elif bad or len(retained) != len(events):
+                atomic_write_text(path, "".join(json.dumps(e, ensure_ascii=False, sort_keys=True) + "\n"
+                                                for e in retained))
+    finally:
+        release_usage_lock(lock)
+    return removed, kept
 
 
 def usage_log_status_payload(project_root: Path) -> dict[str, object]:
@@ -193,6 +272,7 @@ def usage_log_status_payload(project_root: Path) -> dict[str, object]:
         "command": "log status",
         "ok": True,
         "enabled": usage_log_enabled(project_root),
+        "full": bool(read_usage_config(project_root).get("full")),
         "project_root": str(project_root),
         "config_path": str(usage_config_path(project_root)),
         "log_path": str(usage_log_path(project_root)),

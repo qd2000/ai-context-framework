@@ -473,6 +473,8 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     from ai_context_framework.commands.manual import register_manual_parsers
+    from ai_context_framework.commands.history import register_worklog_parser
+    register_worklog_parser(subparsers, add_json_argument)
     register_manual_parsers(subparsers, add_json_argument)
     status_check_commands.register_status_parser(subparsers, add_json_argument, status_command)
 

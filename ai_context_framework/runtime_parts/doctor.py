@@ -901,6 +901,10 @@ def collect_doctor_findings(root: Path, today: date | None = None) -> list[dict[
     findings.extend(source_findings)
     findings.extend(collect_data_lineage_doctor_findings(root, data_findings))
     findings.extend(collect_attention_hygiene_doctor_findings(root, _today))
+    from ai_context_framework.lifecycle import retention_signals
+    for name, code, reason, action in retention_signals(root):
+        findings.append(doctor_finding(code, "warning", "attention_hygiene", reason, name, [name],
+                                       [{"path": name, "detail": reason}], "draft_only", False, [action]))
     return findings
 
 

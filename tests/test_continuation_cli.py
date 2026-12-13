@@ -298,7 +298,7 @@ class ContinuationCliTests(unittest.TestCase):
             if line.strip()
         ]
         self.assertTrue(any(event.get("command") == "continuation init" for event in events))
-        self.assertTrue(any(event.get("command") == "continuation doctor" for event in events))
+        self.assertFalse(any(event.get("command") == "continuation doctor" for event in events))
 
     def test_list_reports_acf_home_identity_schema_and_timing_contract(self) -> None:
         init = self.init_task()

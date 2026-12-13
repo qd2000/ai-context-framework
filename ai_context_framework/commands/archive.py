@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from ai_context_framework.pagination import add_page_arguments, emit_page
+from ai_context_framework.pagination import emit_page
+from ai_context_framework.commands.history import add_history_arguments, select_history
 
 from ai_context_framework.json_contract import dry_run_enabled, emit_write_result
 from ai_context_framework.markers import (
@@ -127,7 +128,7 @@ def archive_list_command(args: argparse.Namespace, *, deps: ArchiveDependencies)
         "command": "archive list",
         "ok": True,
         "context": str(root),
-        "archives": rows,
+        "archives": select_history(args, root, rows, "archive"),
         "error_code": None,
         "next_actions": [],
     }
@@ -170,7 +171,7 @@ def register_archive_parser(
 
     archive_list_parser = archive_subparsers.add_parser("list", help="list archive index entries")
     archive_list_parser.add_argument("path", nargs="?", type=Path)
-    add_page_arguments(archive_list_parser)
+    add_history_arguments(archive_list_parser)
     add_json_argument(archive_list_parser)
     archive_list_parser.set_defaults(func=list_handler)
 

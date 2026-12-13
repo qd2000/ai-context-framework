@@ -63,7 +63,7 @@ class ContextMatrixTests(unittest.TestCase):
             encoding="utf-8",
         )
         (target / "active" / "Task_Plan.md").write_text(
-            "## 大任务状态\n\nDone\n\n"
+            "## 大任务状态\n\nEmpty\n\n"
             "## 当前焦点\n\n无。\n\n"
             "## 子任务\n\n"
             "| ID | 状态 | 子任务 | 依赖 | 输出物 | 证据 | 下一步 |\n"

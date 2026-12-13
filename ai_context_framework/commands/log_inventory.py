@@ -3,37 +3,19 @@
 from __future__ import annotations
 
 import argparse
-import json
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Iterable
 
 from ai_context_framework.pagination import add_page_arguments, emit_page
 
-from ai_context_framework.observability import acf_home, usage_project_dir
+from ai_context_framework.observability import acf_home, usage_project_dir, usage_volumes, read_log_set as read_jsonl_events
 from ai_context_framework.paths import infer_context_profile, infer_project_root, is_context_root
 
 
 def projects_root_from_log_root(value: Path | None) -> Path:
     root = (value.expanduser().resolve() if value is not None else acf_home())
     return root if root.name == "projects" else root / "projects"
-
-
-def read_jsonl_events(path: Path) -> tuple[list[dict[str, object]], int]:
-    events: list[dict[str, object]] = []
-    bad_lines = 0
-    if not path.exists():
-        return events, bad_lines
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            bad_lines += 1
-            continue
-        if isinstance(event, dict):
-            events.append(event)
-    return events, bad_lines
 
 
 def command_counts(events: Iterable[dict[str, object]]) -> dict[str, int]:
@@ -171,10 +153,13 @@ def collect_log_projects(
     scan_roots: list[Path],
     min_events: int,
     include_unresolved: bool,
+    by_repo: bool = False,
+    repo_id: str | None = None,
 ) -> dict[str, object]:
     projects_root = projects_root_from_log_root(log_root)
     scanned = scan_context_roots(scan_roots)
     rows: list[dict[str, object]] = []
+    groups = {}
     raw_project_count = 0
     raw_event_count = 0
     bad_line_count = 0
@@ -183,7 +168,7 @@ def collect_log_projects(
     if projects_root.exists():
         for directory in sorted(path for path in projects_root.iterdir() if path.is_dir()):
             log_path = directory / "logs" / "usage.jsonl"
-            if not log_path.exists():
+            if not usage_volumes(log_path):
                 continue
             events, bad_lines = read_jsonl_events(log_path)
             raw_project_count += 1
@@ -200,17 +185,45 @@ def collect_log_projects(
             else:
                 classification = "unresolved_log"
             classification_counts[classification] = classification_counts.get(classification, 0) + 1
-            if len(events) < min_events:
-                continue
             if classification in {"unresolved_log", "synthetic_or_test_like", "missing_path"} and not include_unresolved:
                 continue
-            first = events[0].get("timestamp") if events else None
-            latest = events[-1].get("timestamp") if events else None
-            row: dict[str, object] = {
+            partitions = defaultdict(list)
+            for event in events:
+                ident = event.get("repo_id")
+                ident = ident if isinstance(ident, str) and ident else None
+                if not repo_id or repo_id == ident:
+                    partitions[ident].append(event)
+            if by_repo:
+                # No guessed attribution for pre-repo_id and non-Git events.
+                for ident, records in partitions.items():
+                    key = ("repo", ident) if ident else ("project", project_id)
+                    group = groups.setdefault(key, {
+                        "project_id": ident or project_id, "repo_id": ident, "project_count": 0,
+                        "classification": "repository" if ident else "unattributed",
+                        "event_count": 0, "commands": Counter(), "error_counts": Counter(),
+                        "first_event_at": None, "latest_event_at": None,
+                    })
+                    group["project_count"] += 1
+                    group["event_count"] += len(records)
+                    group["commands"].update(command_counts(records))
+                    group["error_counts"].update(error_counts(records))
+                    dates = [str(e["timestamp"]) for e in records if e.get("timestamp")]
+                    if dates:
+                        group["first_event_at"] = min(group["first_event_at"] or dates[0], min(dates))
+                        group["latest_event_at"] = max(group["latest_event_at"] or dates[0], max(dates))
+                continue
+            if repo_id:
+                if repo_id not in partitions:
+                    continue
+                events = partitions[repo_id]
+            if len(events) < min_events:
+                continue
+            row = {
                 "project_id": project_id,
+                "repo_id": next(iter(partitions)) if len(partitions) == 1 else None,
                 "event_count": len(events),
-                "first_event_at": first,
-                "latest_event_at": latest,
+                "first_event_at": events[0].get("timestamp") if events else None,
+                "latest_event_at": events[-1].get("timestamp") if events else None,
                 "classification": classification,
                 "top_commands": top_commands(events),
                 "error_counts": error_counts(events),
@@ -219,11 +232,16 @@ def collect_log_projects(
             if context_match is not None:
                 row.update(context_match)
             rows.append(row)
+    for group in groups.values():
+        if group["event_count"] >= min_events:
+            counts = group.pop("commands")
+            group["top_commands"] = [{"command": k, "count": v} for k, v in counts.most_common(8)]
+            rows.append(group)
     for project_id, scan_match in scanned.items():
-        if projects_root.exists() and (projects_root / project_id / "logs" / "usage.jsonl").exists():
+        if usage_volumes(projects_root / project_id / "logs" / "usage.jsonl"):
             continue
         classification = str(scan_match["classification"])
-        if min_events > 0:
+        if min_events > 0 or repo_id or by_repo:
             continue
         classification_counts[classification] = classification_counts.get(classification, 0) + 1
         if classification == "resolved_context":
@@ -245,6 +263,7 @@ def collect_log_projects(
         "ok": True,
         "acf_home": str(projects_root.parent),
         "projects_root": str(projects_root),
+        "by_repo": by_repo,
         "raw_project_count": raw_project_count,
         "raw_event_count": raw_event_count,
         "bad_line_count": bad_line_count,
@@ -260,6 +279,8 @@ def register_log_projects_parser(subparsers, add_json_argument) -> None:
     parser.add_argument("--scan-root", type=Path, action="append", default=None, help="scan for real context roots; can be repeated")
     parser.add_argument("--min-events", type=int, default=0, help="minimum event count for listed projects")
     parser.add_argument("--include-unresolved", action="store_true", help="include log-only projects not matched to scan roots")
+    parser.add_argument("--by-repo", action="store_true", help="aggregate events by Git common directory")
+    parser.add_argument("--repo-id", help="only count events carrying this repository ID")
     add_page_arguments(parser)
     add_json_argument(parser)
     parser.set_defaults(func=log_projects_command)
@@ -270,7 +291,9 @@ def log_projects_command(args: argparse.Namespace) -> int:
         log_root=getattr(args, "log_root", None),
         scan_roots=getattr(args, "scan_root", None) or [],
         min_events=max(0, int(getattr(args, "min_events", 0) or 0)),
-        include_unresolved=bool(getattr(args, "include_unresolved", False)),
+        include_unresolved=args.include_unresolved or args.by_repo or bool(args.repo_id),
+        by_repo=args.by_repo,
+        repo_id=args.repo_id,
     )
     return emit_page(args, payload, "projects",
                      header=f"projects: {payload['raw_project_count']}\nevents: {payload['raw_event_count']}",

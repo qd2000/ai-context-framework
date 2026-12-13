@@ -2,9 +2,9 @@
 
 一个模型无关的 AI 上下文管理框架模板。
 
-## 当前开发版本
+## 当前推荐版本
 
-`v0.0.3.104` 尚未发布。新项目默认使用紧凑空态，`acf task start` 展开任务，`acf task clear` 或归档后恢复空态。standard 和 minimal 初始化后均可直接运行 `acf check --strict --budget`。
+`v0.0.3.105` 汇集三个阶段的上下文与运行时治理改动。新项目默认使用紧凑空态，`acf task start` 展开任务，`acf task clear` 或归档后恢复空态。standard 和 minimal 初始化后均可直接运行 `acf check --strict --budget`。
 
 完整手册随包离线提供。运行 `acf help context` 查看一个主题，可选 `task`、`workstream`、`continuation`、`budget` 和 `upgrade`。运行 `acf manual export [路径]` 导出完整文件，默认写入当前目录的 `System_Manual.md`，拒绝覆盖已有文件。默认初始化不复制手册与每日日期示例。
 
@@ -16,9 +16,9 @@
 
 `acf check --budget` 在超过硬限时失败，可与 `--strict`、`--workstream WS001` 组合。全局链软限为 16 KiB 或 300 行，硬限为 24 KiB 或 400 行。选中 Workstream 后整链为 32 / 48 KiB。仅有 Open 反馈才加入收件箱，每个文件计一次。单行软硬限为 500 / 1,000 字符。保留单文件与 Activity Log 检查。单独使用 `--strict` 时预算只告警。
 
-## 当前推荐版本
+## 历史版本与安装说明
 
-`v0.0.3.102` 是当前推荐版本：它保持旧 task 缺字段时默认 `mission_wide` 的兼容行为，并提供可选 `authority_cursor_locked` 模式；该模式只锁定 authority-selected objective、stage、next action、constraints 与 plan refs，不剥夺 Agent 在当前 cursor 及直接依赖内进行诊断、实现调整、必要测试和有限重构的自由，跨 cursor 则必须先刷新 authority。该能力已在 WS023 中经过多轮真实 dogfood；本版本同时修复 `acf worktree resume --apply --json` 在 artifact handoff 未完成时错误返回 exit 0、`ok=true`、`error_code=null` 的机器合同问题，现在与初次 merge 一致稳定返回 `error_code=artifact_handoff_required`。`v0.0.3.101` 修复 archive index 原路径漂移与 doctor 证据过宽；`v0.0.3.100` 提供 ownerless dirty WIP 的 Agent-first 审查与原子接管；`v0.0.3.98` 是首个许可完整版本。`v0.0.3.99`、`v0.0.3.94` 与 `v0.0.3.93` 保留为历史失败 release tag，不可改写。Windows 正式安装态应通过 `scripts/install_acf.ps1` 或 `scripts/update_acf.ps1` canonicalize 为 uv tool bin 下的 `acf.cmd`，同目录不保留 `acf.exe`。
+`v0.0.3.102` 保持旧 task 缺字段时默认 `mission_wide` 的兼容行为，并提供可选 `authority_cursor_locked` 模式；该模式只锁定 authority-selected objective、stage、next action、constraints 与 plan refs，不剥夺 Agent 在当前 cursor 及直接依赖内进行诊断、实现调整、必要测试和有限重构的自由，跨 cursor 则必须先刷新 authority。该能力已在 WS023 中经过多轮真实 dogfood；本版本同时修复 `acf worktree resume --apply --json` 在 artifact handoff 未完成时错误返回 exit 0、`ok=true`、`error_code=null` 的机器合同问题，现在与初次 merge 一致稳定返回 `error_code=artifact_handoff_required`。`v0.0.3.101` 修复 archive index 原路径漂移与 doctor 证据过宽；`v0.0.3.100` 提供 ownerless dirty WIP 的 Agent-first 审查与原子接管；`v0.0.3.98` 是首个许可完整版本。`v0.0.3.99`、`v0.0.3.94` 与 `v0.0.3.93` 保留为历史失败 release tag，不可改写。Windows 正式安装态应通过 `scripts/install_acf.ps1` 或 `scripts/update_acf.ps1` canonicalize 为 uv tool bin 下的 `acf.cmd`，同目录不保留 `acf.exe`。
 
 - 版本变化：[CHANGELOG.md](CHANGELOG.md)
 - Workstream/Worktree 教程：[docs/Worktree_Lifecycle.md](docs/Worktree_Lifecycle.md)
@@ -449,6 +449,26 @@ acf workstream guard WS001 --files src/foo.py docs/ai/active/workstreams/WS001.m
 `edit` 命令只操作上下文根目录内已有的 `.md` 文件，拒绝路径穿越和非 Markdown 目标。它提供的是 section/table 级确定性编辑原语，不做语义判断，也不是通用 Markdown 编辑器。
 
 PowerShell 中反引号是转义字符。写入包含 Markdown 反引号或多行正文时，优先使用 `--input <file>`，避免命令行字符串被 shell 改写。
+
+### 运行日志、历史查询与活跃文件迁出
+
+项目运行目录仍按路径隔离。Git 项目的新日志事件带有公共 Git 目录规范路径的 SHA-256 前 16 位 `repo_id`。用 `acf log projects --by-repo --json` 汇总同仓 worktree，用 `acf log projects --repo-id <ID>` 列成员，或用 `acf log summarize --repo-id <ID> --json` 查询仓库统计。无标识事件仍按原命名空间单列，不改写旧日志。标识是本机路径标识，移动仓库后可能变化。
+
+- `logs/usage.jsonl` 达到 2 MiB 时轮转，最多保存两份历史分卷。按 `.2`、`.1`、当前卷的顺序读取。单个超大事件保留完整记录。轮转会淘汰最旧事件，跨项目 issue 的原始事件也受此限制。
+- 默认省略普通成功读取和状态轮询，包括 status、check、next、列表、只读 doctor 与无超时变更的协调状态查询。写入、授权、续接生命周期、会写租约的 heartbeat、失败与安全拒绝继续记录。项目内运行 `acf log enable --full` 开启全量，`acf log enable` 恢复默认。日志统计只覆盖保留卷内实际记录的事件。显式禁用、无法定位项目和日志自身只读查询仍遵守原有边界。
+- `acf log gc --include-log-only-orphans --dry-run --json` 扩展预览。仅在根路径明确缺失、盘符或挂载根可访问、超过保留期（默认 30 天）、无持久状态、锁、未知条目或链接时纳入。退役 Observer 只允许与项目 ID 和已知 schema 一致的快照，笔记、未知内容和无法判定的状态均保留。用 `--include-kept` 核对阻断明细。只有显式 `--apply` 才删除，分页不缩小执行范围。
+- `acf archive list` 和 `acf worklog list` 按日期从新到旧展示，默认 20 条或 16 KiB。支持 `--date YYYY-MM-DD`、`--type`、`--task-id`（或 `--id`）、`--offset` 和 `--all`。标准日报类型为 Worklog，也接受 daily。显式 ID 查询可核对索引指向的历史正文。保留单一完整索引，sync、doctor 和 check 仍检查全量，暂不拆冷热分卷。
+
+| 文件 | 迁出条件与处理 |
+|---|---|
+| Context | 阶段切换或结论失效后，将过程与旧结论移到 worklog 或 reference，只保留当前事实、边界与问题。 |
+| Current_Task | 完成后核对证据，需留痕时归档，否则清空。 |
+| Task_Plan | 完成后核对未结依赖与引用，归档整份旧计划。 |
+| Feedback_Inbox | Done / Rejected 核对证据后归档，仅保留当前仍需引用的条目。 |
+| Workstreams | 核对终态、合并结果和保留期限后归档详情，同步索引并核对活跃残留。 |
+| Always_Active | 只保留仍普遍适用的规则。专项约束转到按需规则，失效依据转入决策或历史记录。 |
+
+`acf doctor` 和 `acf audit context` 将超过 16 KiB 或 200 行的上述文件列为复核候选，也提示已关闭反馈、终态任务或计划、终态或已归档的活跃详情。信号只供复核，不自动修改业务内容。
 
 `log` 命令默认开启并写入用户级全局目录 `%USERPROFILE%\.acf\projects\<project-id>\`（Windows）或 `~/.acf/projects/<project-id>/`（macOS/Linux），也可通过 `ACF_HOME` 指定根目录。自动 usage event 不写入项目 `worklog/`，也不记录 `--text` 正文、stdin 内容、Markdown diff 或完整 stdout/stderr；事件只保存命令元数据、结果、相对路径、changed files，并保存本机可解释的 `project_root` / `context_root` 绝对路径用于用户自己的审计。需要保存实际使用反馈时，显式运行 `acf log feedback --text ...` 或 `--input <file>`，该命令会把反馈正文作为 `event_kind=feedback` 事件写入同一日志。`acf log projects --json` 只读汇总全局日志，`--scan-root` 可把旧日志 project id 映射到真实 context root，`--log-root` 可读取测试或备份日志目录。日志写入带用户级锁，配置和 prune 重写使用原子替换；自动日志写入失败不会改变原命令退出码。
 

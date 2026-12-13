@@ -27,6 +27,7 @@ ai_context_framework/continuation_workspace.py
 ai_context_framework/front_matter.py
 ai_context_framework/git_support.py
 ai_context_framework/json_contract.py
+ai_context_framework/lifecycle.py
 ai_context_framework/locks.py
 ai_context_framework/markdown.py
 ai_context_framework/markers.py
@@ -77,6 +78,8 @@ ai_context_framework/commands/decisions.py
 ai_context_framework/commands/doctor.py
 ai_context_framework/commands/edit_link.py
 ai_context_framework/commands/feedback.py
+ai_context_framework/commands/gc_namespace.py
+ai_context_framework/commands/history.py
 ai_context_framework/commands/human.py
 ai_context_framework/commands/init_upgrade.py
 ai_context_framework/commands/knowledge.py
@@ -181,6 +184,7 @@ tests/test_output_limits.py
 tests/test_package_skeleton.py
 tests/test_release_license_metadata.py
 tests/test_runtime_contracts.py
+tests/test_runtime_governance.py
 tests/test_sensitive_data.py
 tests/test_slim_context.py
 tests/test_smoke_isolation.py

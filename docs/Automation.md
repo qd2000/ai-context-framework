@@ -8,6 +8,27 @@
 
 ## 当前有效自动化合同
 
+### 运行日志、历史查询与活跃文件迁出
+
+项目运行目录仍按路径隔离。Git 项目的新日志事件带有公共 Git 目录规范路径的 SHA-256 前 16 位 `repo_id`。用 `acf log projects --by-repo --json` 汇总同仓 worktree，用 `acf log projects --repo-id <ID>` 列成员，或用 `acf log summarize --repo-id <ID> --json` 查询仓库统计。无标识事件仍按原命名空间单列，不改写旧日志。标识是本机路径标识，移动仓库后可能变化。
+
+- `logs/usage.jsonl` 达到 2 MiB 时轮转，最多保存两份历史分卷。按 `.2`、`.1`、当前卷的顺序读取。单个超大事件保留完整记录。轮转会淘汰最旧事件，跨项目 issue 的原始事件也受此限制。
+- 默认省略普通成功读取和状态轮询，包括 status、check、next、列表、只读 doctor 与无超时变更的协调状态查询。写入、授权、续接生命周期、会写租约的 heartbeat、失败与安全拒绝继续记录。项目内运行 `acf log enable --full` 开启全量，`acf log enable` 恢复默认。日志统计只覆盖保留卷内实际记录的事件。显式禁用、无法定位项目和日志自身只读查询仍遵守原有边界。
+- `acf log gc --include-log-only-orphans --dry-run --json` 扩展预览。仅在根路径明确缺失、盘符或挂载根可访问、超过保留期（默认 30 天）、无持久状态、锁、未知条目或链接时纳入。退役 Observer 只允许与项目 ID 和已知 schema 一致的快照，笔记、未知内容和无法判定的状态均保留。用 `--include-kept` 核对阻断明细。只有显式 `--apply` 才删除，分页不缩小执行范围。
+- `acf archive list` 和 `acf worklog list` 按日期从新到旧展示，默认 20 条或 16 KiB。支持 `--date YYYY-MM-DD`、`--type`、`--task-id`（或 `--id`）、`--offset` 和 `--all`。标准日报类型为 Worklog，也接受 daily。显式 ID 查询可核对索引指向的历史正文。保留单一完整索引，sync、doctor 和 check 仍检查全量，暂不拆冷热分卷。
+
+| 文件 | 迁出条件与处理 |
+|---|---|
+| Context | 阶段切换或结论失效后，将过程与旧结论移到 worklog 或 reference，只保留当前事实、边界与问题。 |
+| Current_Task | 完成后核对证据，需留痕时归档，否则清空。 |
+| Task_Plan | 完成后核对未结依赖与引用，归档整份旧计划。 |
+| Feedback_Inbox | Done / Rejected 核对证据后归档，仅保留当前仍需引用的条目。 |
+| Workstreams | 核对终态、合并结果和保留期限后归档详情，同步索引并核对活跃残留。 |
+| Always_Active | 只保留仍普遍适用的规则。专项约束转到按需规则，失效依据转入决策或历史记录。 |
+
+`acf doctor` 和 `acf audit context` 将超过 16 KiB 或 200 行的上述文件列为复核候选，也提示已关闭反馈、终态任务或计划、终态或已归档的活跃详情。信号只供复核，不自动修改业务内容。
+
+
 新项目初始化后运行 `acf check --strict --budget`。工具说明优先从离线 `acf help <topic>` 读取，自动化不依赖项目内手册或日期示例。旧项目瘦身先用 `acf upgrade --slim --dry-run --json` 核对 files 报告，明确执行时再用 `--apply`。保留项不得由脚本按标题猜测后删除。
 
 本节只描述当前有效的自动化合同。已归档工作流（WS012）与已退役能力（Project Observer）的说明集中在 `## 历史演进说明` 章节，不再作为当前执行路线。
@@ -65,7 +86,7 @@ Task Plan 和高层 Context 只保存阶段、Gate、输出物与引用，不固
 
 ### Continuation dogfood 反馈闭环
 
-并行 Scheduled Task / 外部 agent 使用 `acf continuation` 时，命令级成功/失败自动进入用户级 usage log；遇到具体、可复用、证据支持的 ACF / continuation / 调度工作流缺口时，agent 通过 `acf continuation issue` 写结构化 issue。`acf log issues --all-projects --all --json` 按稳定 fingerprint 聚合不同 worktree 的重复 occurrence，供后续产品改进直接复用。正常 active-lease no-op、等待外部任务和业务算法失败不得记录为产品 issue。
+并行 Scheduled Task / 外部 agent 使用 `acf continuation` 时，按操作性质记录命令结果，普通成功读取默认省略；遇到具体、可复用、证据支持的 ACF / continuation / 调度工作流缺口时，agent 通过 `acf continuation issue` 写结构化 issue。`acf log issues --all-projects --all --json` 按稳定 fingerprint 聚合不同 worktree 的重复 occurrence，供后续产品改进直接复用。正常 active-lease no-op、等待外部任务和业务算法失败不得记录为产品 issue。
 
 跨项目 issue 池当前没有默认后台消费者：它由**明确创建的 ACF maintenance Workstream** 批量 triage，而不是由某个常驻 Scheduled Task 自动消费。triage 时先用当前稳定版重新验证、识别已修复但未 resolve 的历史项、聚合同根因 fingerprint，再分为 Immediate / Ready Batch / Observe。critical、数据损坏/重复副作用风险、continuation 自锁、阻断 Scheduled Task 或当前稳定版的跨 Workstream 严重 regression 应立即进入修复；普通 high/medium 先形成 deterministic regression、affected files、repair plan 和 validation plan，达到该 maintenance Workstream PLAN 定义的 batch 条件后一次性处理当时全部 Ready Batch root-cause clusters。原始 open issue 数量本身不作为 batch 触发条件。产品 issue 的生命周期由用户级 issue 台账独立维护，不依赖任何 active continuation task。
 

@@ -1137,6 +1137,13 @@ def collect_audit_context_candidates(root: Path, today_value: date) -> list[dict
     candidates.extend(audit_current_task_stale(root, today_value))
     candidates.extend(audit_workstream_stage_stale(root, today_value))
     candidates.extend(audit_terminal_conclusion_not_merged(root))
+    from ai_context_framework.lifecycle import retention_signals
+    for name, code, reason, action in retention_signals(root):
+        candidates.append(audit_candidate(root, root / name, code, "P1-candidate", reason, action))
+    for item in (*review_current_task_stale(root, DEFAULT_STALE_DAYS, today_value), *review_task_plan_stale(root)):
+        if item["signal"] in {"task_plan_terminal_retained", "current_task_terminal_retained"}:
+            candidates.append(audit_candidate(root, root / str(item["path"]), str(item["signal"]),
+                                              "P1-candidate", str(item["reason"]), str(item["suggested_action"])))
     return candidates
 
 

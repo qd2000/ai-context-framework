@@ -30,7 +30,7 @@ class SafeArgumentParser(argparse.ArgumentParser):
         return """usage: acf [--json] COMMAND ... | acf --version
 
 Daily          help  status  next  check  task  plan  feedback
-Knowledge      manual  knowledge  decisions  archive  human  review
+Knowledge      manual  knowledge  decisions  archive  worklog  human  review
 Collaboration  workstream  worktree
 Automation     continuation  clock  writeback
 Maintenance    init  upgrade  doctor  log  version

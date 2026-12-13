@@ -43,7 +43,10 @@ from ai_context_framework.observability import (
     usage_log_status_payload,
     utc_now_iso,
     write_usage_config,
-    write_usage_events,
+    prune_usage_events,
+    read_usage_config,
+    usage_volumes,
+    read_log_volume,
 )
 from ai_context_framework.paths import (
     discover_context,
@@ -68,6 +71,8 @@ def command_label(args: argparse.Namespace) -> str:
             return f"edit section {getattr(args, 'section_command', '')}".strip()
         if edit_target == "table":
             return f"edit table {getattr(args, 'table_command', '')}".strip()
+    if command in {"feedback", "human", "worklog", "links", "draft"}:
+        return f"{command} {getattr(args, command + '_command', '')}".strip()
     if command == "log":
         return f"log {getattr(args, 'log_command', '')}".strip()
     if command == "version":
@@ -115,7 +120,7 @@ def usage_loggable(args: argparse.Namespace) -> bool:
 
 def context_location_for_args(args: argparse.Namespace) -> ContextLocation:
     command = getattr(args, "command", None)
-    if command == "status":
+    if command in {"status", "next", "log"}:
         return resolve_status_location(getattr(args, "path", None))
     if command == "check":
         return make_context_location(resolve_context_root(getattr(args, "path", None)))
@@ -135,7 +140,8 @@ def context_location_for_args(args: argparse.Namespace) -> ContextLocation:
         return make_context_location(require_context_root(getattr(args, "path", None)))
     if command == "edit":
         return make_context_location(require_context_root(getattr(args, "context", None)))
-    if command in {"plan", "task", "archive", "decisions", "knowledge", "review", "audit", "doctor", "workstream"}:
+    if command in {"plan", "task", "archive", "decisions", "knowledge", "review", "audit", "doctor",
+                   "workstream", "feedback", "human", "links", "draft", "curate", "worklog"}:
         return make_context_location(require_context_root(getattr(args, "path", None)))
     if command in {"worktree", "continuation"}:
         start = Path(getattr(args, "path", None) or Path.cwd()).resolve()
@@ -215,25 +221,59 @@ def build_usage_event(
     }
 
 
+# Positive list: unrecognized commands, lifecycle actions and authorizations
+# stay logged. A heartbeat writes the lease and is not a read-only probe.
+QUIET_READS = {
+    "status", "check", "next", "doctor", "review stale", "audit context",
+    "archive list", "worklog list", "knowledge list", "feedback list", "human list",
+    "plan status", "plan reference list", "plan stage list", "edit section get",
+    "workstream list", "workstream status", "workstream show", "workstream context",
+    "workstream dashboard", "workstream next-actions", "workstream stage list",
+    "worktree list", "worktree audit", "worktree verify", "draft status",
+    "continuation status", "continuation doctor", "continuation list", "continuation prompt",
+    "continuation workspace status", "continuation directive list", "continuation effect list",
+    "continuation coordination status",
+}
+
+
+def quiet_success(args: argparse.Namespace, exit_code: int) -> bool:
+    result = get_result_payload(args)
+    if exit_code or result.get("ok") is False or result.get("error_code") or result.get("changed_files"):
+        return False
+    if any(result.get(k) for k in ("timed_out_challenge_ids", "blocked_count", "blockers", "blocked_reasons")):
+        return False
+    if getattr(args, "command", "") == "doctor" and (
+        getattr(args, "fix", "none") != "none" or getattr(args, "report", False)
+        or getattr(args, "draft_semantic", False)
+    ):
+        return False
+    # Supervised executions expose a structured child command, never a read label.
+    label = result.get("command") or command_label(args)
+    return isinstance(label, str) and label in QUIET_READS
+
+
 def record_usage_event(args: argparse.Namespace, exit_code: int, duration_ms: int) -> None:
-    if not usage_loggable(args):
+    if not usage_loggable(args) and not (exit_code and getattr(args, "command", "") == "log"
+                                         and getattr(args, "path", None) is not None):
         return
     try:
         location = context_location_for_args(args)
-        if not usage_log_enabled(location.project_root):
+        config = read_usage_config(location.project_root)
+        if not config.get("usage_log_enabled") or (not config.get("full") and quiet_success(args, exit_code)):
             return
         append_usage_event(location.project_root, build_usage_event(args, location, exit_code, duration_ms))
-    except BaseException:
+    except (SystemExit, Exception):  # Telemetry must never change the command result.
         return
 
 
 def log_enable_command(args: argparse.Namespace) -> int:
     location = resolve_status_location(args.path)
-    write_usage_config(location.project_root, True)
+    write_usage_config(location.project_root, True, full=args.full)
     payload: dict[str, object] = {
         "command": "log enable",
         "ok": True,
         "enabled": True,
+        "full": args.full,
         "project_root": str(location.project_root),
         "config_path": str(usage_config_path(location.project_root)),
         "log_path": str(usage_log_path(location.project_root)),
@@ -304,8 +344,14 @@ def log_tail_command(args: argparse.Namespace) -> int:
 def log_summarize_command(args: argparse.Namespace) -> int:
     if args.days is not None and args.days < 0:
         raise SystemExit("log summarize days cannot be negative")
-    location = resolve_status_location(args.path)
-    events = read_usage_events(location.project_root)
+    if args.repo_id:
+        if args.path:
+            raise SystemExit("use --repo-id without a project path")
+        events = [event for event in _collect_issue_events(None, True)[0] if event.get("repo_id") == args.repo_id]
+        location = None
+    else:
+        location = resolve_status_location(args.path)
+        events = read_usage_events(location.project_root)
     since = parse_usage_since(args.since) if args.since else None
     if args.days is not None:
         days_since = datetime.now(timezone.utc) - timedelta(days=args.days)
@@ -314,8 +360,9 @@ def log_summarize_command(args: argparse.Namespace) -> int:
     payload: dict[str, object] = {
         "command": "log summarize",
         "ok": True,
-        "project_root": str(location.project_root),
-        "log_path": str(usage_log_path(location.project_root)),
+        "project_root": str(location.project_root) if location else None,
+        "log_path": str(usage_log_path(location.project_root)) if location else None,
+        "repo_id": args.repo_id,
         "filters": {
             "days": args.days,
             "since": args.since,
@@ -451,26 +498,14 @@ def _collect_issue_events(
     if all_projects:
         projects_root = acf_home() / "projects"
         if projects_root.is_dir():
-            for log_path in sorted(projects_root.glob("*/logs/usage.jsonl")):
-                paths.append(str(log_path))
-                try:
-                    raw_events: list[dict[str, object]] = []
-                    for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                        if not line.strip():
-                            continue
-                        try:
-                            value = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(value, dict):
-                            raw_events.append(value)
-                except OSError:
-                    continue
-                events.extend(raw_events)
+            for directory in sorted(projects_root.iterdir()):
+                for log_path in usage_volumes(directory / "logs/usage.jsonl"):
+                    paths.append(str(log_path))
+                    events.extend(read_log_volume(log_path)[0])
         return events, paths, None
     location = resolve_status_location(path)
     project_root = str(location.project_root)
-    paths.append(str(usage_log_path(location.project_root)))
+    paths.extend(map(str, usage_volumes(usage_log_path(location.project_root))))
     events = read_usage_events(location.project_root)
     return events, paths, project_root
 
@@ -615,34 +650,22 @@ def log_prune_command(args: argparse.Namespace) -> int:
     if args.days < 0:
         raise SystemExit("log prune days cannot be negative")
     location = resolve_status_location(args.path)
-    log_path = usage_log_path(location.project_root)
-    events = read_usage_events(location.project_root)
-    if args.days <= 0:
-        kept_events: list[dict[str, object]] = []
-    else:
-        threshold = datetime.now(timezone.utc) - timedelta(days=args.days)
-        kept_events = [
-            event
-            for event in events
-            if (parse_usage_timestamp(event.get("timestamp")) or threshold) >= threshold
-        ]
-    removed_count = len(events) - len(kept_events)
-    if events or log_path.exists():
-        write_usage_events(location.project_root, kept_events)
+    threshold = datetime.now(timezone.utc) - timedelta(days=args.days) if args.days else None
+    removed_count, kept_count = prune_usage_events(location.project_root, threshold)
     payload: dict[str, object] = {
         "command": "log prune",
         "ok": True,
         "project_root": str(location.project_root),
-        "log_path": str(log_path),
+        "log_path": str(usage_log_path(location.project_root)),
         "days": args.days,
         "removed_count": removed_count,
-        "kept_count": len(kept_events),
+        "kept_count": kept_count,
     }
     if json_enabled(args):
         print_json(payload)
     else:
         print(f"removed events: {removed_count}")
-        print(f"kept events: {len(kept_events)}")
+        print(f"kept events: {kept_count}")
     return 0
 
 
@@ -670,6 +693,7 @@ def register_log_parsers(
 
     log_enable_parser = log_subparsers.add_parser("enable", help="enable user-global usage logging for this project")
     log_enable_parser.add_argument("path", nargs="?", type=Path, help="context path or a directory inside a project")
+    log_enable_parser.add_argument("--full", action="store_true", help="also record ordinary successful reads")
     add_json_argument(log_enable_parser)
     log_enable_parser.set_defaults(func=enable_handler)
 
@@ -695,6 +719,7 @@ def register_log_parsers(
     log_summarize_parser.add_argument("--since", default=None, help="summarize events since YYYY-MM-DD or ISO timestamp")
     log_summarize_parser.add_argument("--command", dest="command_filter", action="append", default=None, help="only include an exact command label; can be repeated")
     log_summarize_parser.add_argument("--errors-only", action="store_true", help="only include failed events")
+    log_summarize_parser.add_argument("--repo-id", help="aggregate matching events across worktrees")
     add_json_argument(log_summarize_parser)
     log_summarize_parser.set_defaults(func=summarize_handler)
 

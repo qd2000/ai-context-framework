@@ -7935,7 +7935,7 @@ This records a reusable write-safety pattern instead of a current task fact.
             target = project_root / "docs" / "ai"
             self.run_cli(["init", str(target), "--profile", "minimal"])
             with isolated_acf_home(acf_home):
-                self.run_cli(["log", "enable", str(project_root)])
+                self.run_cli(["log", "enable", str(project_root), "--full"])
                 self.run_cli(["status", str(project_root)])
                 self.run_cli(["check", str(target)])
 
@@ -7992,7 +7992,7 @@ This records a reusable write-safety pattern instead of a current task fact.
             target = project_root / "docs" / "ai"
             self.run_cli(["init", str(target), "--profile", "minimal"])
             with isolated_acf_home(acf_home):
-                self.run_cli(["log", "enable", str(project_root)])
+                self.run_cli(["log", "enable", str(project_root), "--full"])
                 self.run_cli(["status", str(project_root)])
 
             with isolated_acf_home(acf_home):

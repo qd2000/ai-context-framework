@@ -52,6 +52,26 @@
 
 ---
 
+### 运行日志、历史查询与活跃文件迁出
+
+项目运行目录仍按路径隔离。Git 项目的新日志事件带有公共 Git 目录规范路径的 SHA-256 前 16 位 `repo_id`。用 `acf log projects --by-repo --json` 汇总同仓 worktree，用 `acf log projects --repo-id <ID>` 列成员，或用 `acf log summarize --repo-id <ID> --json` 查询仓库统计。无标识事件仍按原命名空间单列，不改写旧日志。标识是本机路径标识，移动仓库后可能变化。
+
+- `logs/usage.jsonl` 达到 2 MiB 时轮转，最多保存两份历史分卷。按 `.2`、`.1`、当前卷的顺序读取。单个超大事件保留完整记录。轮转会淘汰最旧事件，跨项目 issue 的原始事件也受此限制。
+- 默认省略普通成功读取和状态轮询，包括 status、check、next、列表、只读 doctor 与无超时变更的协调状态查询。写入、授权、续接生命周期、会写租约的 heartbeat、失败与安全拒绝继续记录。项目内运行 `acf log enable --full` 开启全量，`acf log enable` 恢复默认。日志统计只覆盖保留卷内实际记录的事件。显式禁用、无法定位项目和日志自身只读查询仍遵守原有边界。
+- `acf log gc --include-log-only-orphans --dry-run --json` 扩展预览。仅在根路径明确缺失、盘符或挂载根可访问、超过保留期（默认 30 天）、无持久状态、锁、未知条目或链接时纳入。退役 Observer 只允许与项目 ID 和已知 schema 一致的快照，笔记、未知内容和无法判定的状态均保留。用 `--include-kept` 核对阻断明细。只有显式 `--apply` 才删除，分页不缩小执行范围。
+- `acf archive list` 和 `acf worklog list` 按日期从新到旧展示，默认 20 条或 16 KiB。支持 `--date YYYY-MM-DD`、`--type`、`--task-id`（或 `--id`）、`--offset` 和 `--all`。标准日报类型为 Worklog，也接受 daily。显式 ID 查询可核对索引指向的历史正文。保留单一完整索引，sync、doctor 和 check 仍检查全量，暂不拆冷热分卷。
+
+| 文件 | 迁出条件与处理 |
+|---|---|
+| Context | 阶段切换或结论失效后，将过程与旧结论移到 worklog 或 reference，只保留当前事实、边界与问题。 |
+| Current_Task | 完成后核对证据，需留痕时归档，否则清空。 |
+| Task_Plan | 完成后核对未结依赖与引用，归档整份旧计划。 |
+| Feedback_Inbox | Done / Rejected 核对证据后归档，仅保留当前仍需引用的条目。 |
+| Workstreams | 核对终态、合并结果和保留期限后归档详情，同步索引并核对活跃残留。 |
+| Always_Active | 只保留仍普遍适用的规则。专项约束转到按需规则，失效依据转入决策或历史记录。 |
+
+`acf doctor` 和 `acf audit context` 将超过 16 KiB 或 200 行的上述文件列为复核候选，也提示已关闭反馈、终态任务或计划、终态或已归档的活跃详情。信号只供复核，不自动修改业务内容。
+
 ## 1. active/ 使用规则
 
 `active/` 是 AI 默认优先读取的当前上下文层。
