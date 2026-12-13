@@ -18,7 +18,7 @@
 | 决策 / 知识 / 外部来源 / 近期进展 | `reference/Decisions_Index.md`、`reference/Knowledge_Index.md`、`reference/Sources_Index.md`、`worklog/Worklog_Index.md` |
 | 并行 Workstream | `active/Workstreams.md` → 选中的 `active/workstreams/WSxxx-*.md` |
 | 人工笔记 / 专项规则 | `human/Human_Index.md`、`rules/Rules_Index.md` |
-| 完整手册与 CLI 参数 | `reference/System_Manual.md`、`acf --help` |
+| 完整手册与 CLI 参数 | `acf help context`、`acf --help`、`acf manual export` |
 
 默认不读取 `archive/`、完整 `worklog/`、原始日志或全部 `reference/`。
 

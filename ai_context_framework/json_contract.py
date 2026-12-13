@@ -29,8 +29,8 @@ class SafeArgumentParser(argparse.ArgumentParser):
             return super().format_help()
         return """usage: acf [--json] COMMAND ... | acf --version
 
-Daily          status  next  check  task  plan  feedback
-Knowledge      knowledge  decisions  archive  human  review
+Daily          help  status  next  check  task  plan  feedback
+Knowledge      manual  knowledge  decisions  archive  human  review
 Collaboration  workstream  worktree
 Automation     continuation  clock  writeback
 Maintenance    init  upgrade  doctor  log  version

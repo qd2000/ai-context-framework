@@ -99,7 +99,7 @@ def required_files_for_check(root: Path, profile: str) -> tuple[str, ...]:
     files = required_files(profile)
     if root.resolve() == TEMPLATE_DIR.resolve():
         return files
-    return tuple(rel for rel in files if rel not in TEMPLATE_EXAMPLE_FILES)
+    return tuple(rel for rel in files if rel not in TEMPLATE_EXAMPLE_FILES and rel != "archive/.gitkeep")
 
 
 def human_layer_paths(root: Path) -> list[Path]:
@@ -278,7 +278,8 @@ def sanitize_minimal_indexes(target: Path) -> None:
 
 
 def write_minimal_overrides(target: Path) -> None:
-    (target / "AGENTS.md").write_text(MINIMAL_AGENTS, encoding="utf-8")
+    from ai_context_framework.templates import minimal_agents
+    (target / "AGENTS.md").write_text(minimal_agents(), encoding="utf-8")
     sanitize_minimal_indexes(target)
 
 

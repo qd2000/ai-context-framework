@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ai-context-framework
-Version: 0.0.3.103
+Version: 0.0.3.104
 Summary: Model-independent AI context framework templates and CLI.
 License-Expression: MIT
 Requires-Python: >=3.10
@@ -14,7 +14,13 @@ Dynamic: license-file
 
 ## 当前开发版本
 
-`v0.0.3.103` 尚未发布。用 `acf --help` 查看职责分组，`acf --help-all` 查看全部命令，`acf next` 查看下一步与读取路径。
+`v0.0.3.104` 尚未发布。新项目默认使用紧凑空态，`acf task start` 展开任务，`acf task clear` 或归档后恢复空态。standard 和 minimal 初始化后均可直接运行 `acf check --strict --budget`。
+
+完整手册随包离线提供。运行 `acf help context` 查看一个主题，可选 `task`、`workstream`、`continuation`、`budget` 和 `upgrade`。运行 `acf manual export [路径]` 导出完整文件，默认写入当前目录的 `System_Manual.md`，拒绝覆盖已有文件。默认初始化不复制手册与每日日期示例。
+
+旧项目先运行 `acf upgrade docs/ai --slim --dry-run --json` 查看逐文件报告，再用 `acf upgrade docs/ai --slim --apply` 执行。省略 `--apply` 只预览。仅匹配 0.0.3.103 已知模板原文和任务、计划重置原文（允许 LF/CRLF 差异）。人工修改、未知版本和链接文件均保留，仍可能被引用的手册与日期示例也会保留。
+
+用 `acf --help` 查看职责分组，`acf --help-all` 查看全部命令，`acf next` 查看下一步与读取路径。
 
 列表默认从 `--offset 0` 开始，最多 `--limit 20` 条或 16 KiB UTF-8，先到先停。JSON 的 `total_count` 为过滤后总数，`returned_count` 为本页条数。若 `truncated` 为真，用 `next_offset` 继续。单条放不下时返回空页和空游标，按提示改用 `--all`。跨项目全量盘点用 `acf continuation list --all-projects --all --json`。GC 默认汇总保留原因，`acf log gc --include-kept --json` 导出完整明细。分页不缩小 `--apply` 的清理范围。
 
@@ -76,7 +82,6 @@ template/
     Knowledge_Index.md   # 可复用经验索引
     Context_Curation_Prompt.md # 按需上下文整理 prompt
     Sources_Index.md     # 外部资料索引
-    System_Manual.md     # 系统详细使用手册
   decisions/             # ADR 决策记录
   worklog/               # 工作日志
   archive/               # 历史归档
@@ -87,7 +92,7 @@ template/
 
 1. 安装 CLI 后，在项目根目录运行 `acf init docs/ai`
 2. `init` 会在项目根目录生成薄入口 `AGENTS.md`，在 `docs/ai/` 下生成完整入口 `AGENTS.md`
-3. 根据项目需要填充模板中的占位符
+3. 按项目实际进展填写事实和任务，空态无需填充
 4. AI 进入项目时，从根目录 `AGENTS.md` 开始读取
 
 ### 关于两层 AGENTS.md 的设计
@@ -139,7 +144,7 @@ template/
 
 可以把项目 `docs/` 作为 Obsidian vault 根目录，用 `[[双链]]` 连接 `docs/ai/` 和其他项目文档。双链只服务人工查看和编辑；ACF 不解析、不校验、不依赖 Obsidian 双链，CLI 结构化引用仍使用普通 Markdown 路径。
 
-ACF 结构化引用优先使用普通 Markdown 链接，例如 `[reference/System_Manual.md](../reference/System_Manual.md)`。`acf check` 会校验上下文内本地 Markdown 链接和图片链接的文件是否存在，并校验 `.md#anchor` 能匹配目标文件标题；URL 和其他 URI scheme 不做网络校验。需要批量转换时使用 `acf linkify [target] --format markdown --dry-run --json`；需要向指定小节追加确定性链接时使用 `acf link add [target] <file> --heading "## 输入材料" --target reference/X.md --json`。
+ACF 结构化引用优先使用普通 Markdown 链接，例如 `[reference/Project_Brief.md](../reference/Project_Brief.md)`。`acf check` 会校验上下文内本地 Markdown 链接和图片链接的文件是否存在，并校验 `.md#anchor` 能匹配目标文件标题；URL 和其他 URI scheme 不做网络校验。需要批量转换时使用 `acf linkify [target] --format markdown --dry-run --json`；需要向指定小节追加确定性链接时使用 `acf link add [target] <file> --heading "## 输入材料" --target reference/X.md --json`。
 
 ## 注意力治理
 

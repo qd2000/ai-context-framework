@@ -12,54 +12,11 @@ from ai_context_framework.domains.upgrade_audit import build_upgrade_plan_payloa
 from ai_context_framework.paths import resolve_status_location
 
 def render_empty_task_plan() -> str:
-    return render_task_plan(
-        "Empty",
-        "无。",
-        ["无。"],
-        ["无。"],
-        "无。",
-        [],
-    )
+    return read_text(TEMPLATE_DIR / "active" / "Task_Plan.md")
 
 
 def render_feedback_inbox() -> str:
-    return """本文件记录人工临时反馈、问题、需求和计划碎片。
-
-这里允许写得不规范。它的作用是先接住重要信号，再由人或 AI 后续整理到 `active/Task_Plan.md`、`active/Context.md`、ADR、worklog 或 Knowledge。
-
----
-
-## 状态说明
-
-- Open：尚未整理；AI 看到后应先判断归属，不直接视为当前事实。
-- Triaged：已判断归属，但尚未完全落盘；后续处理必须说明目标文件、计划项或草案位置。
-- Planned：已进入 `active/Task_Plan.md` 或当前任务，等待按计划完成。
-- Done：已处理完成，后续处理列必须给出证据位置；只在近期或当前计划仍需引用时保留在 active 表中。
-- Rejected：明确不采纳或不再适用，后续处理列必须说明拒绝原因或替代位置；只在近期仍有解释价值时保留。
-
----
-
-## 反馈条目
-
-| ID | 状态 | 类型 | 内容 | 来源 | 后续处理 |
-|---|---|---|---|---|---|
-| 暂无 |  |  |  |  |  |
-
----
-
-## 使用规则
-
-1. 人工可以直接追加粗糙描述，不要求一开始就结构化。
-2. AI 看到 Open 条目时，应先判断是否需要转入任务计划、当前事实、ADR、worklog、rules、Knowledge 或 writeback 草案。
-3. AI 不应把本文件中的随想直接当作已确认事实；只有转入对应事实源或计划后，才按目标文件的事实源级别使用。
-4. 状态推进顺序通常是 Open -> Triaged -> Planned -> Done；不采纳时使用 Rejected，并在后续处理列说明原因。
-5. Planned 条目必须引用 `active/Task_Plan.md` 的任务 ID、`active/Current_Task.md` 的任务名称，或明确说明等待哪一类落盘动作。
-6. Done 或 Rejected 条目必须保留证据位置，例如计划任务、worklog、ADR、Context、Knowledge 草案或拒绝理由。
-7. active 表只长期保留 Open、Triaged、Planned，以及当前大任务仍需解释的 Done/Rejected 条目。
-8. 清理阈值：当 Done/Rejected 条目超过 10 条，或条目完成超过 30 天且不再支撑当前计划时，应整理到反馈归档。
-9. 反馈归档位置使用 `archive/feedback/`，归档文件按月份命名为 YYYY-MM.md；归档摘要应记录 ID、状态、类型、内容摘要、处理结果和证据位置，不复制长过程。
-10. AI 执行反馈清理时，应先确认条目已有证据位置，再移动或摘要归档；不能确定是否仍需保留时，生成 writeback 草案而不是删除。
-"""
+    return read_text(TEMPLATE_DIR / "active" / "Feedback_Inbox.md")
 
 
 def render_human_notes() -> str:
@@ -408,7 +365,8 @@ def upgraded_agents_text(text: str, include_human: bool = False) -> str:
     text = migrate_legacy_acf_markers(text)
     original = text
     # The current compact entry intentionally delegates details to CLI help.
-    if text.strip() == read_text(TEMPLATE_DIR / "AGENTS.md").strip():
+    from ai_context_framework.templates import minimal_agents
+    if text.strip() in (read_text(TEMPLATE_DIR / "AGENTS.md").strip(), minimal_agents().strip()):
         return text
     text = text.replace("## 会话结束回写要求", "## 会话结束回写建议")
     if "active/Task_Plan.md" not in text:
@@ -514,10 +472,8 @@ def upgraded_feedback_inbox_text(text: str) -> str:
     text = migrate_legacy_acf_markers(text)
     if "archive/feedback/" in text and "只在近期或当前计划仍需引用时保留" in text:
         return text
-    if section_exists(text, "## 状态说明"):
-        text = replace_section_from_template(text, "active/Feedback_Inbox.md", "## 状态说明")
-    if section_exists(text, "## 使用规则"):
-        text = replace_section_from_template(text, "active/Feedback_Inbox.md", "## 使用规则")
+    if section_exists(text, "## 使用规则") and "archive/feedback/" not in text:
+        text = text.rstrip() + "\n已处理反馈只在近期或当前计划仍需引用时保留，历史记录归入 archive/feedback/。\n"
     return text
 
 
@@ -743,6 +699,8 @@ def ensure_upgrade_structure(root: Path, dry_run: bool) -> tuple[list[Path], lis
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.name == "Task_Plan.md":
             path.write_text(render_empty_task_plan(), encoding="utf-8")
+        elif path.name == "Current_Task.md":
+            path.write_text(render_empty_current_task(), encoding="utf-8")
         elif path.name == "Feedback_Inbox.md":
             template_feedback = TEMPLATE_DIR / "active" / "Feedback_Inbox.md"
             path.write_text(read_text(template_feedback) if template_feedback.exists() else render_feedback_inbox(), encoding="utf-8")
@@ -829,8 +787,10 @@ def upgrade_managed_paths(root: Path) -> list[Path]:
         root / "AGENTS.md",
         root / "rules" / "Always_Active.md",
         root / "rules" / "Project_Rules.md",
-        root / "reference" / "System_Manual.md",
     ]
+    manual = root / "reference" / "System_Manual.md"
+    if manual.is_file():
+        paths.append(manual)
     if infer_context_profile(root) == "standard":
         paths.extend(human_layer_paths(root))
     return paths
@@ -876,6 +836,9 @@ def upgrade_contract_payload(root: Path, changed_files: Sequence[Path]) -> dict[
 
 
 def upgrade_command(args: argparse.Namespace) -> int:
+    if args.slim or args.apply:
+        from ai_context_framework.slim import slim_command
+        return slim_command(args, maybe_check_after)
     if getattr(args, "plan", False):
         if dry_run_enabled(args) or check_after_enabled(args):
             payload = {

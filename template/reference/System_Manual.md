@@ -8,6 +8,40 @@
 
 入口文件请查看：`AGENTS.md`
 
+## 离线主题帮助
+
+<!-- topic:context -->
+### 项目上下文
+用 `acf status --json` 查看当前任务、选中范围和必读路径，用 `acf next` 查看下一步。没有选中 Workstream 时只读全局链。有 Open 反馈时再读收件箱。历史资料按需打开。
+<!-- /topic -->
+
+<!-- topic:task -->
+### 任务
+用 `acf plan status` 查看计划，`acf task start --id T001` 从已有子任务展开任务详情。用 `acf task done --id T001 --evidence "验证记录"` 完成任务。需要留存时先用 `acf archive current-task --reason "已完成"` 归档。清空任务用 `acf task clear`。
+<!-- /topic -->
+
+<!-- topic:workstream -->
+### 并行工作
+`acf workstream list` 查看索引，`acf status --workstream WS001 --json` 选择读取链，`acf workstream context WS001` 查看范围。写入前用 `acf workstream guard WS001 --files <文件>` 核对权限边界。
+<!-- /topic -->
+
+<!-- topic:continuation -->
+### 任务续接
+`acf continuation list --json` 查看当前项目的持久化任务。跨项目完整盘点用 `acf continuation list --all-projects --all --json`。用 `acf continuation status --task-id <ID> --json` 核对任务和租约，存在阻塞时先处理报告的问题。
+<!-- /topic -->
+
+<!-- topic:budget -->
+### 读取预算
+`acf check --strict --budget` 同时检查结构和预算。全局链的软硬限为 16/24 KiB 和 300/400 行，选中 Workstream 后为 32/48 KiB。单行 500 字符提醒，超过 1,000 字符阻断。用 `--workstream WS001` 指定选中链。
+<!-- /topic -->
+
+<!-- topic:upgrade -->
+### 升级与瘦身
+`acf upgrade --plan` 评估结构，`acf upgrade --slim --dry-run --json` 预览可识别的原始脚手架和保留项。核对后用 `acf upgrade --slim --apply` 执行。修改过的文件保持原样。最后用 `acf check --strict --budget` 验证。
+<!-- /topic -->
+
+新项目只初始化空态。默认不复制本手册或每日日期示例。用 `acf help <topic>` 查看上面的单个主题，或 `acf manual export [路径]` 离线导出本手册，已有文件不会被覆盖。
+
 ### CLI 输出与预算
 
 `acf --help` 按职责分组，`acf --help-all` 展开所有命令。
@@ -99,7 +133,7 @@
 
 ### 1.4 Markdown 链接与人工导航
 
-ACF 的结构化引用优先使用普通 Markdown 链接，例如 `[reference/System_Manual.md](../reference/System_Manual.md)`；这类链接可被 Obsidian、GitHub 和常规 Markdown 工具识别。`[[双链]]` 可以作为人工导航补充，但不作为 ACF 机器校验或 AI 读取增强的依据。
+ACF 的结构化引用优先使用普通 Markdown 链接，例如 `[reference/Project_Brief.md](../reference/Project_Brief.md)`；这类链接可被 Obsidian、GitHub 和常规 Markdown 工具识别。`[[双链]]` 可以作为人工导航补充，但不作为 ACF 机器校验或 AI 读取增强的依据。
 
 使用规则：
 
@@ -182,7 +216,7 @@ ACF 的结构化引用优先使用普通 Markdown 链接，例如 `[reference/Sy
 - **Architecture.md**：项目架构说明，仅在涉及系统设计时读取。
 - **Tech_Context.md**：技术环境和约束，仅在涉及技术栈、兼容性时读取。
 - **Sources_Index.md**：外部资料索引，只保存摘要和路径，不保存大段原文。
-- **System_Manual.md**：本文件，系统详细使用手册。
+- **System_Manual.md** 随包提供，可通过 `acf manual export` 显式导出。
 
 ---
 
@@ -554,7 +588,7 @@ acf workstream guard WS001 --files src/foo.py docs/ai/active/workstreams/WS001.m
 
 维护本框架时，如果修改 `template/`、默认上下文结构、打包清单或 `acf upgrade` 行为，必须同时评估旧版本上下文的升级路径。新增结构应同步到 init 文件清单、upgrade 补齐清单、`pyproject.toml` data-files、文档、init/upgrade 单元测试和 upgrade compatibility runner；入口或手册变更不能安全重排旧文档时，应通过 marker notes 非破坏式提示。ACF 维护块统一使用 `<!-- ACF:<DOMAIN>:<PURPOSE>:START -->` 与对应 `END` marker，例如 `ACF:UPGRADE:NOTES`、`ACF:ARCHIVE:RECORD`、`ACF:WORKSTREAM:ARCHIVE-RECORD`、`ACF:KNOWLEDGE:INDEX-GENERATED`、`ACF:DECISIONS:INDEX-GENERATED` 和 `ACF:ARCHIVE:INDEX-GENERATED`；旧 marker 保持兼容，但 `check` 会给出 future warning。
 
-模板占位符统一使用 `【ACF:KEY|提示】`，便于代码快速匹配和替换。Markdown 表格单元格内如需占位符，应使用无提示形式 `【ACF:KEY】`，避免 `|` 破坏表格。`acf check template` 会对旧式中文括号占位符给出 warning；正式项目 strict 下仍只把残留占位符视为项目内容问题，不额外要求格式迁移。
+模板占位符用中文方头括号包围 `ACF:KEY|提示`，便于代码快速匹配和替换。Markdown 表格单元格内如需占位符，应使用无提示形式（括号内只写 `ACF:KEY`），避免 `|` 破坏表格。`acf check template` 会对旧式中文括号占位符给出 warning；正式项目 strict 下仍只把残留占位符视为项目内容问题，不额外要求格式迁移。
 
 如果旧任务或旧计划需要归档，升级后再显式运行：
 

@@ -38,6 +38,7 @@ ai_context_framework/runtime.py
 ai_context_framework/runtime_context.py
 ai_context_framework/runtime_exports.py
 ai_context_framework/sensitive_data.py
+ai_context_framework/slim.py
 ai_context_framework/tables.py
 ai_context_framework/templates.py
 ai_context_framework/version.py
@@ -84,6 +85,7 @@ ai_context_framework/commands/log.py
 ai_context_framework/commands/log_gc.py
 ai_context_framework/commands/log_inventory.py
 ai_context_framework/commands/log_issue.py
+ai_context_framework/commands/manual.py
 ai_context_framework/commands/new_context.py
 ai_context_framework/commands/next_status.py
 ai_context_framework/commands/observer.py
@@ -180,6 +182,7 @@ tests/test_package_skeleton.py
 tests/test_release_license_metadata.py
 tests/test_runtime_contracts.py
 tests/test_sensitive_data.py
+tests/test_slim_context.py
 tests/test_smoke_isolation.py
 tests/test_upgrade_audit.py
 tests/test_upgrade_matrix.py

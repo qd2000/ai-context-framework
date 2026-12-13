@@ -3057,14 +3057,14 @@ class CliTests(unittest.TestCase):
             self.assertFalse((target / "decisions" / "ADR-0001-template.md").exists())
             self.assertFalse((target / "worklog" / "daily" / "YYYY-MM-DD.md").exists())
             agents_text = (target / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("## CLI 辅助维护", agents_text)
+            self.assertLessEqual(len(agents_text.splitlines()), 40)
             self.assertIn("active/Task_Plan.md", agents_text)
             self.assertIn("active/Feedback_Inbox.md", agents_text)
-            self.assertIn("reference/Context_Curation_Prompt.md", agents_text)
+            self.assertIn("acf help context", agents_text)
             plan_text = (target / "active" / "Task_Plan.md").read_text(encoding="utf-8")
             self.assertIn("## 规划依据", plan_text)
-            self.assertIn("reference/【ACF:TODO|规划依据文档 1】.md", plan_text)
-            self.assertIn("acf status --json", agents_text)
+            self.assertNotIn("【ACF:", plan_text)
+            self.assertIn("acf status docs/ai --json", agents_text)
             self.assertIn("acf --help", agents_text)
             result = acf.check_context(target, "minimal", strict=False)
             self.assertFalse(result.errors)
@@ -3215,7 +3215,7 @@ class CliTests(unittest.TestCase):
             agents_text = (target / "AGENTS.md").read_text(encoding="utf-8")
             self.assertLessEqual(len(agents_text.splitlines()), 40)
             self.assertIn("acf status docs/ai --json", agents_text)
-            self.assertIn("reference/System_Manual.md", agents_text)
+            self.assertIn("acf manual export", agents_text)
             self.assertIn("acf --help", agents_text)
             human_text = (target / "human" / "Human_Notes.md").read_text(encoding="utf-8")
             self.assertIn("[[双链]]", human_text)
@@ -3467,7 +3467,7 @@ class CliTests(unittest.TestCase):
                 "`acf worktree create`，未使用 worktree 的原任务逻辑不得受影响。"
             )
             agents_text = agents.read_text(encoding="utf-8")
-            self.assertIn("reference/System_Manual.md", agents_text)
+            self.assertIn("acf manual export", agents_text)
             self.assertNotIn(legacy_resilient_rule, agents_text)
             self.assertNotIn(legacy_always_active_rule, always_active.read_text(encoding="utf-8"))
             agents.write_text(
@@ -3490,6 +3490,7 @@ class CliTests(unittest.TestCase):
                 "非 WS 任务使用 `--kind bugfix|docs|experiment|investigation|maintenance|refactor|release --slug ...`。"
                 "`worktree list|audit|verify|attach|sync|merge-plan|merge|close|resume` 提供发现、恢复、同步、无冲突 no-ff 合并和安全关闭；"
             )
+            shutil.copyfile(acf.TEMPLATE_DIR / "reference/System_Manual.md", manual)
             manual_text = manual.read_text(encoding="utf-8")
             self.assertIn(new_manual_line, manual_text)
             start = manual_text.index(new_manual_line)
@@ -4437,7 +4438,7 @@ class CliTests(unittest.TestCase):
             sources_path = target / "reference" / "Sources_Index.md"
             sources_path.write_text(
                 sources_path.read_text(encoding="utf-8").replace(
-                    "| 【ACF:TODO】 | 【ACF:TODO】 | 【ACF:TODO】 | 【ACF:TODO】 | 【ACF:TODO】 | 【ACF:TODO】 | 【ACF:TODO】 |",
+                    "| 暂无 |  |  |  |  |  |  |",
                     "| Local doc | Document | docs/missing.md | Useful | local | test fixture | verify path |",
                 ),
                 encoding="utf-8",
@@ -6503,7 +6504,7 @@ This records a reusable write-safety pattern instead of a current task fact.
             self.assertEqual(payload["context"], str(target.resolve()))
             self.assertEqual(payload["profile"], "minimal")
             self.assertIsNone(payload["error_code"])
-            self.assertTrue(payload["next_actions"])
+            self.assertEqual(payload["next_actions"], [])
             self.assertTrue(payload["check"]["ok"])
 
     def test_check_validates_markdown_links_images_and_heading_anchors(self):
@@ -6651,6 +6652,8 @@ This records a reusable write-safety pattern instead of a current task fact.
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "ctx"
             self.run_cli(["init", str(target), "--profile", "minimal"])
+            self.assertEqual(self.run_cli(["new", "task", str(target), "--title", "Link target",
+                                           "--goal", "Check input links"]), 0)
             (target / "reference" / "System_Manual.md").write_text(
                 "# System Manual\n\n## 人工笔记与 Obsidian\n\n内容。\n",
                 encoding="utf-8",
@@ -6756,6 +6759,7 @@ This records a reusable write-safety pattern instead of a current task fact.
                 ]
             )
 
+            self.assertEqual(self.run_cli(["task", "start", str(target), "--id", "T001"]), 0)
             cases = [
                 ("status", ["status", str(target), "--json"]),
                 ("check", ["check", str(target), "--json"]),
@@ -7562,7 +7566,8 @@ This records a reusable write-safety pattern instead of a current task fact.
             self.assertEqual(payload["command"], "check")
             self.assertEqual(payload["context"], str(target.resolve()))
             self.assertIsNone(payload["error_code"])
-            self.assertTrue(payload["next_actions"])
+            self.assertEqual(payload["next_actions"], [])
+            self.assertEqual(payload["check"]["warnings"], [])
             self.assertTrue(payload["ok"])
             self.assertTrue(payload["check"]["ok"])
 
@@ -8164,7 +8169,11 @@ This records a reusable write-safety pattern instead of a current task fact.
             target = workspace / "docs" / "ai"
             self.assertTrue((workspace / "AGENTS.md").exists(), init.stdout)
             self.assertTrue((target / "AGENTS.md").exists(), init.stdout)
-            self.assertTrue((target / "reference" / "System_Manual.md").exists(), init.stdout)
+            exported = target / "reference" / "System_Manual.md"
+            self.assertFalse(exported.exists())
+            subprocess.run([str(acf_exe), "help", "task"], cwd=workspace, check=True, capture_output=True)
+            subprocess.run([str(acf_exe), "manual", "export", str(exported)], cwd=workspace, check=True, capture_output=True)
+            self.assertEqual(exported.read_bytes(), (acf.TEMPLATE_DIR / "reference/System_Manual.md").read_bytes())
 
             status = subprocess.run(
                 [str(acf_exe), "status", "--json"],

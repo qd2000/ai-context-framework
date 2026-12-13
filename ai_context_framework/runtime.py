@@ -404,116 +404,6 @@ KNOWLEDGE_STOPWORDS = {
     "通过",
 }
 
-MINIMAL_AGENTS = """本文件告诉 AI 助手如何进入、理解和协助本项目。
-
-本目录是简化版 AI 上下文根目录。默认只读取当前有效上下文和核心规则，其他资料按需读取。
-
----
-
-## 默认读取顺序
-
-1. `active/Context.md`
-2. `rules/Always_Active.md`
-3. `active/Feedback_Inbox.md`（仅当存在 Open 条目或需要整理人工反馈时）
-4. `active/Task_Plan.md`（读取后按 `## 规划依据` 追溯当前大任务需要对齐的 reference 规划文档）
-5. `active/Current_Task.md`（仅当任务状态为 Active 时）
-
-如果用户在当前消息中已给出明确任务，以用户当前消息为准。
-
----
-
-## CLI 辅助维护
-
-如果项目可用 `acf` 命令，维护上下文时优先考虑使用它完成确定性操作。
-
-- 开始维护前，可先运行 `acf status --json` 确认上下文位置和当前状态。
-- 新增或更新当前计划、规划依据、当前任务、资料索引、知识草案、归档、worklog、ADR、section 或 table 时，优先考虑 `acf plan`（包括 `acf plan reference`）、`acf task`、`acf knowledge`、`acf archive`、`acf new`、`acf edit`、`acf writeback` 和 `acf check`。
-- 需要参数细节时，先查看 `acf --help`；如果项目包含系统手册，再按需读取 System Manual。
-
-`acf` 只负责结构化落盘、检查和草案生成，不替代人或 AI 对事实和语义的判断。
-
----
-
-## 目录结构
-
-```text
-active/      当前阶段上下文、人工反馈 inbox、当前大任务计划和当前任务
-rules/       核心规则
-reference/   长期背景、资料索引、知识索引和决策索引
-decisions/   重要决策详情
-worklog/     整理后的工作记录
-archive/     历史归档和 `archive/feedback/` 已处理反馈归档，默认不读取
-```
-
----
-
-## 按需读取指引
-
-| 场景 | 读取文件 |
-|---|---|
-| 需要理解长期背景 | `reference/Project_Brief.md` |
-| 需要整理人工反馈、问题、需求和计划碎片 | `active/Feedback_Inbox.md` |
-| 需要追溯重要决策 | `reference/Decisions_Index.md` -> `decisions/ADR-*.md` |
-| 涉及项目通用约束 | `rules/Project_Rules.md` |
-| 需要了解近期进展 | `worklog/Worklog_Index.md` |
-| 涉及外部资料来源 | `reference/Sources_Index.md` |
-| 需要追溯可复用经验 | `reference/Knowledge_Index.md` -> `reference/knowledge/*.md` |
-| 需要整理、归纳、精简上下文 | `reference/Context_Curation_Prompt.md` |
-
----
-
-## 事实源优先级
-
-1. 用户当前消息
-2. `active/Current_Task.md`
-3. `active/Task_Plan.md`
-4. `active/Context.md`
-5. `active/Feedback_Inbox.md`（只作为待整理信号，不作为已确认事实）
-6. `reference/Decisions_Index.md`
-7. ADR 文件
-8. `reference/Knowledge_Index.md`
-9. `worklog/`
-10. `archive/`
-
-knowledge 是可复用经验层，不是当前事实源；worklog 是历史过程记录，不等于当前事实；archive 默认不读取。
-
----
-
-## 注意力治理与上下文预算
-
-- 默认上下文只保留当前目标、当前事实、当前任务和下一步。
-- 整理事实时优先读取 changed files、`active/`、相关索引和最近 worklog。
-- 不为 curation 默认读取 archive 或全部历史日志；curation draft 不进入默认读取路径。
-- 写入前必须判断唯一权威位置；能更新旧表述时，不追加重复事实。
-- 低优先级文件不得重复完整表述高优先级事实；能引用权威位置时，不复制原文。
-
----
-
-## 会话结束回写建议
-
-重要协作结束时，AI 不应默认重复打印完整回写建议清单。先判断是否存在可确定写入的内容；有则优先落盘或生成可审阅草案，最终报告只列出实际变更、草案路径、验证结果和仍需人工判断的风险。
-
-处理规则：
-
-1. 当前任务或计划状态变化：优先使用 `acf task ...` 或 `acf plan ...` 更新 `active/Current_Task.md`、`active/Task_Plan.md`；工具不能表达时，再用 `acf edit ...` 精确更新相关 section 或表格。
-2. 新的人工反馈、问题、需求碎片：优先写入或更新 `active/Feedback_Inbox.md`；如果无法确定归属，生成 `acf writeback draft ...` 草案，不把反馈直接写成当前事实。
-3. 已验证的当前事实：只在与当前阶段仍相关、且证据明确时更新 `active/Context.md`；写入前先查旧表述，能 replace 时不 append；一次性过程不写入 Context。
-4. 今日工作记录：完成了可复述的工作或验证后，优先使用 `acf new worklog ...` 记录整理后的摘要；同日已有记录且需要补记时使用 `--append --json`，需要重建时才使用 `--force`；不要写入原始日志或大段命令输出。
-5. Knowledge 候选：优先使用 `acf knowledge draft ...` 生成草案；只有经审阅或任务明确要求时，才 apply 到 `reference/Knowledge_Index.md`。
-6. Archive 候选：旧当前任务或旧大任务计划优先使用 `acf archive ...`；其他归档建议先生成 writeback 草案，等待人工确认归档位置。
-7. ADR 或规则候选：已经形成稳定决策时使用 `acf new adr ...` 或更新 rules；只是建议或待确认事项时生成 writeback 草案。
-8. 注意力治理候选：发现重复、过期或权威位置不清的信息时，生成 `acf writeback draft ...` 草案，列出当前事实变更、唯一权威位置、仅保留为历史的信息和待确认信号。
-
-最终回复规则：
-
-- 只报告本轮实际修改的文件、生成的草案、执行的检查和检查结果。
-- 对没有变化的类别，不输出“无需更新”清单。
-- 如果存在应回写但本轮不能安全落盘的内容，只报告草案路径或明确的人工待确认项。
-- 不把 usage event log、原始测试输出、完整对话或 Feedback_Inbox 随想直接写入权威事实源。
-- 不把 writeback draft 或 curation draft 加入默认读取路径。
-"""
-
-
 from ai_context_framework.runtime_parts import (
     archive_workstream as runtime_archive_workstream,
     check as runtime_check,
@@ -582,6 +472,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    from ai_context_framework.commands.manual import register_manual_parsers
+    register_manual_parsers(subparsers, add_json_argument)
     status_check_commands.register_status_parser(subparsers, add_json_argument, status_command)
 
     next_status_commands.register_next_parser(

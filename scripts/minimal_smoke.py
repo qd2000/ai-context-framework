@@ -590,7 +590,7 @@ class SmokeRunner:
                     "--content",
                     "Smoke human note.",
                     "--related",
-                    "reference/System_Manual.md",
+                    "reference/Project_Brief.md",
                     "--json",
                 ]
             )

@@ -14,7 +14,7 @@ def infer_context_profile(root: Path) -> str:
     # `acf new rule` may add Rules_Index.md to an otherwise minimal context.
     # That single optional index should not opt the whole context into the
     # standard profile's required file set.
-    standard_only_files.discard("rules/Rules_Index.md")
+    standard_only_files.difference_update({"rules/Rules_Index.md", "archive/.gitkeep"})
     if any((root / rel_path).exists() for rel_path in standard_only_files):
         return "standard"
     return "minimal"

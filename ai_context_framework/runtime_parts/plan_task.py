@@ -432,21 +432,7 @@ def current_task_path(root: Path) -> Path:
 
 
 def render_empty_current_task() -> str:
-    return render_current_task(
-        "Empty",
-        "无。",
-        "无。",
-        "无。",
-        ["无。"],
-        "暂无当前任务。",
-        ["无。"],
-        ["无。"],
-        ["无。"],
-        ["无。"],
-        ["遵守当前项目规则。"],
-        ["无。"],
-        ["无。"],
-    )
+    return read_text(TEMPLATE_DIR / "active" / "Current_Task.md")
 
 
 def task_start_command(args: argparse.Namespace) -> int:

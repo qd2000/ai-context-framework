@@ -8,6 +8,8 @@
 
 ## 当前有效自动化合同
 
+新项目初始化后运行 `acf check --strict --budget`。工具说明优先从离线 `acf help <topic>` 读取，自动化不依赖项目内手册或日期示例。旧项目瘦身先用 `acf upgrade --slim --dry-run --json` 核对 files 报告，明确执行时再用 `--apply`。保留项不得由脚本按标题猜测后删除。
+
 本节只描述当前有效的自动化合同。已归档工作流（WS012）与已退役能力（Project Observer）的说明集中在 `## 历史演进说明` 章节，不再作为当前执行路线。
 
 ### Continuation work-selection 模式

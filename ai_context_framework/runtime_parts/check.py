@@ -35,6 +35,8 @@ def extract_heading_value(path: Path, heading: str) -> str | None:
         if line.strip() == heading:
             for candidate in lines[index + 1 :]:
                 value = candidate.strip()
+                if value.startswith("#"):
+                    return None
                 if not value or value == "---":
                     continue
                 return value
@@ -773,6 +775,9 @@ def check_context(path: Path, profile: str, strict: bool) -> CheckResult:
     path = path.resolve()
 
     for dirname in required_dirs(profile):
+        # Git omits empty daily directories. The first worklog creates its parent.
+        if dirname == "worklog/daily" and not (path / dirname).exists():
+            continue
         if not (path / dirname).is_dir():
             errors.append(f"missing directory: {dirname}")
 

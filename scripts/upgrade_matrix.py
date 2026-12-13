@@ -128,6 +128,9 @@ class UpgradeMatrixRunner:
         if not init_step["ok"]:
             raise RuntimeError(f"failed to seed fixture {fixture['fixture']}: {init_step}")
 
+        # Old projects carried template placeholders even before fixture edits.
+        # Seed this independently of the current, placeholder-free init.
+        shutil.copyfile(ROOT / "tests/fixtures/v103_Project_Brief.md", context / "reference/Project_Brief.md")
         for rel in fixture.get("remove_paths", []):
             target = context / rel
             if target.is_dir():

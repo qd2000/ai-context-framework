@@ -2,6 +2,12 @@
 
 本文件记录 ACF 稳定版本的用户可见变化。完整实现证据、测试矩阵和 Workstream 归档仍保存在 `docs/ai/archive/workstreams/` 与 `docs/ai/worklog/`；本文件只保留发布级摘要。
 
+## v0.0.3.104 — 未发布
+
+- 新项目使用紧凑的全局上下文、空任务、计划与反馈表。任务启动后生成详情，清空或归档后恢复空态，继续兼容旧版完整章节。
+- standard 和 minimal 默认不复制完整手册及每日日期示例。新增离线 `acf help <topic>` 和 `acf manual export [路径]`。
+- `acf upgrade --slim` 默认预览，显式 `--apply` 才替换已识别的原始脚手架、移除未被引用的原版手册及日期示例。逐文件报告保留原因。普通升级不自动瘦身。
+
 ## v0.0.3.103 — 未发布
 
 - `archive list`、`continuation list` 及其 directive/effect 列表、feedback/human/knowledge 列表、plan reference/stage 列表、workstream 及其 stage/authorization 列表、`worktree list`、`log projects`、`log tail`、`log issues`、`log issue list` 默认最多 20 条、16 KiB。使用正数 `--limit`，从 `--offset 0` 开始。全量用 `--all`，跨项目范围仍由 `--all-projects` 控制。日志尾部从最新事件向前分页，页内保持时间顺序。

@@ -79,11 +79,10 @@ STANDARD_FILES = (
     "reference/Sources_Index.md",
     "reference/sources/.gitkeep",
     "reference/knowledge/.gitkeep",
-    "reference/System_Manual.md",
     "decisions/ADR-0001-template.md",
     "worklog/Worklog_Index.md",
-    "worklog/daily/YYYY-MM-DD.md",
     "worklog/knowledge-drafts/.gitkeep",
+    "archive/.gitkeep",
     "archive/Archive_Index.md",
     "archive/tasks/.gitkeep",
     "archive/plans/.gitkeep",
@@ -126,3 +125,12 @@ MINIMAL_FILES = (
     "archive/plans/.gitkeep",
     "archive/feedback/.gitkeep",
 )
+
+
+def minimal_agents() -> str:
+    """Derive the minimal entry from the same offline template."""
+    text = (TEMPLATE_DIR / "AGENTS.md").read_text(encoding="utf-8")
+    return "".join(line for line in text.splitlines(keepends=True)
+                   if not line.startswith("| 人工笔记 /")).replace(
+        "、`reference/Architecture.md`、`reference/Tech_Context.md`", ""
+    )

@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import shutil
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from ai_context_framework.json_contract import dry_run_enabled, emit_write_result
 from ai_context_framework.models import CheckResult
 from ai_context_framework.paths import require_context_root
-from ai_context_framework.templates import MINIMAL_DIRS, MINIMAL_FILES, TEMPLATE_DIR
+from ai_context_framework.templates import MINIMAL_DIRS, MINIMAL_FILES, STANDARD_DIRS, STANDARD_FILES, TEMPLATE_DIR
 
 
 MaybeCheckAfter = Callable[[argparse.Namespace, Path, str | None], CheckResult | None]
@@ -32,7 +31,7 @@ def init_command(
     changed_files = planned_init_files(target, args.profile, args.force_root_agent)
     if not dry_run:
         if args.profile == "standard":
-            shutil.copytree(TEMPLATE_DIR, target, dirs_exist_ok=True)
+            copy_selected_files(TEMPLATE_DIR, target, STANDARD_FILES, STANDARD_DIRS)
         else:
             copy_selected_files(TEMPLATE_DIR, target, MINIMAL_FILES, MINIMAL_DIRS)
             write_minimal_overrides(target)
@@ -144,5 +143,7 @@ def register_upgrade_parser(
     )
     upgrade_parser.add_argument("path", nargs="?", type=Path)
     upgrade_parser.add_argument("--plan", action="store_true", help="print a read-only upgrade assessment plan")
+    upgrade_parser.add_argument("--slim", action="store_true", help="preview exact matches to legacy scaffolding")
+    upgrade_parser.add_argument("--apply", action="store_true", help="apply the --slim preview")
     add_write_arguments(upgrade_parser)
     upgrade_parser.set_defaults(func=handler)
