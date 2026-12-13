@@ -106,6 +106,62 @@ class ContextRoutingTests(unittest.TestCase):
         )
         return context / "active" / "workstreams" / f"{workstream_id}.md"
 
+    def test_route_budget_and_empty_state_fields(self):
+        from ai_context_framework.context_budget import context_budget_warnings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_context(Path(tmp))
+            first = self.add_active(root, "WS101")
+            second = self.add_active(root, "WS102")
+            second.write_bytes(second.read_bytes() + b"\n" + b"x" * 1200)
+            status = self.assert_ok(["status", str(root)])
+            self.assertIsNone(status["selected_workstream"])
+            self.assertIsNone(status["error_code"])
+            for key in ("selected_context_files", "selection_errors", "changed_files", "next_actions"):
+                self.assertEqual(status[key], [])
+            detail = self.assert_ok(["workstream", "context", "WS101", str(root)])
+            self.assertIsNone(detail["workstream"]["current_stage"])
+            self.assertEqual(detail["workstream"]["merge_targets"], [])
+            self.assertNotIn("total_count", detail)
+            inbox = "active/Feedback_Inbox.md"
+            self.assertNotIn(inbox, status["global_context_files"])
+            path = root / inbox
+            path.write_text(path.read_text(encoding="utf-8").replace(
+                "| 暂无 |  |  |  |  |  |", "| F001 | Open | Bug | Test | User | Review |"),
+                encoding="utf-8")
+            first.write_bytes(first.read_bytes() + ("\r\n" + "中" * 300).encode() * 30)
+            route = self.assert_ok(["next", str(root), "--workstream", "WS101"])
+            self.assertIn(inbox, route["global_context_files"])
+            files = route["global_context_files"] + route["selected_context_files"]
+            route["selected_context_files"].append(route["selected_context_files"][0])
+            warnings = context_budget_warnings(root, route)
+            chain = next(w for w in warnings if w["kind"] == "chain")
+            self.assertEqual(chain["byte_count"], sum((root / name).stat().st_size for name in files))
+            self.assertEqual(chain["hard_limit"], 49152)
+            self.assertFalse(any("WS102" in w["path"] for w in warnings))
+            code, payload, _ = self.run_json(["check", str(root), "--budget", "--workstream", "WS102"])
+            self.assertNotEqual(code, 0)
+            self.assertTrue(any("1200 characters" in error for error in payload["check"]["errors"]))
+
+    def test_independent_hard_budget_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.make_context(Path(tmp))
+            path = root / "active/Context.md"
+            original = path.read_bytes()
+            check = ["check", str(root), "--strict"]
+            path.write_bytes(original + b"\n" + b"x" * 501)
+            soft = self.assert_ok([*check, "--budget"])
+            self.assertIn("soft", [w["severity"] for w in soft["context_warnings"] if w["kind"] == "line_length"])
+            for kind, data in [("line_length", b"x" * 1001), ("context", b"a\n" * 241),
+                               ("chain", ("中" * 300 + "\n").encode() * 28)]:
+                path.write_bytes(original + b"\n" + data)
+                self.assert_ok(check)
+                for flags in (["--budget"], ["--strict", "--budget"]):
+                    code, payload, _ = self.run_json(["check", str(root), *flags])
+                    self.assertNotEqual(code, 0)
+                    self.assertFalse(payload["check"]["ok"])
+                    self.assertIn(kind, [w["kind"] for w in payload["context_warnings"] if w["severity"] == "hard"])
+
     def test_default_is_global_only_even_with_one_active_workstream(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             context = self.make_context(Path(tmp))

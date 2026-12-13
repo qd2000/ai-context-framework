@@ -23,7 +23,17 @@ def emit_query(args: argparse.Namespace, payload: dict[str, object]) -> int:
         for warning in payload.get("context_warnings", []):
             if isinstance(warning, dict):
                 print("WARN: " + str(warning.get("message", warning)))
-        print(payload.get("recommended_entry") or payload.get("command"))
+        for error in payload.get("selection_errors", []):
+            print(f"ERROR: {error}")
+        entry = payload.get("recommended_entry")
+        if isinstance(entry, dict):
+            print(f"Next: {entry['command']}")
+            print(f"Why: {entry['reason']}")
+            files = entry.get("files") or payload.get("selected_context_files")
+            if files:
+                print("Read: " + ", ".join(files))
+        else:
+            print(payload["command"])
     return 0 if payload.get("ok", True) else EXIT_INPUT_ERROR
 
 

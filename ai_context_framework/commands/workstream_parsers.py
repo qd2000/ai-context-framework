@@ -14,6 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from ai_context_framework.pagination import add_page_arguments
+
 from ai_context_framework.commands import workstream_authorization as workstream_authorization_commands
 from ai_context_framework.constants import (
     DEFAULT_STALE_DAYS,
@@ -89,6 +91,7 @@ def register_workstream_parsers(
 
     workstream_list_parser = workstream_subparsers.add_parser("list", help="list Workstream index entries")
     workstream_list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(workstream_list_parser)
     add_json_argument(workstream_list_parser)
     workstream_list_parser.set_defaults(func=handlers["list"])
 
@@ -151,6 +154,7 @@ def register_workstream_parsers(
     workstream_stage_list_parser = workstream_stage_subparsers.add_parser("list", help="list Workstream internal stages")
     workstream_stage_list_parser.add_argument("id", type=validate_workstream_id, help="Workstream id, for example WS004")
     workstream_stage_list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(workstream_stage_list_parser)
     add_json_argument(workstream_stage_list_parser)
     workstream_stage_list_parser.set_defaults(func=handlers["stage-list"])
 

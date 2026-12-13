@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 from typing import Iterable
 
-from ai_context_framework.constants import JSON_SCHEMA_VERSION
-from ai_context_framework.json_contract import json_enabled, print_json, set_result_payload
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.observability import acf_home, usage_project_dir
 from ai_context_framework.paths import infer_context_profile, infer_project_root, is_context_root
 
@@ -260,6 +260,7 @@ def register_log_projects_parser(subparsers, add_json_argument) -> None:
     parser.add_argument("--scan-root", type=Path, action="append", default=None, help="scan for real context roots; can be repeated")
     parser.add_argument("--min-events", type=int, default=0, help="minimum event count for listed projects")
     parser.add_argument("--include-unresolved", action="store_true", help="include log-only projects not matched to scan roots")
+    add_page_arguments(parser)
     add_json_argument(parser)
     parser.set_defaults(func=log_projects_command)
 
@@ -271,10 +272,6 @@ def log_projects_command(args: argparse.Namespace) -> int:
         min_events=max(0, int(getattr(args, "min_events", 0) or 0)),
         include_unresolved=bool(getattr(args, "include_unresolved", False)),
     )
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        print(f"projects: {payload['raw_project_count']}")
-        print(f"events: {payload['raw_event_count']}")
-    return 0
+    return emit_page(args, payload, "projects",
+                     header=f"projects: {payload['raw_project_count']}\nevents: {payload['raw_event_count']}",
+                     line=lambda r: f"{r['project_id']}\t{r['classification']}\t{r['event_count']}")

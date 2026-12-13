@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from ai_context_framework.tables import find_table, split_table_line
+
 
 DEFAULT_CONTEXT_BUDGETS: Mapping[str, tuple[int, int]] = {
     'active/Context.md': (240, 32 * 1024),
@@ -54,24 +56,6 @@ def _warning(path: str, text: str, line_limit: int, byte_limit: int, *, kind: st
     }
 
 
-def _append_file_warning(
-    warnings: list[dict[str, object]],
-    root: Path,
-    path: Path,
-    line_limit: int,
-    byte_limit: int,
-    *,
-    kind: str,
-) -> None:
-    if not path.is_file():
-        return
-    text = path.read_text(encoding='utf-8')
-    line_count, byte_count = _measure(text)
-    if line_count <= line_limit and byte_count <= byte_limit:
-        return
-    warnings.append(_warning(path.relative_to(root).as_posix(), text, line_limit, byte_limit, kind=kind))
-
-
 def _selected_workstream_id(routing: Mapping[str, object] | None) -> str | None:
     if not routing:
         return None
@@ -88,39 +72,83 @@ def _selected_workstream_id(routing: Mapping[str, object] | None) -> str | None:
     return str(workstream_id) if workstream_id else None
 
 
+GLOBAL_CONTEXT_FILE_ORDER = (
+    "AGENTS.md",
+    "rules/Always_Active.md",
+    "active/Context.md",
+    "active/Task_Plan.md",
+    "active/Current_Task.md",
+    "active/Workstreams.md",
+)
+
+def global_context_files(root: Path) -> list[str]:
+    files = [name for name in GLOBAL_CONTEXT_FILE_ORDER if (root / name).is_file()]
+    inbox = "active/Feedback_Inbox.md"
+    if (root / inbox).is_file():
+        lines = (root / inbox).read_text(encoding="utf-8").splitlines()
+        try:
+            table = find_table(lines, "| ID | 状态 | 类型 | 内容 | 来源 | 后续处理 |")
+        except SystemExit:
+            # Structural errors belong to check. Budget conservatively if unreadable.
+            files.append(inbox)
+        else:
+            rows = map(split_table_line, lines[table.body_start:table.body_end])
+            if any(len(row) >= 2 and row[0] != "暂无" and row[1] == "Open" for row in rows):
+                files.append(inbox)
+    return files
+
+
 def context_budget_warnings(
     root: Path,
     routing: Mapping[str, object] | None = None,
 ) -> list[dict[str, object]]:
-    """Return warnings without scanning all active Workstream content."""
-    warnings: list[dict[str, object]] = []
-    _append_file_warning(
-        warnings, root, root / 'active' / 'Context.md', *DEFAULT_CONTEXT_BUDGETS['active/Context.md'], kind='context'
-    )
-    _append_file_warning(
-        warnings, root, root / 'active' / 'Current_Task.md', *DEFAULT_CONTEXT_BUDGETS['active/Current_Task.md'], kind='current_task'
-    )
+    """Measure exactly the selected route, retaining existing per-file guards."""
+    routing = routing or {}
+    ws = _selected_workstream_id(routing)
+    files = routing.get("global_context_files")
+    paths = list(files) if isinstance(files, list) else global_context_files(root)
+    selected = routing.get("selected_context_files") or [f"active/workstreams/{ws}.md"]
+    if ws:
+        paths.extend(selected)
+    warnings = []
+    total_lines = total_bytes = 0
+    seen = set()
+    for name in paths:
+        path = (root / name).resolve()
+        if path in seen or not path.is_relative_to(root.resolve()) or not path.is_file():
+            continue
+        seen.add(path)
+        text = path.read_bytes().decode("utf-8")
+        lines = text.splitlines()
+        total_lines += len(lines)
+        total_bytes += len(text.encode("utf-8"))
+        longest = max(map(len, lines), default=0)
+        if longest > 500:
+            number = next(i for i, line in enumerate(lines, 1) if len(line) == longest)
+            warnings.append(dict(kind="line_length", path=name, line_number=number,
+                                 char_count=longest, soft_limit=500, hard_limit=1000,
+                                 severity="hard" if longest > 1000 else "soft",
+                                 message=f"{name}:{number} longest line: {longest} characters (500/1000)"))
 
-    workstream_id = _selected_workstream_id(routing)
-    if not workstream_id:
-        return warnings
-    detail = root / 'active' / 'workstreams' / f'{workstream_id}.md'
-    _append_file_warning(
-        warnings, root, detail, *DEFAULT_CONTEXT_BUDGETS['selected_workstream'], kind='selected_workstream'
-    )
-    if not detail.is_file():
-        return warnings
-    activity = _section_body(detail.read_text(encoding='utf-8'), '## Activity Log')
-    if not activity:
-        return warnings
-    line_limit, byte_limit = DEFAULT_CONTEXT_BUDGETS['selected_activity_log']
-    line_count, byte_count = _measure(activity)
-    if line_count > line_limit or byte_count > byte_limit:
-        warnings.append(_warning(
-            f'active/workstreams/{workstream_id}.md#Activity Log',
-            activity,
-            line_limit,
-            byte_limit,
-            kind='selected_activity_log',
-        ))
+        def check_part(label: str, body: str, key: str, kind: str) -> None:
+            item = _warning(label, body, *DEFAULT_CONTEXT_BUDGETS[key], kind=kind)
+            if item["reasons"]:
+                warnings.append(dict(item, severity="hard"))
+
+        if name in ("active/Context.md", "active/Current_Task.md"):
+            check_part(name, text, name, path.stem.lower())
+        if ws and name in selected:
+            check_part(name, text, "selected_workstream", "selected_workstream")
+            check_part(name + "#Activity Log", _section_body(text, "## Activity Log"),
+                       "selected_activity_log", "selected_activity_log")
+
+    soft, hard = (32768, 49152) if ws else (16384, 24576)
+    if total_bytes > soft or (not ws and total_lines > 300):
+        severity = "hard" if total_bytes > hard or (not ws and total_lines > 400) else "soft"
+        route = "selected" if ws else "global"
+        warnings.append(dict(kind="chain", path=route, files=list(dict.fromkeys(paths)),
+                             byte_count=total_bytes, line_count=total_lines,
+                             soft_limit=soft, hard_limit=hard, severity=severity,
+                             message=f"{route} chain ({severity}): {total_bytes} bytes ({soft}/{hard}), "
+                                     f"{total_lines} lines" + ("" if ws else " (300/400)")))
     return warnings

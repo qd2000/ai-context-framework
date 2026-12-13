@@ -8,6 +8,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.json_contract import dry_run_enabled, emit_write_result, json_enabled, print_json, set_result_payload
 from ai_context_framework.front_matter import format_front_matter, parse_front_matter
 from ai_context_framework.markers import (
@@ -226,13 +228,8 @@ def knowledge_list_command(args: argparse.Namespace, *, deps: KnowledgeDependenc
         "error_code": None,
         "next_actions": [],
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        for row in rows:
-            print(f"{row.get('ID')} {row.get('状态')} {row.get('标题')}")
-    return 0
+    return emit_page(args, payload, "knowledge",
+                     line=lambda r: f"{r['ID']} {r['状态']} {r['标题']}")
 
 
 def knowledge_show_command(args: argparse.Namespace, *, deps: KnowledgeDependencies) -> int:
@@ -345,6 +342,7 @@ def register_knowledge_parsers(
 
     knowledge_list_parser = knowledge_subparsers.add_parser("list", help="list knowledge entries")
     knowledge_list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(knowledge_list_parser)
     add_json_argument(knowledge_list_parser)
     knowledge_list_parser.set_defaults(func=list_handler)
 

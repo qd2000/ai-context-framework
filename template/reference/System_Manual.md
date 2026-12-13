@@ -8,6 +8,14 @@
 
 入口文件请查看：`AGENTS.md`
 
+### CLI 输出与预算
+
+`acf --help` 按职责分组，`acf --help-all` 展开所有命令。
+
+列表默认从 `--offset 0` 开始，最多 `--limit 20` 条或 16 KiB UTF-8，先到先停。JSON 的 `total_count` 为过滤后总数，`returned_count` 为本页条数。若 `truncated` 为真，用 `next_offset` 继续。单条放不下时返回空页和空游标，按提示改用 `--all`。跨项目全量盘点用 `acf continuation list --all-projects --all --json`。GC 默认汇总保留原因，`acf log gc --include-kept --json` 导出完整明细。分页不缩小 `--apply` 的清理范围。
+
+`acf check --budget` 在超过硬限时失败，可与 `--strict`、`--workstream WS001` 组合。全局链软限为 16 KiB 或 300 行，硬限为 24 KiB 或 400 行。选中 Workstream 后整链为 32 / 48 KiB。仅有 Open 反馈才加入收件箱，每个文件计一次。单行软硬限为 500 / 1,000 字符。保留单文件与 Activity Log 检查。单独使用 `--strict` 时预算只告警。
+
 ---
 
 ## 1. active/ 使用规则

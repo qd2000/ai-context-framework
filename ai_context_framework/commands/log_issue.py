@@ -19,6 +19,8 @@ import re
 import time
 from pathlib import Path
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.constants import EXIT_INPUT_ERROR, JSON_SCHEMA_VERSION
 from ai_context_framework.json_contract import json_enabled, print_json, set_result_payload
 from ai_context_framework.observability import acf_home, utc_now_iso
@@ -252,10 +254,8 @@ def log_issue_list_command(args: argparse.Namespace) -> int:
     )
     if status is not None:
         groups = [group for group in groups if str(group.get("status")) == status]
-    limit = max(0, int(getattr(args, "limit", 100) or 0))
-    paged = groups[:limit] if limit else groups
     log_commands = _log_commands()
-    public = sanitize_public_payload(paged)
+    public = sanitize_public_payload(groups)
     assert isinstance(public, list)
     payload: dict[str, object] = {
         "schema_version": JSON_SCHEMA_VERSION,
@@ -267,7 +267,6 @@ def log_issue_list_command(args: argparse.Namespace) -> int:
         "log_path_count": len(paths),
         "status_filter": status,
         "issue_count": len(groups),
-        "returned_count": len(paged),
         "ledger_path": str(ledger_path()),
         "summary": log_commands._issue_summary(groups),
         "issues": public,
@@ -277,7 +276,7 @@ def log_issue_list_command(args: argparse.Namespace) -> int:
             "Use `acf log issue resolve|supersede|reject|reopen <fingerprint> --reason ...` to record a durable disposition.",
         ],
     }
-    return _emit(args, payload)
+    return emit_page(args, payload, "issues", line=lambda r: str(r["fingerprint"]))
 
 
 def log_issue_show_command(args: argparse.Namespace) -> int:
@@ -405,7 +404,7 @@ def register_log_issue_parser(subparsers, add_json_argument) -> None:
     list_parser.add_argument("path", nargs="?", type=Path)
     list_parser.add_argument("--all-projects", action="store_true")
     list_parser.add_argument("--status", choices=STATUSES, default=None)
-    list_parser.add_argument("--limit", type=int, default=100)
+    add_page_arguments(list_parser)
     add_json_argument(list_parser)
     list_parser.set_defaults(func=log_issue_list_command)
 

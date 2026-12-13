@@ -6,6 +6,8 @@ import argparse
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework import closeout_authorization
 from ai_context_framework.constants import JSON_SCHEMA_VERSION as CONTRACT_SCHEMA_VERSION
 from ai_context_framework.json_contract import (
@@ -52,6 +54,7 @@ def register_workstream_authorization_parsers(
         help="list project closeout policies and explicit approval records",
     )
     list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(list_parser)
     add_json_argument(list_parser)
     list_parser.set_defaults(func=workstream_authorization_list_command)
 
@@ -145,6 +148,19 @@ def _emit_closeout_authorization_command(
     }
     if message is not None:
         result["message"] = message
+    if ok and command == "workstream authorization list":
+        ledger = result.pop("authorization_ledger")
+        keys = ("policies", "approvals")
+        result["deny_count"] = sum(r.get("decision") == "deny" for r in ledger["policies"])
+        result["records"] = [(key, row) for key in keys for row in ledger[key]]
+
+        def project(page):
+            records = page.pop("records")
+            page["authorization_ledger"] = {
+                **ledger, **{key: [r for k, r in records if k == key] for key in keys}
+            }
+
+        return emit_page(args, result, "records", project=project, header=f"authorizations_listed (deny: {result['deny_count']})")
     contract_set_result_payload(args, result)
     if contract_json_enabled(args):
         contract_print_json(result)

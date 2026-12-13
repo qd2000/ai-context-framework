@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Iterable
 
+from ai_context_framework.pagination import add_page_arguments
+
 
 def register_round_effect_parsers(
     subparsers,
@@ -73,6 +75,7 @@ def register_round_effect_parsers(
     )
     list_parser.add_argument("path", nargs="?", type=Path)
     list_parser.add_argument("--task-id", default=None)
+    add_page_arguments(list_parser)
     add_json_argument(list_parser)
     list_parser.set_defaults(func=effect_list_command)
 

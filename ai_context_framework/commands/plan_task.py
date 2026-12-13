@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.json_contract import dry_run_enabled, emit_write_result, json_enabled, print_json, set_result_payload
 from ai_context_framework.markdown import replace_section_text
 from ai_context_framework.models import CheckResult, PlanReference
@@ -67,18 +69,11 @@ def plan_reference_list_command(args: argparse.Namespace, *, deps: PlanTaskDepen
         "context": str(root),
         **deps.plan_reference_payload(root, plan_path),
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        references = [PlanReference(item["path"], item["purpose"]) for item in payload["references"]]  # type: ignore[index]
-        if references:
-            print("\n".join(deps.render_plan_reference(reference) for reference in references))
-        else:
-            print("无。")
+    if not json_enabled(args):
         for warning in payload.get("reference_warnings", []):
             print(f"WARN: {warning}", file=sys.stderr)
-    return 0
+    return emit_page(args, payload, "references",
+                     line=lambda r: deps.render_plan_reference(PlanReference(r["path"], r["purpose"])), empty="无。")
 
 
 def plan_reference_add_command(args: argparse.Namespace, *, deps: PlanTaskDependencies) -> int:
@@ -332,17 +327,8 @@ def plan_stage_list_command(args: argparse.Namespace, *, deps: PlanTaskDependenc
         "error_code": None,
         "next_actions": [],
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        stages = payload["stages"]
-        if not stages:
-            print("no task stages")
-        for row in stages:
-            if isinstance(row, dict):
-                print(f"{row.get('id')}\t{row.get('status')}\t{row.get('parent')}\t{row.get('title')}")
-    return 0
+    return emit_page(args, payload, "stages",
+                     line=lambda r: f"{r.get('id')}\t{r.get('status')}\t{r.get('parent')}\t{r.get('title')}", empty="no task stages")
 
 
 def plan_stage_add_command(args: argparse.Namespace, *, deps: PlanTaskDependencies) -> int:
@@ -703,6 +689,7 @@ def register_plan_parsers(
 
     plan_reference_list_parser = plan_reference_subparsers.add_parser("list", help="list plan reference basis entries")
     plan_reference_list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(plan_reference_list_parser)
     add_json_argument(plan_reference_list_parser)
     plan_reference_list_parser.set_defaults(func=reference_list_handler)
 
@@ -729,6 +716,7 @@ def register_plan_parsers(
 
     plan_stage_list_parser = plan_stage_subparsers.add_parser("list", help="list task stages")
     plan_stage_list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(plan_stage_list_parser)
     add_json_argument(plan_stage_list_parser)
     plan_stage_list_parser.set_defaults(func=stage_list_handler)
 

@@ -33,6 +33,7 @@ try:
 except ImportError:  # pragma: no cover - Windows path.
     fcntl = None  # type: ignore[assignment]
 
+from ai_context_framework.pagination import emit_page
 from ai_context_framework.json_contract import json_enabled, print_json, set_result_payload
 from ai_context_framework import (
     continuation_coordination,
@@ -1121,6 +1122,16 @@ def _emit(args: argparse.Namespace, command: str, payload: Mapping[str, Any], ex
         **dict(payload),
     })
     assert isinstance(result, dict)
+    lists = {"continuation list": "tasks", "continuation effect list": "effects",
+             "continuation directive list": "directives"}
+    if result["ok"] and command in lists:
+        if command == "continuation list":
+            result["blocked_count"] = sum(t.get("compatibility") == "blocked" for t in result["tasks"])
+        header = result["status"]
+        if result.get("blocked_count"):
+            header += f" (blocked: {result['blocked_count']}, see --all --json)"
+        return emit_page(args, result, lists[command], header=header,
+                         line=lambda r: str(r.get("effect_id") or r.get("directive_id") or r.get("task_id") or r.get("task_key") or "-"))
     set_result_payload(args, result)
     if json_enabled(args):
         print_json(result)

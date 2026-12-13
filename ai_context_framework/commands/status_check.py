@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ai_context_framework.constants import EXIT_CHECK_FAILED, EXIT_INPUT_ERROR
-from ai_context_framework.context_budget import context_budget_warnings
+from ai_context_framework.context_budget import context_budget_warnings, global_context_files
 from ai_context_framework.front_matter import parse_front_matter
 from ai_context_framework.git_support import (
     current_branch,
@@ -105,24 +105,11 @@ def current_task_workstream_ids(root: Path) -> list[str]:
     return ordered
 
 
-GLOBAL_CONTEXT_FILE_ORDER = (
-    "AGENTS.md",
-    "rules/Always_Active.md",
-    "active/Context.md",
-    "active/Task_Plan.md",
-    "active/Current_Task.md",
-    "active/Workstreams.md",
-)
 SELECTION_SOURCE_PRIORITY = (
     "verified_worktree",
     "current_task",
     "explicit_cli",
 )
-
-
-def _global_context_files(root: Path) -> list[str]:
-    """Return the bounded default context chain without opening Workstream details."""
-    return [relative for relative in GLOBAL_CONTEXT_FILE_ORDER if (root / relative).is_file()]
 
 
 def _global_entry(root: Path, reason: str) -> dict[str, object]:
@@ -131,7 +118,7 @@ def _global_entry(root: Path, reason: str) -> dict[str, object]:
         "command": f"acf status {root} --json",
         "reason": reason,
         "priority": 1,
-        "files": _global_context_files(root),
+        "files": global_context_files(root),
     }
 
 
@@ -365,7 +352,7 @@ def workstream_entry_payload(
         "workstream_state": state,
         "context_mode": context_mode,
         "disclosure_level": disclosure_level,
-        "global_context_files": _global_context_files(root),
+        "global_context_files": global_context_files(root),
         "selected_workstream": selected_workstream,
         "selected_context_files": selected_context_files,
         "selection_source": selection_source,
@@ -398,8 +385,14 @@ def check_command(args: argparse.Namespace, *, check_context: CheckContext) -> i
     profile = args.profile or infer_context_profile(root)
     result = check_context(root, profile, args.strict)
     invocation_path = Path(args.path).resolve() if args.path is not None else Path.cwd()
-    routing = workstream_entry_payload(root, invocation_path=invocation_path)
+    routing = workstream_entry_payload(root, invocation_path=invocation_path,
+                                       explicit_workstream=getattr(args, "workstream", None))
+    if getattr(args, "workstream", None) or getattr(args, "budget", False):
+        if not routing["selection_ok"]:
+            result.errors.extend(routing["selection_errors"] or [routing["selection_error_code"]])
     context_warnings = context_budget_warnings(root, routing)
+    if getattr(args, "budget", False):
+        result.errors.extend(w["message"] for w in context_warnings if w["severity"] == "hard")
     payload: dict[str, object] = {
         "command": "check",
         "context": str(root),
@@ -541,5 +534,7 @@ def register_check_parser(
     check_parser.add_argument("path", nargs="?", type=Path)
     check_parser.add_argument("--profile", choices=("standard", "minimal"), default=None)
     check_parser.add_argument("--strict", action="store_true", help="treat placeholders as errors")
+    check_parser.add_argument("--budget", action="store_true", help="fail on hard context budget violations")
+    check_parser.add_argument("--workstream", type=validate_workstream_id, help="check the selected route")
     add_json_argument(check_parser)
     check_parser.set_defaults(func=handler)

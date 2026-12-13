@@ -2,6 +2,14 @@
 
 本文件记录 ACF 稳定版本的用户可见变化。完整实现证据、测试矩阵和 Workstream 归档仍保存在 `docs/ai/archive/workstreams/` 与 `docs/ai/worklog/`；本文件只保留发布级摘要。
 
+## v0.0.3.103 — 未发布
+
+- `archive list`、`continuation list` 及其 directive/effect 列表、feedback/human/knowledge 列表、plan reference/stage 列表、workstream 及其 stage/authorization 列表、`worktree list`、`log projects`、`log tail`、`log issues`、`log issue list` 默认最多 20 条、16 KiB。使用正数 `--limit`，从 `--offset 0` 开始。全量用 `--all`，跨项目范围仍由 `--all-projects` 控制。日志尾部从最新事件向前分页，页内保持时间顺序。
+- JSON 增加 `total_count`、`returned_count`、`truncated`、`next_offset`。读取状态的命令保留原有字段，包含空值。
+- `log gc --json` 默认返回计数、阻断原因统计和候选页。`--all` 展开全部候选，`--include-kept` 同时展开保留项。执行与回执始终覆盖完整计划。
+- `check --budget` 独立阻断硬限，`check --strict` 保持兼容。按实际读取链计算字节、行数与最长行。
+- `next` 输出可直接阅读的命令与路径。主帮助分组，`--help-all` 展开命令，拼写建议不会执行命令。保留精简入口并兼容未初始化 Workstream 的项目。
+
 ## v0.0.3.102 — 2026-09-29
 
 ### Continuation work-selection modes and deterministic artifact-handoff resume contract

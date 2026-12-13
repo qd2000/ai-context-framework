@@ -3213,10 +3213,10 @@ class CliTests(unittest.TestCase):
             self.assertTrue((target / "human" / "reports" / ".gitkeep").exists())
 
             agents_text = (target / "AGENTS.md").read_text(encoding="utf-8")
-            self.assertIn("## CLI 辅助维护", agents_text)
-            self.assertIn("acf status --json", agents_text)
+            self.assertLessEqual(len(agents_text.splitlines()), 40)
+            self.assertIn("acf status docs/ai --json", agents_text)
             self.assertIn("reference/System_Manual.md", agents_text)
-            self.assertEqual(agents_text.count("reference/Context_Curation_Prompt.md"), 1)
+            self.assertIn("acf --help", agents_text)
             human_text = (target / "human" / "Human_Notes.md").read_text(encoding="utf-8")
             self.assertIn("[[双链]]", human_text)
             human_index_text = (target / "human" / "Human_Index.md").read_text(encoding="utf-8")
@@ -3467,11 +3467,11 @@ class CliTests(unittest.TestCase):
                 "`acf worktree create`，未使用 worktree 的原任务逻辑不得受影响。"
             )
             agents_text = agents.read_text(encoding="utf-8")
-            self.assertIn(task_triggered_rule, agents_text)
+            self.assertIn("reference/System_Manual.md", agents_text)
             self.assertNotIn(legacy_resilient_rule, agents_text)
             self.assertNotIn(legacy_always_active_rule, always_active.read_text(encoding="utf-8"))
             agents.write_text(
-                agents_text.replace(task_triggered_rule, legacy_resilient_rule)
+                agents_text + "\n" + legacy_resilient_rule
                 + "\nProject-specific AGENTS note must remain.\n",
                 encoding="utf-8",
             )
@@ -3730,7 +3730,7 @@ class CliTests(unittest.TestCase):
             self.assertIn(str((standard / "human" / "Human_Notes.md").resolve()), standard_payload["changed_files"])
             self.assertTrue((standard / "human" / "Human_Index.md").exists())
             self.assertTrue((standard / "human" / "Human_Notes.md").exists())
-            self.assertIn("human/Human_Notes.md", (standard / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertIn("human/Human_Index.md", (standard / "AGENTS.md").read_text(encoding="utf-8"))
             self.assertIn("human", standard_payload["detected_features"])
 
             minimal_exit, minimal_stdout, minimal_stderr = self.run_cli_output(["upgrade", str(minimal), "--dry-run", "--json"])

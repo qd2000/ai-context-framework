@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.constants import JSON_SCHEMA_VERSION
 from ai_context_framework.json_contract import (
     check_after_enabled,
@@ -278,12 +280,9 @@ def log_status_command(args: argparse.Namespace) -> int:
 
 
 def log_tail_command(args: argparse.Namespace) -> int:
-    if args.limit < 0:
-        raise SystemExit("log tail limit cannot be negative")
     location = resolve_status_location(args.path)
     events = read_usage_events(location.project_root)
-    tail_events = events[-args.limit :] if args.limit else []
-    public_tail_events = sanitize_public_payload(tail_events)
+    public_tail_events = sanitize_public_payload(events[::-1])
     assert isinstance(public_tail_events, list)
     payload: dict[str, object] = {
         "command": "log tail",
@@ -291,15 +290,15 @@ def log_tail_command(args: argparse.Namespace) -> int:
         "project_root": str(location.project_root),
         "log_path": str(usage_log_path(location.project_root)),
         "limit": args.limit,
-        "event_count": len(tail_events),
+        "event_count": len(public_tail_events),
         "events": public_tail_events,
     }
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        for event in public_tail_events:
-            print(json.dumps(event, ensure_ascii=False, sort_keys=True))
-    return 0
+    def chronological(page):
+        page["events"].reverse()
+        page["event_count"] = page["returned_count"]
+
+    return emit_page(args, payload, "events", project=chronological,
+                     line=lambda event: json.dumps(event, ensure_ascii=False, sort_keys=True))
 
 
 def log_summarize_command(args: argparse.Namespace) -> int:
@@ -487,19 +486,8 @@ def log_issues_command(args: argparse.Namespace) -> int:
         groups = [group for group in groups if group.get("status") == "open"]
     total_issue_count = len(groups)
     occurrence_count = sum(int(group.get("count") or 0) for group in groups)
-    offset = max(0, int(getattr(args, "offset", 0) or 0))
-    limit = max(0, int(getattr(args, "limit", 100) or 0))
     summary_only = bool(getattr(args, "summary_only", False))
-    paged = groups[offset:]
-    if limit:
-        paged = paged[:limit]
-    has_more = offset + len(paged) < total_issue_count
-    if summary_only:
-        public_groups: list[dict[str, object]] = []
-    else:
-        sanitized = sanitize_public_payload(paged)
-        assert isinstance(sanitized, list)
-        public_groups = sanitized
+    public_groups = [] if summary_only else sanitize_public_payload(groups)
     path_limit = 20
     include_paths = bool(getattr(args, "include_paths", False))
     if include_paths or len(paths) <= path_limit:
@@ -518,27 +506,24 @@ def log_issues_command(args: argparse.Namespace) -> int:
         "log_paths": payload_paths,
         "issue_count": total_issue_count,
         "occurrence_count": occurrence_count,
-        "returned_count": len(paged),
-        "offset": offset,
-        "limit": limit,
-        "has_more": has_more,
+        "returned_count": 0,
+        "offset": 0 if args.all else args.offset,
+        "limit": None if args.all else args.limit,
+        "has_more": False,
         "summary_only": summary_only,
         "summary": {**_issue_summary(groups), "occurrence_count": occurrence_count},
         "issues": public_groups,
     }
+    if not summary_only:
+        return emit_page(args, payload, "issues",
+                         line=lambda r: f"[{r['severity']}] {r['fingerprint']} x{r['count']} {r['category']}: {r['text']}")
     if json_enabled(args):
         print_json(payload)
-    elif summary_only:
+    else:
         print(f"issues: {total_issue_count}")
         print(f"occurrences: {occurrence_count}")
         print(f"by_severity: {payload['summary']['by_severity']}")
         print(f"by_status: {payload['summary']['by_status']}")
-    else:
-        for group in public_groups:
-            print(
-                f"[{group['severity']}] {group['fingerprint']} x{group['count']} "
-                f"{group['category']}: {group['text']}"
-            )
     return 0
 
 
@@ -550,10 +535,9 @@ def register_log_issues_parser(subparsers, add_json_argument) -> None:
     parser.add_argument("path", nargs="?", type=Path)
     parser.add_argument("--all-projects", action="store_true")
     parser.add_argument("--open-only", action="store_true")
-    parser.add_argument("--limit", type=int, default=100)
-    parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--summary-only", action="store_true", help="omit the issue page and return summary counts only")
     parser.add_argument("--include-paths", action="store_true", help="include the full usage-log path list")
+    add_page_arguments(parser)
     add_json_argument(parser)
     parser.set_defaults(func=log_issues_command)
 
@@ -701,7 +685,7 @@ def register_log_parsers(
 
     log_tail_parser = log_subparsers.add_parser("tail", help="show recent usage events")
     log_tail_parser.add_argument("path", nargs="?", type=Path, help="context path or a directory inside a project")
-    log_tail_parser.add_argument("--limit", type=int, default=20, help="number of recent events to show")
+    add_page_arguments(log_tail_parser)
     add_json_argument(log_tail_parser)
     log_tail_parser.set_defaults(func=tail_handler)
 

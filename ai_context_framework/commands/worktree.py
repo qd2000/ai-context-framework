@@ -7,6 +7,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.git_support import (
     ALLOWED_NON_WORKSTREAM_KINDS,
     discover_git_project,
@@ -52,6 +54,10 @@ def _emit(args: argparse.Namespace, command: str, payload: dict[str, Any], *, ex
         "next_actions": [],
         **payload,
     }
+    if command == "worktree list" and result["ok"]:
+        return emit_page(args, result, "worktrees", header="status: listed",
+                         line=lambda r: f"{r.get('path')}\t{r.get('branch') or 'detached'}\t"
+                         f"{'clean' if r.get('clean') else 'dirty' if r.get('clean') is False else 'unknown'}")
     set_result_payload(args, result)
     if json_enabled(args):
         print_json(result)
@@ -65,13 +71,6 @@ def _emit(args: argparse.Namespace, command: str, payload: dict[str, Any], *, ex
                 print(f"branch: {target['branch']}")
             if target.get("path"):
                 print(f"worktree: {target['path']}")
-        if command == "worktree list":
-            for row in result.get("worktrees", []):
-                if isinstance(row, dict):
-                    print(
-                        f"{row.get('path')}\t{row.get('branch') or 'detached'}\t"
-                        f"{'clean' if row.get('clean') else 'dirty' if row.get('clean') is False else 'unknown'}"
-                    )
         if command == "worktree audit":
             for finding in result.get("findings", []):
                 if isinstance(finding, dict):
@@ -585,6 +584,7 @@ def register_worktree_parsers(
 
     worktree_list_parser = worktree_subparsers.add_parser("list", help="list Git worktrees and ACF bindings")
     worktree_list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(worktree_list_parser)
     add_json_argument(worktree_list_parser)
     worktree_list_parser.set_defaults(func=worktree_list_command)
 

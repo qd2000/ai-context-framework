@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import sys
 from pathlib import Path
@@ -22,6 +23,28 @@ from ai_context_framework.sensitive_data import redact_credential_like_text
 
 class SafeArgumentParser(argparse.ArgumentParser):
     """Argparse boundary that never echoes explicit credential-like values."""
+
+    def format_help(self) -> str:
+        if self.prog != "acf" or getattr(self, "full_help", False):
+            return super().format_help()
+        return """usage: acf [--json] COMMAND ... | acf --version
+
+Daily          status  next  check  task  plan  feedback
+Knowledge      knowledge  decisions  archive  human  review
+Collaboration  workstream  worktree
+Automation     continuation  clock  writeback
+Maintenance    init  upgrade  doctor  log  version
+
+Use acf --help-all for every command or acf COMMAND --help for options.
+"""
+
+    def _check_value(self, action, value):
+        if isinstance(action, argparse._SubParsersAction) and value not in action.choices:
+            matches = difflib.get_close_matches(value, action.choices, n=1)
+            hint = (f"Did you mean: {self.prog} {matches[0]}" if matches
+                    else f"See {self.prog} --help for available commands.")
+            self.exit(2, f"{self.prog}: unknown command\n{hint}\n")
+        return super()._check_value(action, value)
 
     def error(self, message: str) -> None:
         safe_message = redact_credential_like_text(message)[0]
@@ -98,7 +121,7 @@ def json_requested(argv: Sequence[str]) -> bool:
     return "--json" in argv
 
 
-def print_json(payload: dict[str, object]) -> None:
+def render_json(payload: dict[str, object]) -> str:
     payload.setdefault("schema_version", JSON_SCHEMA_VERSION)
     payload.setdefault("error_code", None)
     payload.setdefault("next_actions", [])
@@ -111,7 +134,11 @@ def print_json(payload: dict[str, object]) -> None:
             # JSON escapes preserve the exact Unicode value after parsing while
             # keeping machine output writable on legacy Windows code pages.
             rendered = json.dumps(payload, ensure_ascii=True, sort_keys=True)
-    print(rendered)
+    return rendered
+
+
+def print_json(payload: dict[str, object]) -> None:
+    print(render_json(payload))
 
 
 def check_payload(result: CheckResult) -> dict[str, object]:

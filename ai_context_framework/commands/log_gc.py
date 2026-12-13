@@ -17,10 +17,13 @@ explicit ``--apply`` and writes a reviewable receipt.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from ai_context_framework.pagination import add_page_arguments, emit_page
 
 from ai_context_framework.commands.log_inventory import (
     event_context_match,
@@ -33,7 +36,6 @@ from ai_context_framework.constants import (
     USAGE_LOCK_FILE_NAME,
     USAGE_LOG_CONFIG_NAME,
 )
-from ai_context_framework.json_contract import json_enabled, print_json, set_result_payload
 from ai_context_framework.observability import atomic_write_text, parse_usage_timestamp
 
 
@@ -234,25 +236,22 @@ def log_gc_command(args: argparse.Namespace) -> int:
         "kept": kept,
         "receipt_path": None,
         "next_actions": [
-            "Review `candidates` and rerun with `--apply` to remove them."
+            "Review all candidates with --all before rerunning with `--apply` to remove them."
             if not apply_changes
-            else "Review the receipt and rerun `acf log projects --include-unresolved --json` to confirm the orphan namespaces are gone."
+            else "Review the receipt and rerun `acf log projects --include-unresolved --all --json` to confirm the orphan namespaces are gone."
         ],
     }
     if apply_changes:
         payload["receipt_path"] = str(write_gc_receipt(projects_root, payload))
 
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        print(f"mode: {payload['mode']}")
-        print(f"candidates: {payload['candidate_count']}")
-        print(f"kept: {payload['kept_count']}")
-        print(f"removed: {payload['removed_count']}")
-        if payload["receipt_path"]:
-            print(f"receipt: {payload['receipt_path']}")
-    return 0
+    payload["blocker_counts"] = dict(Counter(reason for row in kept for reason in row["blockers"]))
+    if not args.include_kept:
+        del payload["kept"]
+    header = (f"mode: {payload['mode']}\ncandidates: {len(candidates)}\n"
+              f"kept: {len(kept)}\nremoved: {len(removed_ids)}\nblockers: {payload['blocker_counts']}")
+    if payload["receipt_path"]:
+        header += f"\nreceipt: {payload['receipt_path']}"
+    return emit_page(args, payload, "candidates", header=header, line=lambda r: r["project_id"])
 
 
 def register_gc_parser(subparsers, add_json_argument) -> None:
@@ -269,5 +268,7 @@ def register_gc_parser(subparsers, add_json_argument) -> None:
     )
     parser.add_argument("--apply", action="store_true", help="actually remove eligible namespaces and write a receipt")
     parser.add_argument("--dry-run", action="store_true", help="explicitly request the default dry-run mode")
+    parser.add_argument("--include-kept", action="store_true", help="export all candidates and kept details in JSON")
+    add_page_arguments(parser)
     add_json_argument(parser)
     parser.set_defaults(func=log_gc_command)

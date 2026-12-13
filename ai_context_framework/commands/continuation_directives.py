@@ -6,6 +6,8 @@ import argparse
 from pathlib import Path
 from typing import Any, Mapping
 
+from ai_context_framework.pagination import add_page_arguments
+
 from ai_context_framework import continuation_directive_archive, continuation_directives
 
 
@@ -328,6 +330,7 @@ def register_directive_parser(subparsers, add_json_argument) -> None:
     list_parser = actions.add_parser("list", help="list projected directive inbox state")
     _identity_args(list_parser)
     list_parser.add_argument("--status", choices=tuple(sorted(continuation_directives.DIRECTIVE_STATUSES)), default=None)
+    add_page_arguments(list_parser)
     add_json_argument(list_parser)
     list_parser.set_defaults(func=continuation_directive_list_command)
 

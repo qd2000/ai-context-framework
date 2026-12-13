@@ -1171,7 +1171,7 @@ class ContinuationCliTests(unittest.TestCase):
             )
             self.assertEqual(0, code, f"{stderr}\n{init}")
 
-            code, payload, stderr = self.run_json(["continuation", "list", "--all-projects"])
+            code, payload, stderr = self.run_json(["continuation", "list", "--all-projects", "--all"])
             self.assertEqual(0, code, f"{stderr}\n{payload}")
             identities = {
                 (item["task_id"], item["workspace_root"])

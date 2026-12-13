@@ -564,11 +564,19 @@ def set_root(root: Path) -> Path:
 _install_runtime_parts()
 
 
+class FullHelp(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.full_help = True
+        parser.print_help()
+        parser.exit()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = SafeArgumentParser(
         prog="acf",
         description="Generate, simplify, and check AI context framework templates.",
     )
+    parser.add_argument("--help-all", action=FullHelp, nargs=0, help="show every command")
     parser.set_defaults(json=False)
     add_json_argument(parser)
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")

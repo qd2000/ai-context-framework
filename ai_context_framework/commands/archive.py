@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from ai_context_framework.json_contract import dry_run_enabled, emit_write_result, json_enabled, print_json, set_result_payload
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
+from ai_context_framework.json_contract import dry_run_enabled, emit_write_result
 from ai_context_framework.markers import (
     ARCHIVE_INDEX_MARKER_END,
     ARCHIVE_INDEX_MARKER_START,
@@ -129,13 +131,8 @@ def archive_list_command(args: argparse.Namespace, *, deps: ArchiveDependencies)
         "error_code": None,
         "next_actions": [],
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        for row in rows:
-            print(f"{row.get('日期')} {row.get('类型')} {row.get('ID') or row.get('标题')} {row.get('归档路径') or row.get('详情')}")
-    return 0
+    return emit_page(args, payload, "archives",
+                     line=lambda r: f"{r.get('日期')} {r.get('类型')} {r.get('ID') or r.get('标题')} {r.get('归档路径') or r.get('详情')}")
 
 
 def register_archive_parser(
@@ -173,6 +170,7 @@ def register_archive_parser(
 
     archive_list_parser = archive_subparsers.add_parser("list", help="list archive index entries")
     archive_list_parser.add_argument("path", nargs="?", type=Path)
+    add_page_arguments(archive_list_parser)
     add_json_argument(archive_list_parser)
     archive_list_parser.set_defaults(func=list_handler)
 

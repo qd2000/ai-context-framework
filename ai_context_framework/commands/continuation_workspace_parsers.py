@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ai_context_framework.pagination import add_page_arguments
+
 
 def _commands():
     # Lazy import avoids a module-load cycle: continuation_workspace exposes
@@ -46,6 +48,7 @@ def register_workspace_parsers(subparsers, add_json_argument) -> None:
         action="store_true",
         help="scan every continuation namespace under the current ACF_HOME",
     )
+    add_page_arguments(list_parser)
     add_json_argument(list_parser)
     list_parser.set_defaults(func=commands.continuation_list_command)
 

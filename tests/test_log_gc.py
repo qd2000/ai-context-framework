@@ -52,7 +52,7 @@ class LogGcTests(unittest.TestCase):
         return directory
 
     def gc(self, *extra):
-        exit_code, stdout, stderr = self.run_cli(["log", "gc", "--log-root", os.environ["ACF_HOME"], *extra, "--json"])
+        exit_code, stdout, stderr = self.run_cli(["log", "gc", "--log-root", os.environ["ACF_HOME"], "--include-kept", *extra, "--json"])
         self.assertEqual(exit_code, 0, stderr)
         return json.loads(stdout)
 

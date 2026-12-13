@@ -14,6 +14,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Sequence
 
+from ai_context_framework.pagination import emit_page
+
 from ai_context_framework import closeout_authorization
 from ai_context_framework.models import WorkstreamArchiveAssessment, WorkstreamDetail, WorkstreamEntry
 from ai_context_framework.commands.status_check import workstream_entry_payload as attention_entry_payload
@@ -184,15 +186,8 @@ def workstream_list_command(args: argparse.Namespace, *, deps: WorkstreamDepende
         "ok": True,
         "next_actions": [],
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        for entry in entries:
-            print(f"{entry.workstream_id}\t{entry.status}\t{entry.title}")
-        if not entries:
-            print("no workstreams")
-    return 0
+    return emit_page(args, payload, "workstreams",
+                     line=lambda r: f"{r['id']}\t{r['status']}\t{r['title']}", empty="no workstreams")
 
 
 def parse_archive_candidates_today(value: str | None) -> date:
@@ -1827,15 +1822,8 @@ def workstream_stage_list_command(args: argparse.Namespace, *, deps: WorkstreamD
         "error_code": None,
         "next_actions": [],
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        for row in rows:
-            print(f"{row.get('ID')}\t{row.get('状态')}\t{row.get('阶段')}")
-        if not rows:
-            print("no workstream stages")
-    return 0
+    return emit_page(args, payload, "stages",
+                     line=lambda r: f"{r['id']}\t{r['status']}\t{r['title']}", empty="no workstream stages")
 
 
 def assert_workstream_stage_dependencies_done(workstream_id: str, rows: Sequence[dict[str, str]], row: dict[str, str]) -> None:

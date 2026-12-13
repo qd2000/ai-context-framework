@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.constants import JSON_SCHEMA_VERSION, VALID_HUMAN_INDEX_STATUSES
 from ai_context_framework.json_contract import dry_run_enabled, emit_write_result, json_enabled, print_json, set_result_payload
 from ai_context_framework.models import CheckResult
@@ -74,15 +76,8 @@ def human_list_command(args: argparse.Namespace, *, deps: HumanDependencies) -> 
         "error_code": None,
         "next_actions": ["No human index items matched."] if not items else [],
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        if not items:
-            print("no human index items")
-        for item in items:
-            print(f"{item['id'] or item['path']} [{item['status']}] {item['title']}")
-    return 0
+    return emit_page(args, payload, "items",
+                     line=lambda r: f"{r['id'] or r['path']} [{r['status']}] {r['title']}", empty="no human index items")
 
 
 def human_mark_command(args: argparse.Namespace, *, deps: HumanDependencies) -> int:
@@ -144,6 +139,7 @@ def register_human_parsers(
     human_list_parser.add_argument("path", nargs="?", type=Path)
     human_list_parser.add_argument("--status", choices=tuple(sorted(VALID_HUMAN_INDEX_STATUSES)), default=None)
     human_list_parser.add_argument("--type", default=None)
+    add_page_arguments(human_list_parser)
     add_json_argument(human_list_parser)
     human_list_parser.set_defaults(func=list_handler)
 

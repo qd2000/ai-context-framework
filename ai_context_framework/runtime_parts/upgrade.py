@@ -407,6 +407,9 @@ def add_context_curation_prompt_entry(text: str) -> str:
 def upgraded_agents_text(text: str, include_human: bool = False) -> str:
     text = migrate_legacy_acf_markers(text)
     original = text
+    # The current compact entry intentionally delegates details to CLI help.
+    if text.strip() == read_text(TEMPLATE_DIR / "AGENTS.md").strip():
+        return text
     text = text.replace("## 会话结束回写要求", "## 会话结束回写建议")
     if "active/Task_Plan.md" not in text:
         replacements = (
@@ -448,7 +451,10 @@ def upgraded_agents_text(text: str, include_human: bool = False) -> str:
         "新增或更新当前计划、当前任务、资料索引、Knowledge 草案、归档、worklog、ADR、section 或 table 时",
     )
     if "不应默认重复打印完整回写建议清单" not in text and section_exists(text, "## 会话结束回写建议"):
-        text = replace_section_from_template(text, "AGENTS.md", "## 会话结束回写建议")
+        text = text.replace(
+            "每次重要协作结束时，AI 必须输出标准化的回写建议：",
+            "仅在阶段、目标或决策发生实质变化时回写全局上下文，不应默认重复打印完整回写建议清单。",
+        )
     if "active/Feedback_Inbox.md" not in text and section_exists(text, "## 事实源优先级"):
         text = replace_section_from_template(text, "AGENTS.md", "## 事实源优先级")
     if "## 注意力治理与上下文预算" not in text and "## 会话结束回写建议" in text:
@@ -460,7 +466,7 @@ def upgraded_agents_text(text: str, include_human: bool = False) -> str:
             )
     if "archive/feedback" not in text and section_exists(text, "## 目录结构"):
         text = replace_section_from_template(text, "AGENTS.md", "## 目录结构")
-    if include_human and "human/Human_Notes.md" not in text and not has_upgrade_notes_marker(text):
+    if include_human and "human/Human_Notes.md" not in text and "human/Human_Index.md" not in text and not has_upgrade_notes_marker(text):
         for heading in ("## 目录结构", "## 按需读取指引", "## 事实源优先级", "## 目标信息来源"):
             if section_exists(text, heading):
                 text = replace_section_from_template(text, "AGENTS.md", heading)

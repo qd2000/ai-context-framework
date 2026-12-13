@@ -2,6 +2,14 @@
 
 一个模型无关的 AI 上下文管理框架模板。
 
+## 当前开发版本
+
+`v0.0.3.103` 尚未发布。用 `acf --help` 查看职责分组，`acf --help-all` 查看全部命令，`acf next` 查看下一步与读取路径。
+
+列表默认从 `--offset 0` 开始，最多 `--limit 20` 条或 16 KiB UTF-8，先到先停。JSON 的 `total_count` 为过滤后总数，`returned_count` 为本页条数。若 `truncated` 为真，用 `next_offset` 继续。单条放不下时返回空页和空游标，按提示改用 `--all`。跨项目全量盘点用 `acf continuation list --all-projects --all --json`。GC 默认汇总保留原因，`acf log gc --include-kept --json` 导出完整明细。分页不缩小 `--apply` 的清理范围。
+
+`acf check --budget` 在超过硬限时失败，可与 `--strict`、`--workstream WS001` 组合。全局链软限为 16 KiB 或 300 行，硬限为 24 KiB 或 400 行。选中 Workstream 后整链为 32 / 48 KiB。仅有 Open 反馈才加入收件箱，每个文件计一次。单行软硬限为 500 / 1,000 字符。保留单文件与 Activity Log 检查。单独使用 `--strict` 时预算只告警。
+
 ## 当前推荐版本
 
 `v0.0.3.102` 是当前推荐版本：它保持旧 task 缺字段时默认 `mission_wide` 的兼容行为，并提供可选 `authority_cursor_locked` 模式；该模式只锁定 authority-selected objective、stage、next action、constraints 与 plan refs，不剥夺 Agent 在当前 cursor 及直接依赖内进行诊断、实现调整、必要测试和有限重构的自由，跨 cursor 则必须先刷新 authority。该能力已在 WS023 中经过多轮真实 dogfood；本版本同时修复 `acf worktree resume --apply --json` 在 artifact handoff 未完成时错误返回 exit 0、`ok=true`、`error_code=null` 的机器合同问题，现在与初次 merge 一致稳定返回 `error_code=artifact_handoff_required`。`v0.0.3.101` 修复 archive index 原路径漂移与 doctor 证据过宽；`v0.0.3.100` 提供 ownerless dirty WIP 的 Agent-first 审查与原子接管；`v0.0.3.98` 是首个许可完整版本。`v0.0.3.99`、`v0.0.3.94` 与 `v0.0.3.93` 保留为历史失败 release tag，不可改写。Windows 正式安装态应通过 `scripts/install_acf.ps1` 或 `scripts/update_acf.ps1` canonicalize 为 uv tool bin 下的 `acf.cmd`，同目录不保留 `acf.exe`。

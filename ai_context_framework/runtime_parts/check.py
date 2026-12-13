@@ -829,6 +829,9 @@ def check_context(path: Path, profile: str, strict: bool) -> CheckResult:
                     )
 
         for ref in MARKDOWN_REF_RE.findall(text):
+            # The slim entry documents an optional index before workstream init.
+            if rel_file == "AGENTS.md" and ref == WORKSTREAM_INDEX_REL and not workstream_details_dir(path).exists():
+                continue
             if not should_check_ref(ref):
                 continue
             if not is_linkify_path_candidate(ref):

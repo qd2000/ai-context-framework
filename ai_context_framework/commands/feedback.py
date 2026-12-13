@@ -8,6 +8,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from ai_context_framework.pagination import add_page_arguments, emit_page
+
 from ai_context_framework.constants import JSON_SCHEMA_VERSION, VALID_FEEDBACK_STATUSES
 from ai_context_framework.json_contract import dry_run_enabled, emit_write_result, json_enabled, print_json, set_result_payload
 from ai_context_framework.models import CheckResult
@@ -55,15 +57,8 @@ def feedback_list_command(args: argparse.Namespace, *, deps: FeedbackDependencie
         "error_code": None,
         "next_actions": ["No feedback items matched."] if not items else [],
     }
-    set_result_payload(args, payload)
-    if json_enabled(args):
-        print_json(payload)
-    else:
-        if not items:
-            print("no feedback items")
-        for item in items:
-            print(f"{item['id']}\t{item['status']}\t{item['type']}\t{item['content']}")
-    return 0
+    return emit_page(args, payload, "items",
+                     line=lambda r: f"{r['id']}\t{r['status']}\t{r['type']}\t{r['content']}", empty="no feedback items")
 
 
 def feedback_archive_candidates_command(args: argparse.Namespace, *, deps: FeedbackDependencies) -> int:
@@ -231,6 +226,7 @@ def register_feedback_parsers(
     feedback_list_parser = feedback_subparsers.add_parser("list", help="list feedback inbox rows")
     feedback_list_parser.add_argument("path", nargs="?", type=Path)
     feedback_list_parser.add_argument("--status", choices=tuple(sorted(VALID_FEEDBACK_STATUSES)), default=None)
+    add_page_arguments(feedback_list_parser)
     add_json_argument(feedback_list_parser)
     feedback_list_parser.set_defaults(func=list_handler)
 
