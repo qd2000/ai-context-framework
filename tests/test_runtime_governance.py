@@ -169,7 +169,9 @@ class RuntimeGovernanceTests(unittest.TestCase):
     def test_archival_cycles_and_history_windows(self):
         self.init()
         baseline = self.cli("next", self.root)["global_context_files"]
-        size = sum((self.ctx / rel).stat().st_size for rel in baseline)
+        # A copied CRLF template may be reset with native LF on Linux.
+        original = {rel: (self.ctx / rel).read_text(encoding="utf-8") for rel in baseline}
+        sizes = set()
         with patch.object(logs, "ROTATE_BYTES", 4096):
             for i in range(1, 24):
                 task = f"T{i:03}"
@@ -178,8 +180,11 @@ class RuntimeGovernanceTests(unittest.TestCase):
                                    encoding="utf-8")
                 self.cli("archive", "current-task", self.ctx, "--reason", "completed")
                 self.cli("new", "worklog", self.ctx, "--date", f"2026-02-{i:02}", "--summary", task)
+                sizes.add(sum((self.ctx / rel).stat().st_size for rel in baseline))
             self.assertLessEqual(sum(p.stat().st_size for p in logs.usage_volumes(logs.usage_log_path(self.root))), 3 * 4096)
-        self.assertEqual(sum((self.ctx / rel).stat().st_size for rel in baseline), size)
+        self.assertEqual(len(sizes), 1)
+        self.assertLessEqual(max(sizes), 6 * 1024)
+        self.assertEqual({rel: (self.ctx / rel).read_text(encoding="utf-8") for rel in baseline}, original)
         self.assertEqual(self.cli("check", self.ctx, "--strict", "--budget")["context_warnings"], [])
         for group, key, kind in (("archive", "archives", "Task"), ("worklog", "worklogs", "Worklog")):
             args = (group, "list", self.ctx)
