@@ -80,6 +80,11 @@ from ai_context_framework.continuation_transaction_contracts import (
     validate_transaction_package,
     workspace_content_digest,
 )
+from ai_context_framework.continuation_migration_intent import (
+    MIGRATION_RECORD_DOMAIN,
+    MIGRATION_RECORD_FIELDS,
+    migration_record_digest,
+)
 from ai_context_framework.continuation_operation import (
     CANONICAL_RESULT_DOMAIN,
     CALLER_REQUEST_ENVELOPE_FIELDS,
@@ -256,7 +261,6 @@ from ai_context_framework.continuation_transaction_storage import (
 
 CONTROL_V2_RECORD_DOMAIN = "acf.finalize.control-v2.v1"
 CONFIG_V2_RECORD_DOMAIN = "acf.finalize.config-v2.v1"
-MIGRATION_RECORD_DOMAIN = "acf.finalize.migration.v1"
 # Protocol requires a bounded cancellation walk but does not freeze a dedicated
 # chain-count constant.  Keep the production reader deliberately conservative
 # and fixed (not caller-expandable) until that value is separately frozen.
@@ -309,32 +313,6 @@ CONFIG_V2_RECORD_FIELDS = (
     "created_at",
     "updated_at",
 )
-MIGRATION_RECORD_FIELDS = (
-    "schema_version",
-    "migration_id",
-    "task_instance_id",
-    "source_control_digest",
-    "source_control_schema_version",
-    "source_config_projection_digest",
-    "mapping_version",
-    "mapping_digest",
-    "target_protocol_version",
-    "source_snapshot_digest",
-    "source_snapshot_locator",
-    "target_config_digest",
-    "target_config_locator",
-    "revision",
-    "state",
-    "staging_prefix",
-    "staged_control_digest",
-    "staged_receipt_digest",
-    "legacy_writer_matrix_digest",
-    "legacy_binary_manifest_digest",
-    "legacy_binary_manifest_locator",
-    "receipt_digest",
-)
-
-
 def verify_prepared_workspace_components(
     operation_root: Path,
     package: Mapping[str, Any],
@@ -748,10 +726,6 @@ def control_v2_record_digest(record: Mapping[str, Any]) -> str:
 
 def config_v2_record_digest(record: Mapping[str, Any]) -> str:
     return canonical_projection_digest(CONFIG_V2_RECORD_DOMAIN, record, CONFIG_V2_RECORD_FIELDS)
-
-
-def migration_record_digest(record: Mapping[str, Any]) -> str:
-    return canonical_projection_digest(MIGRATION_RECORD_DOMAIN, record, MIGRATION_RECORD_FIELDS)
 
 
 def bind_caller_request_envelope(
