@@ -85,6 +85,9 @@
 | 2026-10-03 | workstream | WS025 | active/workstreams/WS025.md | `archive/workstreams/WS025.md` | Done | Phase A merged as 06f44ac; approved terminal closeout after verified artifact handoff |
 | 2026-10-03 | workstream | WS026 | active/workstreams/WS026.md | `archive/workstreams/WS026.md` | Done | Curated handoff completed; equivalent fixture fix preserved in master; branch retained |
 | 2026-10-04 | workstream | WS027 | active/workstreams/WS027.md | `archive/workstreams/WS027.md` | Done | Gate B0 contracts passed independent review and were integrated into master as 8c4bab99a1610f53f867bf2612b2f6f2e7a1bedc. |
+| 2026-12-14 | Plan | Scheduled Writer 控制面可靠性增强 | active/Task_Plan.md | `archive/plans/2026-12-14-scheduled-writer-控制面可靠性增强.md` | Archived | 用户于 2026-12-14 终止原执行路线。Phase A、Gate B0 已完成，Phase B 未通过验收，未进入 Phase C。WS028 的 30 个独有提交和 58 个工作区文件已独立保存在 archive/ws028-phase-b-20261014（c0b6e93d），未合入 master。 |
+| 2026-12-14 | Task | Phase B durable finalize infrastructure | active/Current_Task.md | `archive/tasks/2026-12-14-phase-b-durable-finalize-infrastructure.md` | Archived | 用户于 2026-12-14 终止原执行路线。Phase A、Gate B0 已完成，Phase B 未通过验收，未进入 Phase C。WS028 的 30 个独有提交和 58 个工作区文件已独立保存在 archive/ws028-phase-b-20261014（c0b6e93d），未合入 master。 |
+| 2026-12-14 | workstream | WS028 | active/workstreams/WS028.md | `archive/workstreams/WS028.md` | Cancelled | 用户于 2026-12-14 终止原执行路线。Phase A、Gate B0 已完成，Phase B 未通过验收，未进入 Phase C。WS028 的 30 个独有提交和 58 个工作区文件已独立保存在 archive/ws028-phase-b-20261014（c0b6e93d），未合入 master。 |
 <!-- ACF:ARCHIVE:INDEX-GENERATED:END -->
 
 | 日期 | 类型 | ID | 原路径 | 归档路径 | 状态 | 原因 |

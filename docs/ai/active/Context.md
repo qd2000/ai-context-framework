@@ -9,13 +9,13 @@
 ## 审阅标记
 
 - Last reviewed: 2026-12-14
-- Review scope: 核对主线计划、WS028 入口和已发布的上下文治理能力。未重新验收 Phase B 运行态。Phase A 与 Gate B0 已闭合，当前唯一活动开发线为 T003 / WS028 Phase B；易变的 HEAD、owner、generation、WIP 哈希与 next_action 由 ACF continuation 和 WS028 context packet 维护，不在本文件复制。
+- Review scope: 核对 WS028 退役、历史交付和未通过的验收门禁。未重新运行 Phase B 验收。
 
 ---
 
 ## 当前阶段
 
-T003 / WS028 正在推进 Phase B Durable Finalize Infrastructure，尚未进入 Phase C。一个权威 Supervisor 负责调度，验收与授权边界见下文及 [WS028](workstreams/WS028.md)。
+当前无执行任务。Scheduled Writer 原计划已归档，T003 执行安排已终止，[WS028](../archive/workstreams/WS028.md) 已取消。不得从原 Generation 218 续跑，后续开发须另行授权和立项。
 
 ## 当前有效事实
 
@@ -36,10 +36,9 @@ T003 / WS028 正在推进 Phase B Durable Finalize Infrastructure，尚未进入
 
 1. T001 / Phase A 已完成：release exception-atomic hardening 已合入主线，相关 Workstream 已完成治理收口。
 2. T002 / Gate B0 已完成：ADR-0008、Schema Catalog、Protocol State Machine、Test Contract 与 Legacy Writer Matrix 已冻结并通过独立整体验收。
-3. T003 / WS028 为当前唯一活动开发线；其固定 worktree、当前 branch/HEAD、owner/generation、staged/unstaged manifest 与 next_action 以 ACF continuation 和 `active/workstreams/WS028.md` 为准。
-4. 当前 Phase B 已完成多轮 package/guard/publication 与 runtime Git workspace observation 基础实现和回归；下一条产品线聚焦 exact-byte content witnesses 与 immutable prepared workspace evidence，随后继续正式 operation/lookup/recovery 能力。
-5. WS028 注册 worktree 的分层 WIP 以其 context packet 和 continuation 为准；自动化必须保留 staged/unstaged 边界，不能把相同文件继续叠加为无界 WIP，也不能用历史测试结果冒充新 source manifest 的验收。
-6. Scheduled Writer 的 Phase C、正式发布、PyPI、tag、push 与全局 ACF 更新仍在当前授权范围之外。
+3. Phase B 未通过验收，未进入 Phase C。[ADR-0008](../decisions/ADR-0008.md) 及 Gate B0 冻结合同继续有效。历史实现、测试和评审不构成主线验收证据。
+4. 2026-10-14 已清理旧工作树、开发分支和续接运行目录。2026-12-14 已退役失效注册。历史快照见标签 `archive/ws028-phase-b-20261014`，实验代码未合入 master。
+5. 本次只授权归档与治理提交。不得据此恢复调度、推进 Phase C、发布产品或更新全局工具。
 
 ### 按需查阅
 
@@ -55,7 +54,7 @@ T003 / WS028 正在推进 Phase B Durable Finalize Infrastructure，尚未进入
 6. 维护 `docs/ai/` 内已有 section 或 table 时优先使用 `acf edit` 的结构化写入；不为 dogfooding 临时放宽 `acf edit` 的 context-root 限制。
 7. usage event log 是用户级运行态观测数据，不是权威上下文；日志写入失败不应影响原命令退出码。
 8. Task_Plan 只保存当前大任务拆分、子任务状态、证据和下一步；详细过程进入 worklog，失效计划进入 archive；Knowledge 只能通过草案流程沉淀可迁移判断。
-9. Scheduled Writer 正常 wake 使用快速恢复路径；只有 HEAD、manifest、owner/lease、directive revision 或 checkpoint 发生真实不一致时才进入完整恢复。
+9. 以下第 9–12 项仅适用于另行授权后的执行。Scheduled Writer 正常 wake 使用快速恢复路径；只有 HEAD、manifest、owner/lease、directive revision 或 checkpoint 发生真实不一致时才进入完整恢复。
 10. 同一 source manifest 的 full suite 与 fresh independent review 应复用既有有效证据；源码或相关测试输入变化后才重新运行对应门禁。
 11. 已通过 full suite、exact guard 与独立审查并进入 staged 的 checkpoint 立即冻结；提交或正式 handoff 前不得继续修改同一批文件。
 12. 一个 checkout 同时最多一个 Writer；额外 Writer 只能在权威批准、写集不重叠的独立 worktree 中运行。
@@ -69,11 +68,6 @@ T003 / WS028 正在推进 Phase B Durable Finalize Infrastructure，尚未进入
 3. 是否需要为 `docs/ai/` 外的仓库级维护文档设计安全的 project-root scoped edit 能力，还是继续保持常规补丁维护。
 4. 是否需要继续新增 weekly/report 创建命令，或保持 human layer 只通过 `new human-note` 写 Inbox。
 5. ACF Core 与 Operations 控制面的边界如何在不拆包的前提下落地（ADR-0006 的设计结论）。
-6. Phase B 尚需闭合 exact-byte workspace evidence、formal operation package/guard/receipt、direct lookup/index repair、recover/abort/resolve 与 durability/storage/legacy 反例矩阵；完成 Phase B Gate 前不进入 Phase C。
+6. 若重新立项，仍须按冻结合同验收 exact-byte workspace evidence、正式事务包与回执、direct lookup/index repair、recover/abort/resolve、真实存储与 CAS、legacy writer、迁移 CLI 和跨进程崩溃恢复。Phase B 门禁通过前不进入 Phase C。
 
 ---
-
-## 上次更新
-
-- 日期：2026-12-14 09:46
-- 复核默认读取链和维护规则，保留 T003 / WS028 事实与门禁。历史发布证据按需查阅更新日志和 Git 记录。
